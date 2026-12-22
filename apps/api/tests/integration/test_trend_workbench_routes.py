@@ -879,6 +879,67 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
 
 
 @pytest.mark.asyncio
+async def test_brief_export_markdown_json_and_validation(
+    client: AsyncClient,
+) -> None:
+    setup = await _setup_approved_brief(client)
+    brief_id = str(setup["brief_id"])
+
+    md_resp = await client.get(
+        f"/api/trend-workbench/briefs/{brief_id}/export",
+        params={"format": "md"},
+    )
+    assert md_resp.status_code == 200, md_resp.text
+    assert md_resp.headers["content-type"].startswith("text/markdown")
+    assert "attachment" in md_resp.headers["content-disposition"]
+    assert md_resp.headers["content-disposition"].endswith('.md"')
+    md_text = md_resp.text
+    assert "选题简报" in md_text
+    assert "德国吸奶器真实测评：职场妈妈夜间哺乳痛点" in md_text
+    assert "德国 · 电动吸奶器 StillenMama 档案" in md_text
+    assert "已齐备：4 / 4" in md_text
+    assert "## 绑定 Hashtags" in md_text
+    assert "#StillenMama" in md_text
+    assert "F8" in md_text
+    assert "c-1opsx7o" in md_text
+    assert EXPORT_IRON_LAW in md_text
+    assert "\u2014" not in md_text
+    assert "%" not in md_text
+
+    json_resp = await client.get(
+        f"/api/trend-workbench/briefs/{brief_id}/export",
+        params={"format": "json"},
+    )
+    assert json_resp.status_code == 200, json_resp.text
+    assert json_resp.headers["content-type"].startswith("application/json")
+    assert json_resp.headers["content-disposition"].endswith('.json"')
+    export_payload = json_resp.json()
+    assert set(export_payload.keys()) == {
+        "brief",
+        "evidence_boundary",
+        "exported_at",
+    }
+    assert export_payload["brief"]["id"] == brief_id
+    assert (
+        export_payload["brief"]["title"] == "德国吸奶器真实测评：职场妈妈夜间哺乳痛点"
+    )
+    assert export_payload["brief"]["evidence_completeness"]["ready_count"] == 4
+    assert export_payload["evidence_boundary"]["source_state"] == "limited"
+
+    invalid_export = await client.get(
+        f"/api/trend-workbench/briefs/{brief_id}/export",
+        params={"format": "pdf"},
+    )
+    assert invalid_export.status_code == 400
+
+    missing = await client.get(
+        f"/api/trend-workbench/briefs/{uuid.uuid4()}/export",
+        params={"format": "md"},
+    )
+    assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_draft_lock_gate_export_and_regenerate(client: AsyncClient) -> None:
     setup = await _setup_approved_brief(client)
     brief_id = str(setup["brief_id"])
@@ -1178,6 +1239,12 @@ async def test_workspace_isolation_for_briefs_and_drafts(client: AsyncClient) ->
         assert (
             await client.get(
                 f"/api/trend-workbench/drafts/{draft_id}/export",
+                params={"format": "md"},
+            )
+        ).status_code == 404
+        assert (
+            await client.get(
+                f"/api/trend-workbench/briefs/{brief_id}/export",
                 params={"format": "md"},
             )
         ).status_code == 404

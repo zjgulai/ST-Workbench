@@ -18,6 +18,7 @@ import {
   buildHashtagClipboardText,
   buildProfileMetricTiles,
   buildTopicRadarMetricTiles,
+  buildTopicRadarViewSearch,
   buildWatchlistMetricTiles,
   countryDisplay,
   extractInitialFiltersFromSearch,
@@ -32,6 +33,7 @@ import {
   localeToCountry,
   normalizeNfc,
   normalizePlatformValue,
+  normalizeTopicRadarTab,
   parseHashtagInput,
   platformDefaultCaliber,
   platformDisplay,
@@ -600,4 +602,55 @@ test("URL search query initial filters parse supported Wave 3 filters", () => {
   assert.equal(parsed.filters.usage_priority, "P0必须使用");
   assert.equal(parsed.filters.marketing_channel, "UGC");
   assert.equal(parsed.tab, "analytics");
+});
+
+test("URL search query supports view param, view precedence and shorthand prefilter mapping", () => {
+  assert.equal(extractInitialFiltersFromSearch("?view=analytics").tab, "analytics");
+  assert.equal(
+    extractInitialFiltersFromSearch("?tab=candidates").tab,
+    "candidates",
+  );
+  assert.equal(
+    extractInitialFiltersFromSearch("?view=candidates&tab=analytics").tab,
+    "candidates",
+  );
+  assert.equal(
+    extractInitialFiltersFromSearch("?view=unknown&tab=analytics").tab,
+    "analytics",
+  );
+
+  const shorthand = extractInitialFiltersFromSearch(
+    "?view=analytics&country=DE&category=%E5%90%B8%E5%A5%B6%E5%99%A8",
+  );
+  assert.equal(shorthand.filters.country_code, "DE");
+  assert.equal(shorthand.filters.applicable_category, "吸奶器");
+
+  const canonical = extractInitialFiltersFromSearch(
+    "?country_code=FR&country=DE&applicable_category=%E9%98%B2%E6%BA%A2%E4%B9%B3%E5%9E%AB&category=%E5%90%B8%E5%A5%B6%E5%99%A8",
+  );
+  assert.equal(canonical.filters.country_code, "FR");
+  assert.equal(canonical.filters.applicable_category, "防溢乳垫");
+
+  assert.equal(normalizeTopicRadarTab(" candidates "), "candidates");
+  assert.equal(normalizeTopicRadarTab("bogus"), null);
+});
+
+test("topic radar view URL sync sets view for subviews and removes view/tab for table while preserving params", () => {
+  assert.equal(buildTopicRadarViewSearch("", "analytics"), "?view=analytics");
+  assert.equal(
+    buildTopicRadarViewSearch(
+      "?country=DE&view=analytics&tab=table",
+      "candidates",
+    ),
+    "?country=DE&view=candidates",
+  );
+  assert.equal(
+    buildTopicRadarViewSearch(
+      "?view=candidates&country=DE&tab=analytics",
+      "table",
+    ),
+    "?country=DE",
+  );
+  assert.equal(buildTopicRadarViewSearch("?tab=analytics", "table"), "");
+  assert.equal(buildTopicRadarViewSearch("?view=table", "table"), "");
 });

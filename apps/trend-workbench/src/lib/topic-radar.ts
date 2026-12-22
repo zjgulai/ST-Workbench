@@ -1070,9 +1070,43 @@ export function buildWatchlistMetricTiles(
   ];
 }
 
+export type TopicRadarTab = "table" | "analytics" | "candidates";
+
+export function normalizeTopicRadarTab(
+  value: string | null | undefined,
+): TopicRadarTab | null {
+  const trimmed = value?.trim();
+  if (
+    trimmed === "table" ||
+    trimmed === "analytics" ||
+    trimmed === "candidates"
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
+export function buildTopicRadarViewSearch(
+  currentSearch: string | URLSearchParams,
+  tab: TopicRadarTab,
+): string {
+  const params = new URLSearchParams(
+    typeof currentSearch === "string"
+      ? currentSearch.replace(/^\?/, "")
+      : currentSearch.toString(),
+  );
+  params.delete("view");
+  params.delete("tab");
+  if (tab !== "table") {
+    params.set("view", tab);
+  }
+  const query = params.toString();
+  return query.length > 0 ? `?${query}` : "";
+}
+
 export function extractInitialFiltersFromSearch(search: string): {
   filters: TopicRadarItemFilters;
-  tab: "table" | "analytics" | "candidates" | null;
+  tab: TopicRadarTab | null;
 } {
   const params = new URLSearchParams(search);
   const filters: Record<string, string | number> = {};
@@ -1103,11 +1137,21 @@ export function extractInitialFiltersFromSearch(search: string): {
       filters[key] = value.trim();
     }
   }
-  const tabRaw = params.get("tab");
+  if (!("country_code" in filters)) {
+    const country = params.get("country");
+    if (country && country.trim().length > 0) {
+      filters.country_code = country.trim();
+    }
+  }
+  if (!("applicable_category" in filters)) {
+    const category = params.get("category");
+    if (category && category.trim().length > 0) {
+      filters.applicable_category = category.trim();
+    }
+  }
   const tab =
-    tabRaw === "table" || tabRaw === "analytics" || tabRaw === "candidates"
-      ? tabRaw
-      : null;
+    normalizeTopicRadarTab(params.get("view")) ??
+    normalizeTopicRadarTab(params.get("tab"));
   return { filters: filters as TopicRadarItemFilters, tab };
 }
 

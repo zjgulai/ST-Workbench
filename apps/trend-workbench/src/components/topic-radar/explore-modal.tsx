@@ -68,6 +68,7 @@ export type ExploreModalProps = Readonly<{
   initialProfileId?: string | null;
   onClose: () => void;
   onViewInRadar?: (countryCode?: string, category?: string) => void;
+  onSubmitted?: (result: SubmissionResponse) => void;
 }>;
 
 export function ExploreModal({
@@ -78,6 +79,7 @@ export function ExploreModal({
   initialProfileId = null,
   onClose,
   onViewInRadar,
+  onSubmitted,
 }: ExploreModalProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -175,6 +177,7 @@ export function ExploreModal({
       setSubmitError(null);
       void queryClient.invalidateQueries({ queryKey: ["topic-radar"] });
       void queryClient.invalidateQueries({ queryKey: ["overview-probes"] });
+      onSubmitted?.(data);
     },
     onError: (error) => {
       setSubmitError(getErrorMessage(error));

@@ -1,15 +1,20 @@
 "use client";
 
-import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useCallback, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { RefreshCw } from "lucide-react";
+import { CalendarClock, Compass, Play, RefreshCw } from "lucide-react";
 import {
   fetchTrendWorkbenchOverview,
   type TrendWorkbenchDecisionQueue,
   type TrendWorkbenchOverviewMetrics,
   type TrendWorkbenchOverviewResponse,
 } from "@/lib/api/trend-workbench";
+import {
+  fetchTopicRadarMeta,
+  runTopicRadarScheduler,
+  type SchedulerRunResponse,
+} from "@/lib/api/topic-radar";
 import {
   assessBriefEvidenceCompleteness,
   formatMillionPlay,
@@ -18,6 +23,7 @@ import {
 import {
   formatHashtag,
   formatHeatTrendText,
+  heatDeltaText,
   platformDisplay,
   priorityBadgeVariant,
   trendBadgeVariant,
@@ -42,6 +48,10 @@ import {
 } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { InputField } from "@/components/ui/input-field";
+import { CheckboxChip } from "@/components/ui/form-controls";
+import { OverlayPanel } from "@/components/ui/overlay-panel";
+import { ExploreModal } from "@/components/topic-radar/explore-modal";
 
 type DecisionQueue = TrendWorkbenchOverviewResponse["decision_queue"];
 type QueueHashtagItem = DecisionQueue["high_heat_unbriefed_hashtags"][number];
@@ -368,11 +378,60 @@ function resolveChecklistProgress(entry: QueueDraftItem): {
 
 export default function OverviewPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const [showScheduler, setShowScheduler] = useState(false);
+  const [schedulerForce, setSchedulerForce] = useState(false);
+  const [schedulerLimit, setSchedulerLimit] = useState(20);
+  const [schedulerResult, setSchedulerResult] =
+    useState<SchedulerRunResponse | null>(null);
+  const [schedulerError, setSchedulerError] = useState<string | null>(null);
+  const [schedulerFeedback, setSchedulerFeedback] = useState<string | null>(
+    null,
+  );
+  const [exploreOpen, setExploreOpen] = useState(false);
+  const [exploreFeedback, setExploreFeedback] = useState<string | null>(null);
+
   const overviewQuery = useQuery({
     queryKey: ["trend-workbench-overview"],
     queryFn: fetchTrendWorkbenchOverview,
     staleTime: 30_000,
     retry: 1,
+  });
+
+  const topicRadarMetaQuery = useQuery({
+    queryKey: ["topic-radar", "meta"],
+    queryFn: fetchTopicRadarMeta,
+    staleTime: 60_000,
+  });
+
+  const invalidateOverview = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ["trend-workbench-overview"],
+    });
+    void queryClient.invalidateQueries({ queryKey: ["topic-radar"] });
+  }, [queryClient]);
+
+  const schedulerMutation = useMutation({
+    mutationFn: () =>
+      runTopicRadarScheduler({
+        force: schedulerForce,
+        limit: Number.isFinite(schedulerLimit)
+          ? Math.max(1, Math.min(500, schedulerLimit))
+          : 20,
+      }),
+    onSuccess: (outcome) => {
+      setSchedulerResult(outcome);
+      setSchedulerError(null);
+      setSchedulerFeedback(
+        `每日更新调度执行完成：处理 ${outcome.processed} 条，成功 ${outcome.succeeded} 条，失败 ${outcome.failed} 条`,
+      );
+      invalidateOverview();
+    },
+    onError: (error) => {
+      setSchedulerResult(null);
+      setSchedulerError(getErrorMessage(error));
+      setSchedulerFeedback(null);
+    },
   });
 
   const overview = overviewQuery.data;
@@ -436,6 +495,29 @@ export default function OverviewPage() {
           <>
             <Button
               type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => setExploreOpen(true)}
+            >
+              <Icon icon={Compass} size={14} />
+              发起探索
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setSchedulerError(null);
+                setSchedulerResult(null);
+                setShowScheduler(true);
+              }}
+              disabled={schedulerMutation.isPending}
+            >
+              <Icon icon={CalendarClock} size={14} />
+              执行每日更新调度
+            </Button>
+            <Button
+              type="button"
               variant="secondary"
               size="sm"
               onClick={() => {
@@ -454,7 +536,7 @@ export default function OverviewPage() {
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => router.push("/topic-radar")}
+              onClick={() => router.push("/topic-radar?view=analytics")}
             >
               话题雷达
             </Button>
@@ -528,6 +610,35 @@ export default function OverviewPage() {
         note="读取 GET /api/trend-workbench/overview；离线夹具与受限快照不等于全网真相，所有立项、拍板与锁稿动作均须人工确认。"
       />
 
+      {exploreFeedback || schedulerFeedback || (schedulerError && !showScheduler) ? (
+        <div className="flex flex-col gap-2">
+          {exploreFeedback ? (
+            <p
+              role="status"
+              className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+            >
+              {exploreFeedback}
+            </p>
+          ) : null}
+          {schedulerFeedback ? (
+            <p
+              role="status"
+              className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+            >
+              {schedulerFeedback}
+            </p>
+          ) : null}
+          {schedulerError && !showScheduler ? (
+            <p
+              role="alert"
+              className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            >
+              {schedulerError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
       {overviewQuery.isLoading ? (
         <D10StateBoundary
           state="loading"
@@ -570,7 +681,7 @@ export default function OverviewPage() {
               description="当前工作区尚未生成待立项 Hashtag、待拍板简报、待锁稿草稿、VOC 原声摘录或产品档案；这不代表采集失败，可先前往话题雷达或产品档案准备输入。"
               reason="GET /api/trend-workbench/overview 返回空队列与空样本"
               actionLabel="前往话题雷达"
-              onAction={() => router.push("/topic-radar")}
+              onAction={() => router.push("/topic-radar?view=candidates")}
             />
           ) : (
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,62fr)_minmax(0,38fr)]">
@@ -614,7 +725,7 @@ export default function OverviewPage() {
                       type="button"
                       variant="tertiary"
                       size="sm"
-                      onClick={() => router.push("/topic-radar")}
+                      onClick={() => router.push("/topic-radar?view=candidates")}
                     >
                       前往话题雷达
                     </Button>
@@ -1055,7 +1166,7 @@ export default function OverviewPage() {
                                 size="sm"
                                 onClick={() =>
                                   router.push(
-                                    `/briefs?viral_cluster=${clusterId}`,
+                                    `/briefs?viral_cluster=${encodeURIComponent(clusterId)}`,
                                   )
                                 }
                               >
@@ -1140,6 +1251,158 @@ export default function OverviewPage() {
           )}
         </div>
       ) : null}
+
+      <OverlayPanel
+        open={showScheduler}
+        onClose={() => setShowScheduler(false)}
+        title="执行每日更新调度"
+        description="调用 POST /api/topic-radar/scheduler/run，对已开启自动更新且状态非归档的非 FB 词条执行增量采集并自动重算近期热度趋势。"
+        widthClassName="max-w-[760px]"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowScheduler(false)}
+            >
+              关闭
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={schedulerMutation.isPending}
+              onClick={() => schedulerMutation.mutate()}
+            >
+              <Icon
+                icon={schedulerMutation.isPending ? RefreshCw : Play}
+                size={14}
+                className={
+                  schedulerMutation.isPending ? "animate-spin" : undefined
+                }
+              />
+              {schedulerMutation.isPending
+                ? "正在执行调度"
+                : "开始执行每日更新调度"}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <section className="grid gap-3 sm:grid-cols-2">
+            <InputField
+              label="单次调度最大处理条数（limit）"
+              type="number"
+              min={1}
+              max={500}
+              value={schedulerLimit}
+              hint="允许范围 1 到 500 条"
+              onChange={(event) =>
+                setSchedulerLimit(Number(event.target.value))
+              }
+            />
+            <div className="flex flex-col justify-end gap-1.5">
+              <CheckboxChip
+                label="忽略 next_scheduled_at，强制刷新（force=true）"
+                checked={schedulerForce}
+                onChange={setSchedulerForce}
+              />
+              <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                未勾选时仅处理已到期的自动更新词条；FB 词条始终不进入自动调度。
+              </p>
+            </div>
+          </section>
+
+          {schedulerError ? (
+            <p
+              role="alert"
+              className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            >
+              {schedulerError}
+            </p>
+          ) : null}
+
+          {schedulerResult ? (
+            <section className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]">
+              <p className="font-medium text-[var(--text-primary)]">
+                调度结果：处理 {schedulerResult.processed} 条 · 成功{" "}
+                {schedulerResult.succeeded} 条 · 失败 {schedulerResult.failed} 条
+              </p>
+              {schedulerResult.results.length > 0 ? (
+                <ul className="mt-2 flex max-h-[260px] flex-col gap-1.5 overflow-y-auto">
+                  {schedulerResult.results.map((entry) => (
+                    <li
+                      key={`${entry.item_id}-${entry.task_run_id ?? "run"}`}
+                      className="flex flex-wrap items-center gap-2 rounded-[4px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-2 py-1.5"
+                    >
+                      <StatusBadge
+                        variant={
+                          entry.error
+                            ? "danger"
+                            : entry.status === "success"
+                              ? "success"
+                              : "neutral"
+                        }
+                      >
+                        {entry.error
+                          ? "失败"
+                          : entry.status === "success"
+                            ? "成功"
+                            : entry.status}
+                      </StatusBadge>
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {platformDisplay(entry.platform)}
+                      </span>
+                      <span className="font-mono text-[var(--text-secondary)]">
+                        {formatHashtag(entry.keyword)}
+                      </span>
+                      <span className="tabular-nums text-[var(--text-muted)]">
+                        热度差值 {heatDeltaText(entry.heat_delta)}
+                      </span>
+                      {entry.heat_trend ? (
+                        <StatusBadge
+                          variant={trendBadgeVariant(entry.heat_trend)}
+                        >
+                          {entry.heat_trend}
+                        </StatusBadge>
+                      ) : null}
+                      {entry.error ? (
+                        <span className="text-[var(--danger-fg)]">
+                          {entry.error}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-1.5 text-[var(--text-muted)]">
+                  当前没有到期或匹配的自动更新词条；可勾选强制刷新或先在列表开启自动更新。
+                </p>
+              )}
+            </section>
+          ) : null}
+        </div>
+      </OverlayPanel>
+
+      <ExploreModal
+        open={exploreOpen}
+        meta={topicRadarMetaQuery.data}
+        onClose={() => setExploreOpen(false)}
+        onSubmitted={(result) => {
+          setExploreFeedback(
+            `探索完成：提交 ${result.themes_submitted ?? 0} 个主题 · 运行 ${result.runs.length} 次采集 · 新增 ${result.items_created} 条 · 更新 ${result.items_updated} 条 · 合并去重 ${result.items_merged} 条`,
+          );
+          invalidateOverview();
+        }}
+        onViewInRadar={(countryCode, category) => {
+          setExploreOpen(false);
+          const params = new URLSearchParams();
+          params.set("view", "table");
+          if (countryCode) params.set("country_code", countryCode);
+          if (category) params.set("applicable_category", category);
+          params.set("sort", "updated_desc");
+          router.push(`/topic-radar?${params.toString()}`);
+        }}
+      />
     </>
   );
 }

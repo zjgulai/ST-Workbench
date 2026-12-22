@@ -1882,6 +1882,174 @@ async def export_draft(
     )
 
 
+def _render_brief_markdown(brief: dict[str, Any]) -> str:
+    title = str(brief.get("title") or "未命名选题简报")
+    lines: list[str] = []
+    lines.append(f"# 选题简报 · {title}")
+    lines.append("")
+    lines.append("## 元数据")
+    lines.append("")
+    lines.append(f"- 简报 ID：{brief.get('id')}")
+    lines.append(f"- 简报状态：{brief.get('status')}")
+    lines.append(f"- 目标国家/地区：{brief.get('country_code')}")
+    lines.append(f"- 目标语种：{brief.get('locale')}")
+    lines.append(f"- 关联产品档案：{brief.get('profile_name') or '未关联'}")
+    lines.append(f"- 主 Hashtag：{brief.get('primary_item_keyword') or '未关联'}")
+    lines.append(f"- 爆款机制族：{brief.get('viral_cluster_id') or '未关联'}")
+    lines.append(f"- 证据等级：{brief.get('evidence_grade') or '未测'}")
+    lines.append(f"- 建议形式：{brief.get('recommended_format') or '未测'}")
+    lines.append(f"- 关联草稿数：{brief.get('draft_count', 0)}")
+    if brief.get("decided_by"):
+        lines.append(f"- 拍板人：{brief.get('decided_by')}")
+    if brief.get("decided_at"):
+        lines.append(f"- 拍板时间：{brief.get('decided_at')}")
+    if brief.get("approval_note"):
+        lines.append(f"- 拍板意见：{brief.get('approval_note')}")
+    if brief.get("rejection_reason"):
+        lines.append(f"- 退回原因：{brief.get('rejection_reason')}")
+    lines.append(f"- 创建时间：{brief.get('created_at')}")
+    lines.append(f"- 更新时间：{brief.get('updated_at')}")
+    lines.append("")
+
+    completeness = brief.get("evidence_completeness") or {}
+    lines.append("## 四源证据齐备度")
+    lines.append("")
+    lines.append(
+        f"- 已齐备：{completeness.get('ready_count', 0)} / {completeness.get('total_count', 4)}"
+    )
+    lines.append(
+        "- 绑定状态："
+        f"Hashtag={'已关联' if completeness.get('has_hashtag') else '未关联'}，"
+        f"产品档案={'已关联' if completeness.get('has_profile') else '未关联'}，"
+        f"VOC 原声={'已关联' if completeness.get('has_voc') else '未关联'}，"
+        f"爆款机制={'已关联' if completeness.get('has_viral') else '未关联'}"
+    )
+    missing_labels = completeness.get("missing_labels") or []
+    if missing_labels:
+        missing_text = "、".join(str(label) for label in missing_labels)
+        lines.append(f"- 待补充证据：{missing_text}")
+    lines.append("")
+
+    lines.append("## 选题依据与执行口径")
+    lines.append("")
+    lines.append(f"- 趋势判据：{brief.get('trend_signal_summary') or '未测'}")
+    lines.append(f"- 前三秒钩子：{brief.get('hook_three_seconds') or '未测'}")
+    lines.append(f"- 双身份分工：{brief.get('identity_division') or '未测'}")
+    lines.append(f"- 反证与边界：{brief.get('counterevidence_note') or '未测'}")
+    categories = brief.get("applicable_categories") or []
+    channels = brief.get("marketing_channels") or []
+    categories_text = "、".join(str(value) for value in categories) if categories else "未测"
+    channels_text = "、".join(str(value) for value in channels) if channels else "未测"
+    lines.append(f"- 适用品类：{categories_text}")
+    lines.append(f"- 营销渠道：{channels_text}")
+    redlines = brief.get("compliance_redlines") or []
+    if redlines:
+        lines.append("- 合规红线：")
+        for redline in redlines:
+            lines.append(f"  - {redline}")
+    else:
+        lines.append("- 合规红线：未测")
+    lines.append("")
+
+    lines.append("## 绑定 Hashtags")
+    lines.append("")
+    hashtags = brief.get("hashtags") or []
+    if hashtags:
+        lines.append("| Hashtag | 平台 | 国家/语种 | 优先级 | 热度 | 状态 |")
+        lines.append("|---|---|---|---|---|---|")
+        for tag in hashtags:
+            keyword = str(
+                tag.get("hashtag_display") or tag.get("keyword") or ""
+            ).replace("|", "/")
+            heat_score = tag.get("heat_score")
+            heat_text = str(heat_score) if heat_score is not None else "未测"
+            lines.append(
+                "| {keyword} | {platform} | {country} | {priority} | {heat} | {status} |".format(
+                    keyword=keyword,
+                    platform=tag.get("platform") or "未测",
+                    country=tag.get("country_code") or tag.get("locale") or "未测",
+                    priority=tag.get("usage_priority") or "未测",
+                    heat=heat_text,
+                    status=tag.get("status") or "未测",
+                )
+            )
+    else:
+        hashtag_keywords = brief.get("hashtag_keywords") or []
+        if hashtag_keywords:
+            lines.append(" ".join(str(keyword) for keyword in hashtag_keywords))
+        else:
+            lines.append("未绑定 Hashtag")
+    lines.append("")
+
+    lines.append("## 引用的 VOC 原声与爆款机制")
+    lines.append("")
+    voc_ids = brief.get("voc_record_ids") or []
+    voc_text = "、".join(str(value) for value in voc_ids) if voc_ids else "未关联"
+    lines.append(f"- VOC 原声编号：{voc_text}")
+    lines.append(f"- 爆款机制族：{brief.get('viral_cluster_id') or '未关联'}")
+    lines.append("")
+
+    draft_ids = brief.get("draft_ids") or []
+    if draft_ids or brief.get("latest_draft_id"):
+        lines.append("## 已生成双身份草稿")
+        lines.append("")
+        for draft_id in draft_ids:
+            lines.append(f"- {draft_id}")
+        if brief.get("latest_draft_id"):
+            lines.append(f"- 最新草稿：{brief.get('latest_draft_id')}")
+        lines.append("")
+
+    lines.append("## 证据边界与合规约束")
+    lines.append("")
+    lines.append(
+        "- VOC g7_status = BLOCKED，metric_rows = 0，本简报不引用 G7 阻断的定量情绪占比。"
+    )
+    lines.append(
+        "- 非医疗母婴安全边界：不构成医疗建议，不宣称预防、治疗或治愈任何疾病。"
+    )
+    lines.append(
+        "- 离线夹具与受限快照不等于全网真相；机器输出仅供人工拍板参考，无自动发布通道。"
+    )
+    lines.append("")
+    lines.append(EXPORT_IRON_LAW)
+    return "\n".join(lines) + "\n"
+
+
+async def export_brief(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    brief_id: uuid.UUID,
+    *,
+    fmt: str = "md",
+) -> tuple[str, str, str]:
+    export_format = (fmt or "").strip().lower()
+    if export_format not in {"md", "json"}:
+        raise TrendWorkbenchValidationError(
+            "unsupported_export_format: format must be md or json"
+        )
+    brief = await _get_brief_or_404(session, workspace_id, brief_id)
+    brief_dict, _drafts = await _hydrate_single_brief(session, brief)
+    boundary = _brief_evidence_boundary(brief_dict.get("evidence_completeness"))
+    exported_at = _utc_now().isoformat()
+    if export_format == "md":
+        content = _render_brief_markdown(brief_dict)
+        return (
+            content,
+            "text/markdown; charset=utf-8",
+            f"trend-brief-{brief.id}.md",
+        )
+    json_payload = {
+        "brief": brief_dict,
+        "evidence_boundary": boundary,
+        "exported_at": exported_at,
+    }
+    return (
+        json.dumps(json_payload, ensure_ascii=False, indent=2),
+        "application/json; charset=utf-8",
+        f"trend-brief-{brief.id}.json",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Overview 聚合
 # ---------------------------------------------------------------------------

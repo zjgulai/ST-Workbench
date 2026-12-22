@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ClipboardList,
+  Download,
   Plus,
   RefreshCw,
   Save,
@@ -22,6 +23,7 @@ import {
 import {
   approveBrief,
   createBrief,
+  downloadBriefExport,
   fetchBrief,
   fetchBriefs,
   fetchViralsSummary,
@@ -29,6 +31,7 @@ import {
   updateBrief,
   type BriefApproveResponse,
   type BriefDetailResponse,
+  type BriefExportFormat,
   type BriefItem,
   type BriefPayload,
   type BriefStatus,
@@ -450,6 +453,12 @@ function truncateQuote(value: string | null | undefined, max = 78): string {
   return raw.length <= max ? raw : `${raw.slice(0, max)}...`;
 }
 
+function formatByteSize(byteLength: number): string {
+  if (!Number.isFinite(byteLength) || byteLength < 0) return "未测";
+  if (byteLength < 1024) return `${byteLength} 字节`;
+  return `${(byteLength / 1024).toFixed(1)} KB（${byteLength} 字节）`;
+}
+
 function toggleStringValue(
   current: readonly string[],
   value: string,
@@ -493,6 +502,10 @@ export function BriefsWorkbench() {
   const [vocFilter, setVocFilter] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] =
+    useState<BriefExportFormat | null>(null);
   const [showRejectPanel, setShowRejectPanel] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
 
@@ -951,6 +964,23 @@ export function BriefsWorkbench() {
     approveMutation.isPending ||
     rejectMutation.isPending;
 
+  async function handleExportBrief(format: BriefExportFormat): Promise<void> {
+    if (!selectedExistingId) return;
+    setExportError(null);
+    setExportFeedback(null);
+    setExportingFormat(format);
+    try {
+      const outcome = await downloadBriefExport(selectedExistingId, format);
+      setExportFeedback(
+        `已导出 ${outcome.filename}（${formatByteSize(outcome.byteLength)}）`,
+      );
+    } catch (error) {
+      setExportError(`导出失败：${getErrorMessage(error)}`);
+    } finally {
+      setExportingFormat(null);
+    }
+  }
+
   function handleNewBrief(): void {
     loadedBriefKeyRef.current = null;
     setSelectedBriefId(NEW_BRIEF_ID);
@@ -959,6 +989,8 @@ export function BriefsWorkbench() {
     setVocFilter("");
     setFeedback(null);
     setErrorText(null);
+    setExportFeedback(null);
+    setExportError(null);
     setShowRejectPanel(false);
     setRejectionReason("");
   }
@@ -969,6 +1001,8 @@ export function BriefsWorkbench() {
     setFormState(briefToFormState(brief));
     setFeedback(null);
     setErrorText(null);
+    setExportFeedback(null);
+    setExportError(null);
     setShowRejectPanel(false);
     setRejectionReason("");
   }
@@ -1949,12 +1983,67 @@ export function BriefsWorkbench() {
             </StatusBadge>
           </>
         }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExportBrief("md")}
+              disabled={!selectedExistingId || exportingFormat !== null}
+              title={
+                !selectedExistingId
+                  ? "请先从左侧简报队列选择一份已保存的简报"
+                  : undefined
+              }
+            >
+              <Icon icon={Download} size={14} />
+              {exportingFormat === "md"
+                ? "正在导出 Markdown"
+                : "导出 Markdown (.md)"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExportBrief("json")}
+              disabled={!selectedExistingId || exportingFormat !== null}
+              title={
+                !selectedExistingId
+                  ? "请先从左侧简报队列选择一份已保存的简报"
+                  : undefined
+              }
+            >
+              <Icon icon={Download} size={14} />
+              {exportingFormat === "json"
+                ? "正在导出 JSON"
+                : "导出 JSON (.json)"}
+            </Button>
+          </>
+        }
       />
 
       <BoundaryStrip
         items={boundaryItems}
         note="离线夹具与受限样本不等于全网真相；简报不引用 G7 阻断的定量情绪占比，最终立项与草稿生成须经人工拍板。"
       />
+
+      {exportFeedback ? (
+        <p
+          role="status"
+          className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+        >
+          {exportFeedback}
+        </p>
+      ) : null}
+      {exportError ? (
+        <p
+          role="alert"
+          className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+        >
+          {exportError}
+        </p>
+      ) : null}
 
       <section aria-label="选题简报核心指标" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-end justify-between gap-2">

@@ -1,7 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Compass,
@@ -47,6 +55,7 @@ import {
   USAGE_PRIORITIES,
   buildHashtagClipboardText,
   buildTopicRadarMetricTiles,
+  buildTopicRadarViewSearch,
   countryDisplay,
   extractInitialFiltersFromSearch,
   formatAudienceList,
@@ -61,6 +70,7 @@ import {
   heatDeltaText,
   metaCountryOptions,
   metaOptionList,
+  normalizeTopicRadarTab,
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
@@ -73,6 +83,7 @@ import {
   toPlatformShortCode,
   trendBadgeVariant,
   type HashtagColumnKey,
+  type TopicRadarTab,
 } from "@/lib/topic-radar";
 import { PageHeader } from "@/components/ui/page-header";
 import { BoundaryStrip } from "@/components/ui/boundary-strip";
@@ -94,13 +105,18 @@ import {
 } from "@/components/topic-radar/import-export-modals";
 import { KeywordBatchModal } from "@/components/topic-radar/keyword-batch-modal";
 
-type TopicRadarTab = "table" | "analytics" | "candidates";
-
 const DEFAULT_FILTERS: TopicRadarItemFilters = {
   sort: "priority_desc",
   limit: 50,
   offset: 0,
 };
+
+function stripViewTabSearchParams(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("view");
+  params.delete("tab");
+  return params.toString();
+}
 
 const SOURCE_TYPE_OPTIONS = [
   { value: "profile_exploration", label: "产品档案挖掘" },
@@ -220,12 +236,32 @@ function renderCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
   }
 }
 
-export default function TopicRadarPage() {
+function TopicRadarPageContent() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchKey = searchParams ? searchParams.toString() : "";
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<TopicRadarTab>("table");
-  const [filters, setFilters] = useState<TopicRadarItemFilters>(DEFAULT_FILTERS);
-  const [qInput, setQInput] = useState("");
+  const [initialState] = useState(() => {
+    const parsed = extractInitialFiltersFromSearch(searchKey);
+    return {
+      tab: parsed.tab ?? ("table" as TopicRadarTab),
+      filters:
+        Object.keys(parsed.filters).length > 0
+          ? { ...DEFAULT_FILTERS, ...parsed.filters, offset: 0 }
+          : DEFAULT_FILTERS,
+      qInput: parsed.filters.q ?? "",
+    };
+  });
+  const [activeTab, setActiveTab] = useState<TopicRadarTab>(initialState.tab);
+  const [filters, setFilters] = useState<TopicRadarItemFilters>(
+    initialState.filters,
+  );
+  const [qInput, setQInput] = useState(initialState.qInput);
+  const appliedSearchKeyRef = useRef<string>(searchKey);
+  const appliedFilterKeyRef = useRef<string>(
+    stripViewTabSearchParams(searchKey),
+  );
   const [copyBusy, setCopyBusy] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -262,15 +298,43 @@ export default function TopicRadarPage() {
     void queryClient.invalidateQueries({ queryKey: ["overview-probes"] });
   }, [queryClient]);
 
+  const syncTabToUrl = useCallback(
+    (nextTab: TopicRadarTab) => {
+      const currentQuery = searchKey;
+      const nextSearch = buildTopicRadarViewSearch(currentQuery, nextTab);
+      const nextQuery = nextSearch.startsWith("?")
+        ? nextSearch.slice(1)
+        : nextSearch;
+      if (nextQuery === currentQuery) return;
+      const basePath =
+        pathname && pathname.length > 0 ? pathname : "/topic-radar";
+      router.replace(
+        nextQuery.length > 0 ? `${basePath}?${nextQuery}` : basePath,
+        { scroll: false },
+      );
+    },
+    [pathname, router, searchKey],
+  );
+
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const initial = extractInitialFiltersFromSearch(window.location.search);
-    if (Object.keys(initial.filters).length > 0) {
-      setFilters((previous) => ({ ...previous, ...initial.filters, offset: 0 }));
-      if (initial.filters.q) setQInput(initial.filters.q);
+    if (appliedSearchKeyRef.current === searchKey) return;
+    appliedSearchKeyRef.current = searchKey;
+    const parsed = extractInitialFiltersFromSearch(searchKey);
+    setActiveTab(parsed.tab ?? "table");
+    const filterKey = stripViewTabSearchParams(searchKey);
+    if (appliedFilterKeyRef.current !== filterKey) {
+      appliedFilterKeyRef.current = filterKey;
+      setFilters({ ...DEFAULT_FILTERS, ...parsed.filters, offset: 0 });
+      setQInput(parsed.filters.q ?? "");
     }
-    if (initial.tab) setActiveTab(initial.tab);
-  }, []);
+  }, [searchKey]);
+
+  function handleTabChange(id: string): void {
+    const nextTab = normalizeTopicRadarTab(id);
+    if (!nextTab) return;
+    setActiveTab(nextTab);
+    syncTabToUrl(nextTab);
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -577,6 +641,7 @@ export default function TopicRadarPage() {
   ): void {
     setExploreState((previous) => ({ ...previous, open: false }));
     setActiveTab("table");
+    syncTabToUrl("table");
     setQInput("");
     setFilters((previous) => ({
       ...previous,
@@ -774,7 +839,7 @@ export default function TopicRadarPage() {
       <HorizontalTabs
         tabs={tabs}
         value={activeTab}
-        onChange={(id) => setActiveTab(id as TopicRadarTab)}
+        onChange={handleTabChange}
         ariaLabel="话题雷达业务视图切换"
       />
 
@@ -1212,5 +1277,28 @@ export default function TopicRadarPage() {
         onViewInRadar={handleExploreViewInRadar}
       />
     </>
+  );
+}
+
+export default function TopicRadarPage() {
+  return (
+    <Suspense
+      fallback={
+        <section
+          aria-busy="true"
+          aria-live="polite"
+          className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-4"
+        >
+          <p className="text-[14px] leading-[22px] font-semibold text-[var(--text-primary)]">
+            正在加载话题雷达工作台
+          </p>
+          <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
+            正在准备 Hashtag 地图主底表、基础数据分析与候选挖掘视图。
+          </p>
+        </section>
+      }
+    >
+      <TopicRadarPageContent />
+    </Suspense>
   );
 }

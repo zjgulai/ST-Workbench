@@ -26,6 +26,7 @@ from data_intelligence_hub.services.trend_workbench_service import (
     create_brief,
     create_draft,
     ensure_evidence_boundary,
+    export_brief,
     export_draft,
     get_brief,
     get_draft,
@@ -254,6 +255,32 @@ async def approve_trend_workbench_brief(
         TrendWorkbenchConflictError,
     ) as exc:
         _raise_domain_error(exc)
+
+
+@router.get("/briefs/{brief_id}/export")
+async def export_trend_workbench_brief(
+    brief_id: uuid.UUID,
+    session: SessionDep,
+    context: AuthContextDep,
+    format: Annotated[str, Query()] = "md",
+) -> Response:
+    try:
+        content, media_type, filename = await export_brief(
+            session, context.workspace.id, brief_id, fmt=format
+        )
+    except (
+        TrendWorkbenchNotFoundError,
+        TrendWorkbenchValidationError,
+        TrendWorkbenchConflictError,
+    ) as exc:
+        _raise_domain_error(exc)
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        },
+    )
 
 
 @router.get("/drafts")

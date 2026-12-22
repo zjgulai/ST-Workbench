@@ -706,6 +706,14 @@ export type BriefApproveResponse = Readonly<{
   d10_state?: string;
 }>;
 
+export type BriefExportFormat = "md" | "json";
+
+export type BriefExportOutcome = Readonly<{
+  filename: string;
+  byteLength: number;
+  format: BriefExportFormat;
+}>;
+
 /* -------------------------------------------------------------------------- */
 /* Drafts                                                      */
 /* -------------------------------------------------------------------------- */
@@ -1118,14 +1126,11 @@ function parseFilenameFromDisposition(
   return fallback;
 }
 
-export async function downloadDraftExport(
-  id: string,
-  format: DraftExportFormat = "md",
-): Promise<DraftExportOutcome> {
-  const params = new URLSearchParams();
-  params.set("format", format);
-  const path = `/api/trend-workbench/drafts/${encodeURIComponent(id)}/export?${params.toString()}`;
-
+async function downloadExportFile<F extends "md" | "json">(
+  path: string,
+  fallbackFilename: string,
+  format: F,
+): Promise<{ filename: string; byteLength: number; format: F }> {
   let response: Response;
   try {
     response = await fetch(resolveApiUrl(path), {
@@ -1157,7 +1162,7 @@ export async function downloadDraftExport(
   const blob = await response.blob();
   const filename = parseFilenameFromDisposition(
     response.headers.get("content-disposition"),
-    `draft-${id}.${format}`,
+    fallbackFilename,
   );
 
   if (typeof window !== "undefined") {
@@ -1172,6 +1177,32 @@ export async function downloadDraftExport(
   }
 
   return { filename, byteLength: blob.size, format };
+}
+
+export async function downloadDraftExport(
+  id: string,
+  format: DraftExportFormat = "md",
+): Promise<DraftExportOutcome> {
+  const params = new URLSearchParams();
+  params.set("format", format);
+  return downloadExportFile(
+    `/api/trend-workbench/drafts/${encodeURIComponent(id)}/export?${params.toString()}`,
+    `draft-${id}.${format}`,
+    format,
+  );
+}
+
+export async function downloadBriefExport(
+  id: string,
+  format: BriefExportFormat = "md",
+): Promise<BriefExportOutcome> {
+  const params = new URLSearchParams();
+  params.set("format", format);
+  return downloadExportFile(
+    `/api/trend-workbench/briefs/${encodeURIComponent(id)}/export?${params.toString()}`,
+    `brief-${id}.${format}`,
+    format,
+  );
 }
 
 /* -------------------------------------------------------------------------- */

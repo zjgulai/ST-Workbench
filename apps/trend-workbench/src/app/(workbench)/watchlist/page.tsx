@@ -701,7 +701,7 @@ export default function WatchlistPage() {
           title="当前视图下暂无符合条件的监测词条"
           description="可切换至「P0/P1 核心词池」或「全部状态词条」，或先在话题雷达将候选词设为 P0/P1 并转入重点监测。"
           actionLabel="前往话题雷达"
-          onAction={() => router.push("/topic-radar")}
+          onAction={() => router.push("/topic-radar?view=candidates")}
         />
       ) : null}
 
