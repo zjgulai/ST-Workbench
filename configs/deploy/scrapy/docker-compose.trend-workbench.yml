@@ -1,0 +1,81 @@
+# 「起势 · 内容趋势观星台」补齐 / 覆盖编排（配合 docker-compose.yml 使用）。
+#
+# 用法示例：
+#   docker compose --env-file /opt/data-achieve-scrapy/.env.production \
+#     -f configs/deploy/scrapy/docker-compose.yml \
+#     -f configs/deploy/scrapy/docker-compose.trend-workbench.yml \
+#     up -d --build api trend-workbench
+#
+# 设计约束：
+#   1. 不修改既有 docker-compose.yml；本文件仅追加 trend-workbench 并为 api 注入只读归档路径。
+#   2. 三个冻结归档目录均以只读 (:ro) 挂载到 /app/readonly-snapshots/...，不随容器重启改写。
+#   3. trend-workbench 通过运行时动态代理读取 API_INTERNAL_URL=http://api:8000，
+#      无需在构建期固化后端地址。
+#   4. 离线工作台默认 COLLECTION_NETWORK_MODE=offline；切到实网须按
+#      docs/workflows/workflow-social-trend-workbench.md 的受限出口流程显式配置。
+
+name: data_achieve_scrapy
+
+services:
+  api:
+    environment:
+      COLLECTION_NETWORK_MODE: ${COLLECTION_NETWORK_MODE:-offline}
+      VOC_ARTIFACTS_DIR: /app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2
+      INSIGHT_VIRAL_DIR: /app/readonly-snapshots/insight_pipeline/tiktok_viral
+      INSIGHT_REPORTS_DIR: /app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31
+    volumes:
+      - ../../../voc_pipeline/artifacts/run-20261029-v2:/app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2:ro
+      - ../../../insight_pipeline/tiktok_viral:/app/readonly-snapshots/insight_pipeline/tiktok_viral:ro
+      - ../../../tools/insight-reports/tiktok-viral-topic/2026-10-31:/app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31:ro
+
+  trend-workbench:
+    build:
+      context: ../../..
+      dockerfile: apps/trend-workbench/Dockerfile
+      args:
+        NPM_CONFIG_REGISTRY: ${SCRAPY_NPM_REGISTRY:-https://registry.npmjs.org/}
+        COREPACK_NPM_REGISTRY: ${SCRAPY_NPM_REGISTRY:-https://registry.npmjs.org/}
+    container_name: data_achieve_scrapy_trend_workbench
+    image: data_achieve_scrapy_trend_workbench:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      HOSTNAME: 0.0.0.0
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      PORT: "3002"
+      # middleware 真实验签需要与 API、console、web 使用同一签名密钥；不写明文。
+      JWT_SECRET: ${SCRAPY_JWT_SECRET:?SCRAPY_JWT_SECRET is required}
+      API_INTERNAL_URL: http://api:8000
+      COLLECTION_NETWORK_MODE: offline
+      VOC_ARTIFACTS_DIR: /app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2
+      INSIGHT_VIRAL_DIR: /app/readonly-snapshots/insight_pipeline/tiktok_viral
+      INSIGHT_REPORTS_DIR: /app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31
+    ports:
+      - "${TREND_WORKBENCH_PORT:-3002}:3002"
+    expose:
+      - "3002"
+    volumes:
+      - ../../../voc_pipeline/artifacts/run-20261029-v2:/app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2:ro
+      - ../../../insight_pipeline/tiktok_viral:/app/readonly-snapshots/insight_pipeline/tiktok_viral:ro
+      - ../../../tools/insight-reports/tiktok-viral-topic/2026-10-31:/app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31:ro
+    healthcheck:
+      # 通过运行时 /api/* 动态代理探测 api:8000，验证整条同源链路可达。
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:3002/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - scrapy_internal
+
+networks:
+  scrapy_internal:
+    name: data_achieve_scrapy_internal
+    driver: bridge

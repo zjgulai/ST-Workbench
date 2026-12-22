@@ -16,6 +16,9 @@ description: 欧洲多语种社媒原生关键词与话题雷达模块的本地�
   `instagram_topic_search` / `youtube_topic_search` / `tiktok_topic_search`，
   全部经 `collector 抽象层` 执行并落 `Source -> CollectionTask -> TaskRun -> RawRecord`，
   再由服务层聚合去重为 `topic_radar_items`。
+- 业务工作台：面向业务选品与内容策源的「起势 · 内容趋势观星台」（`apps/trend-workbench`，端口 `:3002`）
+  与 `:3001` 工程运维控制台的职责边界、15 列 Excel 底表规范、9 大页面操作指南及实网 Provider 切换步骤见
+  [起势 · 内容趋势观星台操作手册](./workflow-social-trend-workbench.md)。
 
 ## 三平台统计口径
 
@@ -43,6 +46,8 @@ heat_score = (0.7 * log_norm(primary, primary_ref)
 按更高热度/最新指标更新。
 
 ## 本地启动
+
+> 双前端协作：本节为 `:3001` 控制台与后端 API 的基础启动步骤；如需同时启动 `:3002` 起势业务工作台、使用一键脚本 `./scripts/dev-trend-workbench.sh` 或 Docker Compose 编排，见 [起势 · 内容趋势观星台操作手册](./workflow-social-trend-workbench.md)。
 
 ### 环境变量示例
 
