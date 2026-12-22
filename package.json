@@ -1,0 +1,17 @@
+{
+  "name": "data-intelligence-hub",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "dev:web": "corepack pnpm --dir apps/web dev",
+    "lint:web": "corepack pnpm --dir apps/web lint",
+    "test:web": "corepack pnpm --dir apps/web test",
+    "test:console:e2e": "pnpm --dir apps/scraper-console test:e2e",
+    "test:console:e2e:ui": "pnpm --dir apps/scraper-console exec playwright test --ui"
+  },
+  "pnpm": {
+    "overrides": {
+      "postcss": "8.5.15"
+    }
+  }
+}

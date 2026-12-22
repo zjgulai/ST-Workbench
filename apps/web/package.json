@@ -1,0 +1,45 @@
+{
+  "name": "data-intelligence-hub-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:real": "bash -c '[ -n \"${PLAYWRIGHT_BASE_URL:-}\" ] || { echo \"PLAYWRIGHT_BASE_URL 必须显式设置。该命令不再有默认目标——默认指向某一台生产等于把未授权的写入风险留给下一个人。\" >&2; exit 2; }; PLAYWRIGHT_BASE_PATH=\"${PLAYWRIGHT_BASE_PATH:-/insight}\" PLAYWRIGHT_CHAIN_ALLOW_REMOTE=true pnpm exec playwright test -c playwright.real-chain.config.ts --project=readonly'",
+    "test:watch": "vitest",
+    "test:e2e:chain": "cd ../.. && bash scripts/verify-real-chain-e2e.sh"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
+    "@tanstack/react-table": "^8.20.0",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.468.0",
+    "next": "^15.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-hook-form": "^7.54.0",
+    "recharts": "^2.15.0",
+    "tailwind-merge": "^2.5.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.2.0",
+    "@playwright/test": "^1.60.0",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "eslint": "^9.16.0",
+    "eslint-config-next": "^15.0.0",
+    "jsdom": "^25.0.0",
+    "prettier": "^3.4.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "platform_id": "google_trends",
+  "notes": [
+    {
+      "scope": "endpoint",
+      "target": "apify_google_trends_scraper",
+      "symptom": "apify/google-trends-scraper 30 天实测成功率仅 56.6%（官方出品但近半失败），本项目试跑也遇 408 超时",
+      "cause": "上游不稳定；官方 actor 维护质量与 Store 排名不匹配",
+      "workaround": "2026-10-14 换 data_xplorer/google-trends-fast-scraper（99.5%）。注意：timeframe 必须用官方枚举（'now 7-d' 等），'LAST_7_DAYS' 会 400；keyword 模式不要传空字符串 geo",
+      "failure_class": "upstream_unstable",
+      "severity": "blocker",
+      "verified_at": "2026-10-14",
+      "source_ref": "docs/apify-actors/RESEARCH-PLAN.md",
+      "tags": [
+        "actor-replacement",
+        "apify"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_google_trends_scraper",
+      "symptom": "客户端读超时（The read operation timed out），不是上游报错",
+      "cause": "apify/google-trends-scraper 的 run 等待时间超过 quick-collect 的同步等待窗口；采集器内部 APIFY_TIMEOUT=30s、APIFY_RUN_WAIT_TIMEOUT=600s，而 quick-collect 路由是同步返回的",
+      "workaround": "走异步任务（POST /api/tasks/{id}/run + 轮询 /api/tasks/runs）而不是 quick-collect；或调小 searchTerms 数量与 geo 范围",
+      "failure_class": "timeout",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "timeout",
+        "quick-collect"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_google_trends_scraper",
+      "symptom": "此前 collection_timeout: collector exceeded 300s",
+      "cause": "服务层预算 300s 小于 Apify 内部 600s 等待，服务先取消采集器",
+      "workaround": "已修：服务层默认预算提到 660s（大于内部 600s）。2026-10-19 复测通过，1 条",
+      "failure_class": "timeout",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "timeout-budget",
+        "fixed-2026-10-19"
+      ]
+    }
+  ]
+}

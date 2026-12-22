@@ -1,0 +1,19 @@
+{
+  "schema_version": "mypy-baseline-provenance.v1",
+  "generated_at": "2026-11-02T09:27:24+00:00",
+  "commit": "167b8bc56c99f6330becab14f9365f082b14e9d1",
+  "python_version": "3.12.13",
+  "paths": [
+    "src",
+    "tests"
+  ],
+  "mypy_flags": [
+    "--no-incremental",
+    "--no-pretty",
+    "--show-error-codes",
+    "--no-error-summary",
+    "--no-color-output"
+  ],
+  "signatures": 459,
+  "diagnostics": 934
+}

@@ -1,0 +1,148 @@
+{
+  "platform_id": "tiktok",
+  "notes": [
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_ads_search",
+      "symptom": "http_status_error: upstream returned 422 | Field required: material_id",
+      "cause": "_build_params 对该端点返回 {}，而官方 spec 的 POST body 必填 material_id（industry / country_code 有默认值）",
+      "workaround": "已修：透传 material_id / industry / country_code；演示值取自 apify/tikhub 的 top ads 结果。注意 material_id 属业务 ID，调用方要传自己的素材 ID",
+      "failure_class": "params_invalid",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "post-only",
+        "needs-business-id",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_live_search",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_live_search_result 放在 data.data（list），且有两种条目形状：{\"type\":1,\"lives\":{...}} 与 {\"type\":2,\"anchor\":{\"owner_user_info\":...}}；tiktok 分支认不出",
+      "workaround": "已修：_extract_items 增加 tiktok 分支（含 data.data / products / materials），_normalize_tiktok_live 兼容两种形状。同一响应由 0 条变 20 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_shop_products",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_search_products_list 放在 data.data.products（list），字段是 product_id/title/seo_url/product_price_info",
+      "workaround": "已修：_normalize_tiktok_product 抽 product_id/title/seo_url/price/sold_info。同一响应由 0 条变 15 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_top_ads",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "get_top_ads_spotlight 放在 data.data.materials（list），字段是 id/highlight/ctr/cost/like/video_info",
+      "workaround": "已修：_normalize_tiktok_ad 抽 material_id/highlight/ctr/like/video_info。同一响应由 0 条变 5 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_ads_detail",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "get_ads_detail（POST）的 data.data 是单个广告对象；且 body 的键是 ads_id 不是 ad_id，演示值曾是占位 123456",
+      "workaround": "已修：提取器识别单对象形状；演示参数换成 top ads 回收的真实素材 ID。实测 0 -> 1 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_live_room_detail",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_live_room_info 的 data.data 是单个直播间对象（261 个字段），主播在 owner；演示 room_id 曾是 123456",
+      "workaround": "已修：单对象形状识别 + _normalize_tiktok_live 兼容 owner/title。实测 0 -> 1 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_hashtag_posts",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "演示 ch_id 是占位 7654567，不是真实话题 ID",
+      "workaround": "已修：从视频搜索结果的 challenge cid 回收真实 ID。实测 0 -> 20 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_tiktok_ads_keyword_suggest",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "get_query_suggestions 是 POST，body 需要 query/count，原先 _build_params 返回 {}；补上后上游对 query=python 仍返回空列表（上游侧无联想词）",
+      "workaround": "参数已正确传递；该端点暂视为 empty，换更常见的 seed 词可能出数据",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "tikhub_tiktok_creator_info、tikhub_tiktok_live_user",
+      "symptom": "2026-10-19 复测仍 400",
+      "cause": "两端点共用上游 fetch_creator_info，参数 creator_uid 为真实数字 uid 且符合规范（required），上游仍返回通用拒绝。属上游侧问题",
+      "workaround": "带 request_id 报 TikHub 支持",
+      "failure_class": "upstream_4xx",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "tikhub",
+        "upstream-side"
+      ]
+    }
+  ]
+}

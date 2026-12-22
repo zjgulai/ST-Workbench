@@ -1,0 +1,53 @@
+@import "../../../../opendesign/design-systems/data-intelligence-product/tokens/colors_and_type.css";
+@import "tailwindcss";
+
+:root {
+  /* Compatibility aliases for existing modules during the staged migration. */
+  --background: var(--surface-canvas);
+  --foreground: var(--text-primary);
+  --muted: var(--text-tertiary);
+  --border: var(--border-subtle);
+  --panel: var(--surface-primary);
+  --panel-strong: var(--surface-secondary);
+  --accent: var(--action-primary);
+  --accent-foreground: var(--text-inverse);
+  --warning: var(--state-warning);
+  --risk: var(--state-danger);
+  --info: var(--state-info);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--foreground);
+  font: var(--body);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+::selection {
+  background: var(--accent-1-soft);
+  color: var(--text-primary);
+}

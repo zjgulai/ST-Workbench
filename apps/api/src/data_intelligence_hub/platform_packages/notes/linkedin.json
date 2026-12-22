@@ -1,0 +1,83 @@
+{
+  "platform_id": "linkedin",
+  "notes": [
+    {
+      "scope": "platform",
+      "target": "linkedin",
+      "symptom": "tikhub_linkedin_* 多个端点返回 records=0（无报错），apify_linkedin_jobs/company_search 亦为空",
+      "cause": "LinkedIn 上游对无有效会话的请求返回空结果集；演示参数不足以触发真实数据",
+      "workaround": "视为“需真实会话/参数”的高不稳定端点；不要据此判定能力可用，接入前用小样本人工验证",
+      "failure_class": "empty_records",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "tikhub",
+        "linkedin"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_linkedin_company_profile",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "get_company_profile 的 data 直接就是单个公司对象（id/name/followers/about/description/url），不是列表；没有 linkedin 分支时提取返回空",
+      "workaround": "已修：_extract_items 增加 linkedin 分支（有 name/id 时返回 [data]）",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_linkedin_company_search_scraper",
+      "symptom": "运行成功但数据集 0 条",
+      "cause": "演示参数用了 searchQuery/maxItems，而 khadinakbar/linkedin-company-search-scraper 的键是 keywords/maxResults；且 keywords 必须是**字符串**（传数组会被 400 must be string 拒绝）",
+      "workaround": "已修：keywords=\"software company\" + maxResults=3，实测 3 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "input-schema",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_linkedin_jobs_scraper",
+      "symptom": "运行成功但数据集 0 条",
+      "cause": "演示参数用了 title/location/maxJobs，而 freshdata/linkedin-job-scraper 的键是 keywords/geo_code/date_posted 等",
+      "workaround": "已修：keywords=\"Python Developer\"，实测 1 条（结果是响应信封，字段较浅）",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "input-schema",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "linkedin",
+      "symptom": "2026-10-19 复测：tikhub_linkedin_* 五个端点仍全部 400",
+      "cause": "错误体是上游通用拒绝（Request failed. Please retry... You won't be charged）。已用 TikHub OpenAPI 核对：路径在规范内，参数与规范一致（get_user_posts 发 url、get_post_comments 发 urn、search_jobs 发 keywords）。判定为上游侧/账号级限制",
+      "workaround": "带 request_id 报 TikHub 支持；在此之前不要把 tikhub_linkedin_* 当可用能力",
+      "failure_class": "upstream_4xx",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "tikhub",
+        "upstream-side"
+      ]
+    }
+  ]
+}

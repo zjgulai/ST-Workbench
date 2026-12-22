@@ -1,0 +1,115 @@
+{
+  "platform_id": "amazon",
+  "notes": [
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_reviews_extractor",
+      "symptom": "run SUCCEEDED（exit 0）但恒 0 条；日志报 NOTICE: Amazon US has restricted access to text reviews，实际请求 404（US/DE 双区实测）",
+      "cause": "web_wanderer/amazon-reviews-extractor 的评论抓取端点被 Amazon 封禁；Store 30 天成功率 99.8% 是假象——run 都成功退出但没有数据（2026-10-15 生产实测+直连复测发现）",
+      "workaround": "降级②改判失效。评论主力用 axesso（sweep 实测 10 条），降级①走 junglee/amazon-reviews-scraper（96.2%）。教训：SUCCEEDED ≠ 有数据，电商评论类端点验收必须看 records_count 而非 run 状态",
+      "failure_class": "empty_result",
+      "severity": "blocker",
+      "verified_at": "2026-10-15",
+      "source_ref": "reports/live-sweep/2026-10-15.jsonl",
+      "tags": [
+        "silent-failure",
+        "amazon-reviews",
+        "monthly-check"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_bsr_tracker",
+      "symptom": "marketplace-scrapers/amazon-bsr-scraper 已从 Apify Store 下架（API 仍可调但无商店页，随时可能停摆且无通知）",
+      "cause": "作者下架或 Apify 审核移除；下架不影响存量调用但不保证持续",
+      "workaround": "2026-10-14 标记风险。BSR 追踪替代路径：apify_amazon_bestsellers 的 position + categoryFullName 字段（91.8% 成功率），或 junglee/amazon-crawler 的 rank 字段。建议接入清单加「Store 页存在性」月检",
+      "failure_class": "upstream_deprecated",
+      "severity": "blocker",
+      "verified_at": "2026-10-14",
+      "source_ref": "docs/apify-actors/RESEARCH-PLAN.md",
+      "tags": [
+        "delisted",
+        "apify"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_bestsellers",
+      "symptom": "403，1 秒内失败；Actor 元数据查询返回 record-not-found",
+      "cause": "simpleapi/amazon-bestsellers-scraper 已从 Apify Store 下架，任何第三方发起运行都被 403 挡回（403 而不是 404，容易被误判为反爬）",
+      "workaround": "已改指 junglee/amazon-bestsellers（categoryUrls 必填、maxItemsPerStartUrl 限流、depthOfCrawl 控制子类目）",
+      "failure_class": "upstream_4xx",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "dead-actor",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "amazon",
+      "symptom": "apify_amazon_bsr_tracker、apify_amazon_competitor_research 的 Apify run 状态为 FAILED",
+      "cause": "入参/代理被 Amazon 拒绝，失败发生在 Actor 内部（run 已创建），与 403 类不同——需要读 run log 才能定位",
+      "workaround": "用 GET /v2/actor-runs/<runId>/log 看 Actor 自身日志；apify_amazon_product_scraper 与 apify_amazon_reviews_scraper 已验证可用，可作首选替代",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "actor-failed"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_bsr_tracker",
+      "symptom": "Apify run FAILED，日志 exit_code=91",
+      "cause": "ValueError: marketplace 'amazon.com' not in ['AU','CA','DE','ES','FR','IT','JP','NL','UK','US'] —— marketplaces 收 ISO 国家码，不是站点域名。另外 ASIN 必须在该站点有 BSR 榜：同一个 ASIN 在不同时刻会时有时无（实测 B09G9FPHY6+US 一次 1 条、一次 0 条）。",
+      "workaround": "已修：直接采用 Actor 自己的 prefill（asins=['0735211299','1612680194']、marketplaces=['UK']），实测 2 条。取 prefill 而不是自己挑值，这条对其它 Actor 同样适用。",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "run-log",
+        "fixed-2026-10-10"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_competitor_research",
+      "symptom": "Apify run FAILED，日志 NO_USABLE_RESULTS",
+      "cause": "Actor 自述 No Amazon product pages were successfully extracted —— Amazon 反爬，加了 Apify 代理仍然失败",
+      "workaround": "Actor 侧/反爬问题，改入参无效；需要更强的住宅代理或换 Actor",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "run-log",
+        "anti-bot"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_amazon_competitor_research",
+      "symptom": "此前 Apify run FAILED（NO_USABLE_RESULTS）",
+      "cause": "Actor 侧反爬；入参无误",
+      "workaround": "2026-10-19 复测通过（1 条）。判定为上游瞬态，保留观察",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "transient",
+        "recovered-2026-10-19"
+      ]
+    }
+  ]
+}

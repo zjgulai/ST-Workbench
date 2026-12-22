@@ -1,0 +1,90 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+apps/web/test-results/
+apps/web/playwright-report/
+apps/api/tmp/**
+
+tmp/**
+!tmp/
+!tmp/**/
+!tmp/**/.gitkeep
+
+*.log
+*.sqlite
+*.sqlite3
+*.pem
+*.key
+
+# Local verification sweep reports (machine-readable artifacts)
+# 只忽略仓库根目录的 reports/。控制台页面 src/app/reports/ 必须入库。
+/reports/
+
+# Local autonomous loop control
+.Codex/
+.codegraph/
+.kiro/
+TODO.md
+
+# Runtime-generated / local-only directories
+tmp/
+output/
+drafts/
+archive/
+ref/
+assets/
+# 例外：console 源码树下的资产域目录。
+# 宽泛的 assets/ 会静默吞掉它们，且不止一处。
+# 通配规则覆盖现有的与将来的，避免逐个补。
+!apps/scraper-console/src/**/assets/
+!apps/scraper-console/src/**/assets/**
+generated/
+docs/playbooks/platforms/
+.playwright-cli/
+.playwright-mcp/
+.omo/
+.superpowers/
+.gitnexus/
+data_scrapy-apify-docs/
+
+# 并行工作树统一放在主仓内，见 docs/standards/project-workspace-hygiene.md
+.worktrees/
+
+# Large generated files
+*.html
+!apps/scraper-console/public/**/*.html
+!apps/web/public/**/*.html
+# 例外：设计稿预览需入库。仓库曾因缺这条丢过文件。
+!docs/design/**/*.html
+# 例外：洞察报告包与报告构建源必须入库。导入器按字节校验 report.html。
+!tools/insight-reports/**/*.html
+!insight_pipeline/**/*.html
+
+# Baidu Cloud sync temp files
+*.baiduyun.uploading.cfg
+
+# ABI 飞书写入临时载荷
+.abi_tmp/
+
+# 可再生的分析中间产物（见 insight_pipeline/tiktok_viral/README.md）
+insight_pipeline/tiktok_viral/data/_classified_first.json
+insight_pipeline/tiktok_viral/data/questions.tsv
+insight_pipeline/tiktok_viral/data/questions_sorted.tsv

@@ -1,0 +1,35 @@
+{
+  "platform_id": "booking",
+  "notes": [
+    {
+      "scope": "endpoint",
+      "target": "apify_booking_scraper",
+      "symptom": "run SUCCEEDED 但数据集 0 条（早前那次是 ABORTED）",
+      "cause": "日志：The property doesn't exist, or the property URL might be invalid —— 演示酒店 URL 是编的。改用搜索 URL 则两次都 TIMED-OUT（>300s）",
+      "workaround": "需要真实的 booking 酒店页 URL；搜索类 URL 太慢，不适合同步采集",
+      "failure_class": "empty_records",
+      "severity": "warning",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "run-log"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_booking_scraper",
+      "symptom": "2026-10-19 复测仍 Apify run FAILED",
+      "cause": "入参已按 schema 提供（search/checkIn/checkOut），Actor 自身失败",
+      "workaround": "读 run log 或换 Actor；一个 sprint 内无替代就退役",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "actor-side"
+      ]
+    }
+  ]
+}

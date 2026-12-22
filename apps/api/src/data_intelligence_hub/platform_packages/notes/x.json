@@ -1,0 +1,67 @@
+{
+  "platform_id": "x",
+  "notes": [
+    {
+      "scope": "platform",
+      "target": "x",
+      "symptom": "twscrape_search / _user_tweets / _trends 报 “No Twitter accounts configured”",
+      "cause": "twscrape 需要登录态账号池，生产未配置 TWITTER_ACCOUNTS_JSON / TWITTER_ACCOUNTS_FILE",
+      "workaround": "配置 TWITTER_ACCOUNTS_JSON（账号+代理）后重建；否则用 tikhub_x_* 或 apify_x_* 替代",
+      "failure_class": "config_gated",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "twscrape",
+        "credentials"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_x_trending",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_trending 放在 data.trends（list of {name, description, context}）；x 分支只找 timeline，认不出 trends",
+      "workaround": "已修：_extract_items 增加 trends 分支，_normalize_x_trend 抽 name/description/context。同一响应由 0 条变 50 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_x_user_followers",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_user_followers 在 data.followers（list of 50），x 提取分支只找 timeline/trends；演示 username 曾是不存在的 python",
+      "workaround": "已修：新增 followers 分支，username 换成搜索结果里的真实账号。实测 0 -> 50 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_x_user_tweets",
+      "symptom": "2026-10-19 复测仍 400",
+      "cause": "参数 screen_name 与 OpenAPI 规范一致，上游仍返回通用拒绝。属上游侧问题",
+      "workaround": "带 request_id 报 TikHub 支持",
+      "failure_class": "upstream_4xx",
+      "severity": "warning",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "tikhub",
+        "upstream-side"
+      ]
+    }
+  ]
+}

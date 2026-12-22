@@ -1,0 +1,50 @@
+{
+  "platform_id": "weibo",
+  "notes": [
+    {
+      "scope": "platform",
+      "target": "weibo",
+      "symptom": "weibo_keyword_search / _user_posts / _trending_topics 报 http_connection_failed",
+      "cause": "生产服务器 IP 直连该站点超时（http_connection_failed）",
+      "workaround": "改用 tikhub_* 对应端点，或在服务器配置可用的 HTTP_PROXY/HTTPS_PROXY 后重试",
+      "failure_class": "network_proxy",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "egress"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "tikhub_weibo_user_posts",
+      "symptom": "运行成功但恒返回 0 条",
+      "cause": "fetch_user_posts 的微博列表在 data.data.list，多套了一层 data",
+      "workaround": "已修：作用域展开。实测 0 -> 20 条",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "normalizer",
+        "upstream-shape",
+        "fixed-2026-10-10"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "weibo",
+      "symptom": "http_connection_failed: upstream connection failed（0.2s 内立即失败）",
+      "cause": "这些端点走自建的 MediaCrawler 服务，默认地址 http://localhost:8080。容器里连它得到 ConnectError [Errno 111] Connection refused —— 是**服务没部署**，不是出口被墙。（此前把这一批误判为\"需要代理\"。）",
+      "workaround": "部署 MediaCrawler 并设置 MEDIACRAWLER_BASE_URL 指向它；MEDIACRAWLER_BASE_URL 缺失时本平台端点已归为 config-gated。MediaCrawler 需要登录态（扫码），部署前先确认账号方案。",
+      "failure_class": "config_gated",
+      "severity": "blocker",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "self-hosted",
+        "mediacrawler"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "platform_id": "target",
+  "notes": [
+    {
+      "scope": "endpoint",
+      "target": "apify_target_products_scraper",
+      "symptom": "Apify run 状态 FAILED",
+      "cause": "入参已按 schema 修正（searchQueries/maxProductsPerSearch），run 能创建，但 Actor 自身以 FAILED 结束",
+      "workaround": "Actor 侧问题，改入参无效；需要读 run log 或换 Actor",
+      "failure_class": "actor_failed",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "actor-failed"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_target_products_scraper",
+      "symptom": "Apify run FAILED，日志 'Target page navigation failed while loading plp_search_v2.'",
+      "cause": "Actor 尝试轮换出口 IP 仍失败 —— Target 反爬",
+      "workaround": "Actor 侧/反爬问题，改入参无效",
+      "failure_class": "actor_failed",
+      "severity": "warning",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "run-log",
+        "anti-bot"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_target_products_scraper",
+      "symptom": "2026-10-19 复测仍 Apify run FAILED（93s）",
+      "cause": "Actor 尝试轮换出口 IP 仍被 Target 反爬拦截，与 10-09/10-10 结论一致",
+      "workaround": "读 run log 或换 Actor；一个 sprint 内无替代就退役",
+      "failure_class": "actor_failed",
+      "severity": "blocker",
+      "verified_at": "2026-10-19",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "actor-side"
+      ]
+    }
+  ]
+}

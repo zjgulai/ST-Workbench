@@ -1,0 +1,8 @@
+{
+  "schema_version": "tool-catalog.v1",
+  "contract_version": "tool.v1",
+  "catalog_digest": "ccf09700b1c2067c0792245a9913c4b2eaf1261e87134516a28e6c8617cc15fc",
+  "tool_count": 287,
+  "canonical_tool_count": 287,
+  "executable_count": 229
+}

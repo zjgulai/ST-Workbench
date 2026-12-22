@@ -1,0 +1,202 @@
+{
+  "platform_id": "web",
+  "notes": [
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "Exa 系列端点（exa_search_auto / exa_answer / exa_contents / exa_deep_* 等 16 个）调用后 records=0，错误为 “EXA_API_KEY not set”",
+      "cause": "生产 API 容器运行时环境未注入 EXA_API_KEY；compose 已声明该变量但服务器 .env.production 未提供值",
+      "workaround": "在服务器 .env.production 增加 EXA_API_KEY=<key> 后重建 api 容器；在此之前不要把 Exa 端点视为可采集",
+      "failure_class": "config_gated",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "credentials",
+        "exa"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "firecrawl_crawl / firecrawl_extract / firecrawl_batch_scrape 报缺 FIRECRAWL_API_KEY",
+      "cause": "FIRECRAWL_API_KEY 未在 compose/.env.production 中配置",
+      "workaround": "配置 FIRECRAWL_API_KEY（及可选 FIRECRAWL_BASE_URL）后重建 api 容器",
+      "failure_class": "config_gated",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "credentials",
+        "firecrawl"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "playwright_browser_text / _html / _screenshot 返回 “playwright_not_installed: add 'browser' extra and rebuild image”",
+      "cause": "api 镜像构建时未开启 INSTALL_PLAYWRIGHT，容器内无 Chromium",
+      "workaround": "构建镜像时传 build-arg INSTALL_PLAYWRIGHT=true 重建 api 容器",
+      "failure_class": "container_missing",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "playwright",
+        "build"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "anydoc_file_to_markdown 对 PDF 报 “markitdown ... PdfConverter MissingDependencyException”",
+      "cause": "markitdown 的可选 PDF 依赖未装进 API 镜像",
+      "workaround": "在镜像中安装 markitdown 的 PDF extra（markitdown[pdf]）后重建；否则该端点标 verified 也是不可用的",
+      "failure_class": "container_missing",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "anydoc",
+        "build"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "browser_use_task 返回 “browser-use not installed — pip install browser-use”",
+      "cause": "browser-use 与 LLM key 均未在镜像/环境中提供",
+      "workaround": "安装 browser-use 并配置 ANTHROPIC_API_KEY 或 OPENAI_API_KEY 后重建；否则视为 config-gated",
+      "failure_class": "container_missing",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "browser-use"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "robin_darkweb_search / _username / _email 返回 records=0（无报错）",
+      "cause": "Robin 暗网采集依赖 Tor 出口，生产容器未运行 Tor",
+      "workaround": "在服务器安装 tor 并以 INSTALL_OSINT=true 重建；否则应视为 config-gated 而非可采集",
+      "failure_class": "empty_records",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "robin",
+        "tor"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "aliens_eye_basic/_advanced/_correlate/_recurse/_batch 请求超时（>180s）",
+      "cause": "Aliens Eye 全平台扫描耗时长，超出默认采集超时",
+      "workaround": "增大超时或限定 sites 范围；对交互式调用不适用",
+      "failure_class": "timeout",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "aliens-eye"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "autoscraper_enhanced_web / bestblogs_articles / blackbird_email_osint / blackbird_username_osint 曾一律返回 400 “Collector ... is not available”",
+      "cause": "这四个 collector 已注册且有校验函数，但漏在播种清单 COLLECTOR_CATALOG 里，DB 中无 collector 行",
+      "workaround": "已在本轮修复：向 COLLECTOR_CATALOG 补齐定义；重建 api 容器后生效。之后它们会返回真实的 config/param 错误",
+      "failure_class": "params_invalid",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "seeding",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "apify_rag_web_browser",
+      "symptom": "调用方传了 query 仍报 400 invalid-input：Field input.query is required",
+      "cause": "quick-collect 的 Apify 分支把一批“元键”（query/url/keyword/domain/asin/location/username/profile/handle…）从 actor_input 里剔除，而 apify/rag-web-browser 的必填键恰好就叫 query，于是入参被静默丢掉",
+      "workaround": "已修：元键只保留 maxItems/max_items/max_total_charge_usd/run_timeout_seconds 四个采集开关，其余一律透传给 Actor（_APIFY_META_KEYS）",
+      "failure_class": "params_invalid",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "apify",
+        "meta-keys",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "autoscraper_enhanced_web",
+      "symptom": "AutoScraper build failed: No connection adapters were found for '<html ...>'",
+      "cause": "collector 把网页 HTML 当第一个**位置参数**传给 AutoScraper.build()/get_result()，而该位置参数是 url，库于是对 HTML 字符串发起 requests.get。另外 get_result() 返回 (similar, exact) 二元组，len() 恒为 0",
+      "workaround": "已修：改成 scraper.build(wanted_list=..., html=...)，并按 mode 调用 get_result_exact() / get_result_similar()。演示参数同步为 example.com + ['Example Domain']（实测 exact 模式抽到 1 条）",
+      "failure_class": "container_missing",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "autoscraper",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "anysearch_tag_search",
+      "symptom": "AnySearch HTTP 400: Invalid tag: python（改成合法 tag 后又报 Missing required params for tag 'code.doc': library）",
+      "cause": "tag 必须取自 AnySearch 的固定词表（如 code.doc / news），且带 tag 时还要在 **params 里**（不是顶层）附带该 tag 的必填参数",
+      "workaround": "已修：演示参数改为 {\"query\": \"requests\", \"tag\": \"code.doc\", \"params\": {\"library\": \"python\"}}，实测返回结果",
+      "failure_class": "params_invalid",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "anysearch",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "endpoint",
+      "target": "firecrawl_batch_scrape",
+      "symptom": "运行成功但恒返回 0 条（此前一度报 401，是旧证据）",
+      "cause": "/v1/batch/scrape 是异步接口，首次响应只有 {\"success\": true, \"id\": \"...\"}，没有 data；collector 直接读 resp[\"data\"]，于是永远 0 条",
+      "workaround": "已修：无 data 时用 /v1/batch/scrape/{id} 轮询到 completed 再取 data（_poll_job 增加 base_path 参数，crawl 仍用 /v1/crawl）",
+      "failure_class": "empty_records",
+      "severity": "blocker",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "firecrawl",
+        "async-job",
+        "fixed-2026-10-09"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "web",
+      "symptom": "robin_darkweb_search / _username / _email 曾返回 0 条（无报错）",
+      "cause": "采集器要一个 Tor SOCKS5 出口（TOR_PROXY_URL，默认 socks5://127.0.0.1:9050），而 api 容器里没有 tor 守护进程",
+      "workaround": "已修：compose 增加 tor sidecar（alpine + tor，只暴露 9050），api 的 TOR_PROXY_URL 设为 socks5h://tor:9050（h 让 DNS 也走 Tor，.onion 必须）。实测三个端点各返回 5 条。给其它需要 Tor 的端点复用同一个 URL 即可",
+      "failure_class": "config_gated",
+      "severity": "blocker",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "tor",
+        "robin",
+        "osint",
+        "fixed-2026-10-10"
+      ]
+    }
+  ]
+}

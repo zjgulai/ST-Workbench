@@ -1,0 +1,34 @@
+{
+  "platform_id": "baidu",
+  "notes": [
+    {
+      "scope": "platform",
+      "target": "baidu",
+      "symptom": "baidu_search_results 报 “ANYCRAWL_BASE_URL is not configured”",
+      "cause": "SERP 采集依赖 AnyCrawl 服务，生产未配置 ANYCRAWL_BASE_URL",
+      "workaround": "配置 ANYCRAWL_BASE_URL（及 ANYCRAWL_API_KEY）后重建 api 容器",
+      "failure_class": "config_gated",
+      "severity": "warning",
+      "verified_at": "2026-10-09",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "anycrawl"
+      ]
+    },
+    {
+      "scope": "platform",
+      "target": "baidu",
+      "symptom": "ANYCRAWL_BASE_URL is not configured — Baidu SERP requires AnyCrawl",
+      "cause": "SERP 端点走自建 AnyCrawl（默认 http://localhost:3001），容器里同样 Connection refused；未部署",
+      "workaround": "部署 AnyCrawl 并设置 ANYCRAWL_BASE_URL；缺失时 serp 组已归为 config-gated",
+      "failure_class": "config_gated",
+      "severity": "blocker",
+      "verified_at": "2026-10-10",
+      "source_ref": "reports/live-sweep/latest.json",
+      "tags": [
+        "self-hosted",
+        "anycrawl"
+      ]
+    }
+  ]
+}

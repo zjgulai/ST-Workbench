@@ -1,0 +1,1559 @@
+"""欧洲多语种社媒话题雷达服务层。
+
+职责：
+- 产品档案与原生语种词素管理；
+- 探索主题词组合生成；
+- 关键词批量检索/探索主题提交：经 quick-collect 真实链路
+  （Source -> CollectionTask -> TaskRun -> Collector -> RawRecord）执行采集，
+  再把 RawRecord 聚合/去重为话题监测清单；
+- 三平台口径映射、热度归一化、多语种安全去重与 Top N 保留；
+- 业务筛选状态机（candidate -> monitored / archived）；
+- 每日自动更新调度与立即增量刷新；
+- 组合筛选与 CSV/JSON 导出。
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from data_intelligence_hub.models.project import Project
+from data_intelligence_hub.models.raw_record import RawRecord
+from data_intelligence_hub.models.topic_radar import TopicRadarItem, TopicRadarProfile
+from data_intelligence_hub.models.workspace import Workspace
+from data_intelligence_hub.repositories.projects import get_project
+from data_intelligence_hub.repositories.raw_records import list_raw_records
+from data_intelligence_hub.services.collector_catalog import validate_collector_config
+from data_intelligence_hub.services.exceptions import CollectorConfigError
+from data_intelligence_hub.services.quick_collect_service import (
+    QuickCollectOutcome,
+    QuickCollectRequest,
+    run_quick_collect,
+)
+from data_intelligence_hub.services.topic_radar_metrics import (
+    TopicMetricError,
+    extract_platform_metrics,
+    normalize_native_text,
+    normalize_topic_key,
+)
+from data_intelligence_hub.topic_radar_constants import (
+    AUTO_UPDATE_INTERVAL_HOURS,
+    CATEGORY_LINES,
+    DEFAULT_TOP_N,
+    LOCALIZED_CATEGORY_TERMS,
+    PLATFORM_ENDPOINT_TYPES,
+    SOURCE_TYPE_DIRECT_INPUT,
+    SOURCE_TYPE_PROFILE_EXPLORATION,
+    SUPPORTED_LOCALES,
+    SUPPORTED_PLATFORMS,
+    TOPIC_STATUSES,
+    WORD_TYPES,
+    topic_record_type,
+)
+
+EXPORT_MAX_ROWS = 10_000
+DEFAULT_PAGE_LIMIT = 50
+MAX_PAGE_LIMIT = 500
+ALLOWED_SORTS = frozenset(
+    {
+        "heat_desc",
+        "heat_asc",
+        "primary_desc",
+        "updated_desc",
+        "last_collected_desc",
+    }
+)
+
+
+class TopicRadarError(Exception):
+    """话题雷达领域异常基类。"""
+
+
+class TopicRadarValidationError(TopicRadarError):
+    """输入校验失败。"""
+
+
+class TopicRadarNotFoundError(TopicRadarError):
+    """资源不存在或不属于当前工作区。"""
+
+
+def _aware(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _validate_locale(locale: str) -> str:
+    if locale not in SUPPORTED_LOCALES:
+        raise TopicRadarValidationError(
+            f"locale must be one of {', '.join(SUPPORTED_LOCALES)}"
+        )
+    return locale
+
+
+def _validate_platform(platform: str) -> str:
+    if platform not in SUPPORTED_PLATFORMS:
+        raise TopicRadarValidationError(
+            f"platform must be one of {', '.join(SUPPORTED_PLATFORMS)}"
+        )
+    return platform
+
+
+def _validate_category_line(category_line: str) -> str:
+    if category_line not in CATEGORY_LINES:
+        raise TopicRadarValidationError(
+            f"category_line must be one of {', '.join(CATEGORY_LINES)}"
+        )
+    return category_line
+
+
+def _validate_word_type(word_type: str) -> str:
+    if word_type not in WORD_TYPES:
+        raise TopicRadarValidationError(
+            f"word_type must be one of {', '.join(WORD_TYPES)}"
+        )
+    return word_type
+
+
+def _validate_status(status: str) -> str:
+    if status not in TOPIC_STATUSES:
+        raise TopicRadarValidationError(
+            f"status must be one of {', '.join(TOPIC_STATUSES)}"
+        )
+    return status
+
+
+def _clean_term(value: str, field_name: str = "term") -> str:
+    if not isinstance(value, str):
+        raise TopicRadarValidationError(f"{field_name} must be a string")
+    try:
+        return normalize_native_text(value)
+    except ValueError as exc:
+        raise TopicRadarValidationError(f"{field_name} must not be blank") from exc
+
+
+def _clean_keyword(value: str) -> str:
+    keyword = _clean_term(value, "keyword")
+    try:
+        normalize_topic_key(keyword)
+    except ValueError as exc:
+        raise TopicRadarValidationError(
+            "keyword must not contain only '#' characters"
+        ) from exc
+    return keyword
+
+
+def _clean_term_list(values: list[str], field_name: str) -> list[str]:
+    return [_clean_term(item, field_name) for item in values]
+
+
+def _validate_platforms(platforms: list[str]) -> list[str]:
+    if not platforms:
+        raise TopicRadarValidationError("platforms must not be empty")
+    cleaned: list[str] = []
+    for platform in platforms:
+        _validate_platform(platform)
+        if platform not in cleaned:
+            cleaned.append(platform)
+    return cleaned
+
+
+@dataclass(frozen=True)
+class QuerySpec:
+    keyword: str
+    word_type: str
+
+
+@dataclass
+class UpsertStats:
+    created: int = 0
+    updated: int = 0
+    merged: int = 0
+    skipped: int = 0
+
+
+@dataclass(frozen=True)
+class CollectionRunSummary:
+    task_run_id: uuid.UUID
+    task_id: uuid.UUID
+    source_id: uuid.UUID
+    platform: str
+    keyword: str
+    status: str
+    records_count: int
+    error_message: str | None
+    raw_record_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SubmissionOutcome:
+    runs: tuple[CollectionRunSummary, ...]
+    stats: UpsertStats
+    retention_archived: int
+    top_n: int
+    themes_submitted: int | None = None
+
+
+@dataclass(frozen=True)
+class RefreshOutcome:
+    item: TopicRadarItem
+    run: CollectionRunSummary
+
+
+@dataclass(frozen=True)
+class SchedulerItemSummary:
+    item_id: uuid.UUID
+    platform: str
+    locale: str
+    keyword: str
+    status: str
+    heat_delta: float | None
+    task_run_id: uuid.UUID | None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class SchedulerOutcome:
+    processed: int
+    succeeded: int
+    failed: int
+    results: tuple[SchedulerItemSummary, ...]
+
+
+@dataclass(frozen=True)
+class TopicItemFilters:
+    locale: str | None = None
+    platform: str | None = None
+    category_line: str | None = None
+    word_type: str | None = None
+    status: str | None = None
+    q: str | None = None
+    profile_id: uuid.UUID | None = None
+    sort: str = "heat_desc"
+    limit: int = DEFAULT_PAGE_LIMIT
+    offset: int = 0
+
+
+@dataclass(frozen=True)
+class ExportOutcome:
+    content: str
+    media_type: str
+    filename: str
+
+
+@dataclass
+class _UpsertContext:
+    workspace_id: uuid.UUID
+    platform: str
+    locale: str
+    category_line: str
+    word_type: str
+    seed_keyword: str
+    profile_id: uuid.UUID | None
+    source_type: str
+    run_id: uuid.UUID
+    run_status: str
+    snapshot_version: int
+    top_n: int = DEFAULT_TOP_N
+    seen_keys: set[str] = field(default_factory=set)
+
+
+# ---------------------------------------------------------------------------
+# Project / profile
+# ---------------------------------------------------------------------------
+
+
+async def ensure_topic_radar_project(
+    session: AsyncSession,
+    workspace: Workspace,
+    requested_project_id: uuid.UUID | None = None,
+) -> uuid.UUID:
+    """为采集链路解析/创建可追溯的项目。"""
+    if requested_project_id is not None:
+        project = await get_project(session, workspace.id, requested_project_id)
+        if project is None:
+            raise TopicRadarValidationError("project_not_found")
+        return project.id
+
+    existing = await session.execute(
+        select(Project)
+        .where(Project.workspace_id == workspace.id)
+        .order_by(Project.created_at.asc(), Project.id.asc())
+        .limit(1)
+    )
+    project = existing.scalar_one_or_none()
+    if project is not None:
+        return project.id
+
+    created = Project(
+        workspace_id=workspace.id,
+        name="欧洲话题雷达",
+        description="Europe multilingual topic radar collections",
+        domain="social",
+        status="active",
+        owner_id=workspace.owner_id,
+    )
+    session.add(created)
+    await session.flush()
+    return created.id
+
+
+async def create_profile(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    name: str,
+    target_locale: str,
+    category_line: str,
+    product_name: str,
+    audience: list[str],
+    pain_points: list[str],
+    scenarios: list[str],
+    selling_points: list[str],
+    project_id: uuid.UUID | None = None,
+) -> TopicRadarProfile:
+    clean_name = _clean_term(name, "name")
+    clean_product = _clean_term(product_name, "product_name")
+    locale = _validate_locale(target_locale)
+    category = _validate_category_line(category_line)
+    resolved_project_id: uuid.UUID | None = None
+    if project_id is not None:
+        resolved_project_id = await ensure_topic_radar_project(
+            session, workspace, project_id
+        )
+
+    profile = TopicRadarProfile(
+        workspace_id=workspace.id,
+        project_id=resolved_project_id,
+        name=clean_name,
+        target_locale=locale,
+        category_line=category,
+        product_name=clean_product,
+        audience=_clean_term_list(audience, "audience"),
+        pain_points=_clean_term_list(pain_points, "pain_points"),
+        scenarios=_clean_term_list(scenarios, "scenarios"),
+        selling_points=_clean_term_list(selling_points, "selling_points"),
+    )
+    session.add(profile)
+    await session.commit()
+    await session.refresh(profile)
+    return profile
+
+
+async def list_profiles(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+) -> list[TopicRadarProfile]:
+    result = await session.execute(
+        select(TopicRadarProfile)
+        .where(TopicRadarProfile.workspace_id == workspace_id)
+        .order_by(TopicRadarProfile.created_at.asc(), TopicRadarProfile.id.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def get_profile(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    profile_id: uuid.UUID,
+) -> TopicRadarProfile | None:
+    result = await session.execute(
+        select(TopicRadarProfile).where(
+            TopicRadarProfile.id == profile_id,
+            TopicRadarProfile.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+# ---------------------------------------------------------------------------
+# Exploration themes
+# ---------------------------------------------------------------------------
+
+
+def _theme_key(
+    locale: str,
+    category_line: str,
+    keyword: str,
+    word_type: str,
+    dimension: str,
+    anchor_type: str,
+) -> str:
+    import hashlib
+
+    raw = "|".join(
+        [locale, category_line, keyword, word_type, dimension, anchor_type]
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def generate_exploration_themes(profile: TopicRadarProfile) -> list[dict[str, Any]]:
+    """按词素维度组合原生语言探索主题词（不做任何翻译转换）。"""
+    locale = profile.target_locale
+    category_line = profile.category_line
+    product_name = _clean_term(profile.product_name, "product_name")
+    category_word = LOCALIZED_CATEGORY_TERMS.get(locale, {}).get(
+        category_line, category_line
+    )
+    anchors: tuple[tuple[str, str], ...] = (
+        ("product", product_name),
+        ("category", category_word),
+    )
+
+    themes: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    def add_theme(
+        *,
+        keyword: str,
+        word_type: str,
+        dimension: str,
+        anchor_type: str,
+        anchor: str,
+        term: str,
+    ) -> None:
+        cleaned_keyword = _clean_term(keyword, "theme_keyword")
+        key = _theme_key(
+            locale, category_line, cleaned_keyword, word_type, dimension, anchor_type
+        )
+        if key in seen_keys:
+            return
+        seen_keys.add(key)
+        themes.append(
+            {
+                "theme_key": key,
+                "keyword": cleaned_keyword,
+                "word_type": word_type,
+                "dimension": dimension,
+                "anchor_type": anchor_type,
+                "anchor": anchor,
+                "term": term,
+                "locale": locale,
+                "category_line": category_line,
+                "label": f"{anchor} + {term}",
+            }
+        )
+
+    for anchor_type, anchor in anchors:
+        for term in profile.audience:
+            clean_term = _clean_term(term, "audience")
+            add_theme(
+                keyword=f"{anchor} {clean_term}",
+                word_type="audience",
+                dimension=f"{anchor_type}_audience",
+                anchor_type=anchor_type,
+                anchor=anchor,
+                term=clean_term,
+            )
+        for term in profile.pain_points:
+            clean_term = _clean_term(term, "pain_points")
+            add_theme(
+                keyword=f"{anchor} {clean_term}",
+                word_type="pain_point",
+                dimension=f"{anchor_type}_pain_point",
+                anchor_type=anchor_type,
+                anchor=anchor,
+                term=clean_term,
+            )
+        for term in profile.scenarios:
+            clean_term = _clean_term(term, "scenarios")
+            add_theme(
+                keyword=f"{anchor} {clean_term}",
+                word_type="scenario",
+                dimension=f"{anchor_type}_scenario",
+                anchor_type=anchor_type,
+                anchor=anchor,
+                term=clean_term,
+            )
+
+    for selling_point in profile.selling_points:
+        clean_selling = _clean_term(selling_point, "selling_points")
+        for scenario in profile.scenarios:
+            clean_scenario = _clean_term(scenario, "scenarios")
+            add_theme(
+                keyword=f"{clean_selling} {clean_scenario}",
+                word_type="selling_point",
+                dimension="selling_point_scenario",
+                anchor_type="selling_point",
+                anchor=clean_selling,
+                term=clean_scenario,
+            )
+    return themes
+
+
+# ---------------------------------------------------------------------------
+# Collection + aggregation
+# ---------------------------------------------------------------------------
+
+
+async def _run_collection_query(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    project_id: uuid.UUID,
+    platform: str,
+    keyword: str,
+    locale: str,
+    category_line: str,
+    word_type: str,
+    max_results: int,
+    snapshot_version: int,
+) -> tuple[QuickCollectOutcome, list[RawRecord]]:
+    endpoint_type = PLATFORM_ENDPOINT_TYPES[platform]
+    config: dict[str, Any] = {
+        "keyword": keyword,
+        "locale": locale,
+        "category_line": category_line,
+        "word_type": word_type,
+        "max_results": max_results,
+        "snapshot_version": snapshot_version,
+        "provider": "offline",
+    }
+    try:
+        validate_collector_config(endpoint_type, {**config, "endpoint_type": endpoint_type})
+    except CollectorConfigError as exc:
+        raise TopicRadarValidationError("invalid_collector_config") from exc
+
+    request = QuickCollectRequest(
+        project_id=project_id,
+        endpoint_type=endpoint_type,
+        params=config,
+        label=f"[topic-radar] {platform}:{keyword}"[:200],
+    )
+    try:
+        outcome = await run_quick_collect(session, request, workspace=workspace)
+    except Exception as exc:  # noqa: BLE001 - 统一映射为领域异常
+        raise TopicRadarError(f"collection_failed: {exc}") from exc
+
+    records = await list_raw_records(
+        session,
+        workspace.id,
+        task_run_id=outcome.run.id,
+        limit=200,
+    )
+    return outcome, records
+
+
+def _record_content_to_item_fields(
+    record: RawRecord,
+    *,
+    platform: str,
+    locale: str,
+) -> tuple[str, str, str, str, str, str, int, dict[str, Any], int, int] | None:
+    """从 RawRecord 提取聚合话题所需字段。"""
+    if record.record_type != topic_record_type(platform):
+        return None
+    content = record.content
+    if not isinstance(content, dict):
+        return None
+    if content.get("platform") != platform:
+        return None
+    keyword = content.get("keyword")
+    if not isinstance(keyword, str) or not keyword.strip():
+        return None
+    try:
+        cleaned_keyword = normalize_native_text(keyword)
+        normalized_key = normalize_topic_key(cleaned_keyword)
+    except ValueError:
+        return None
+    content_locale = content.get("locale")
+    if not isinstance(content_locale, str):
+        content_locale = locale
+    category_line = content.get("category_line")
+    if not isinstance(category_line, str) or category_line not in CATEGORY_LINES:
+        return None
+    word_type = content.get("word_type")
+    if not isinstance(word_type, str) or word_type not in WORD_TYPES:
+        return None
+    raw_metrics = content.get("raw_metrics")
+    if not isinstance(raw_metrics, dict):
+        return None
+    snapshot_version = content.get("snapshot_version", 0)
+    if not isinstance(snapshot_version, int) or isinstance(snapshot_version, bool):
+        snapshot_version = 0
+    max_results = content.get("max_results", 8)
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or not 1 <= max_results <= 30
+    ):
+        max_results = 8
+    metric_values = extract_platform_metrics(platform, raw_metrics)
+    return (
+        cleaned_keyword,
+        normalized_key,
+        category_line,
+        word_type,
+        platform,
+        content_locale,
+        snapshot_version,
+        metric_values.raw_metrics,
+        int(metric_values.primary_volume),
+        max_results,
+    )
+
+
+async def _upsert_item_from_record(
+    session: AsyncSession,
+    *,
+    record: RawRecord,
+    context: _UpsertContext,
+    auto_update_enabled: bool,
+    collected_at: datetime,
+) -> UpsertStats:
+    stats = UpsertStats()
+    parsed = _record_content_to_item_fields(
+        record, platform=context.platform, locale=context.locale
+    )
+    if parsed is None:
+        stats.skipped = 1
+        return stats
+    (
+        keyword,
+        normalized_key,
+        category_line,
+        word_type,
+        platform,
+        locale,
+        snapshot_version,
+        raw_metrics,
+        _primary_volume,
+        query_max_results,
+    ) = parsed
+    try:
+        metrics = extract_platform_metrics(platform, raw_metrics)
+    except TopicMetricError:
+        stats.skipped = 1
+        return stats
+
+    result = await session.execute(
+        select(TopicRadarItem).where(
+            TopicRadarItem.workspace_id == context.workspace_id,
+            TopicRadarItem.platform == platform,
+            TopicRadarItem.locale == locale,
+            TopicRadarItem.normalized_key == normalized_key,
+        )
+    )
+    existing = result.scalar_one_or_none()
+    scheduled_at = (
+        collected_at + timedelta(hours=AUTO_UPDATE_INTERVAL_HOURS)
+        if auto_update_enabled
+        else None
+    )
+
+    if existing is None:
+        item = TopicRadarItem(
+            workspace_id=context.workspace_id,
+            profile_id=context.profile_id,
+            platform=platform,
+            locale=locale,
+            category_line=category_line,
+            word_type=word_type,
+            keyword=keyword,
+            normalized_key=normalized_key,
+            seed_keyword=context.seed_keyword,
+            source_type=context.source_type,
+            status="candidate",
+            auto_update_enabled=auto_update_enabled,
+            primary_volume=metrics.primary_volume,
+            primary_unit=metrics.primary_unit,
+            secondary_volume=metrics.secondary_volume,
+            secondary_unit=metrics.secondary_unit,
+            heat_score=metrics.heat_score,
+            heat_delta=0.0,
+            raw_metrics=metrics.raw_metrics,
+            last_task_run_id=context.run_id,
+            last_raw_record_id=record.id,
+            last_collected_at=collected_at,
+            next_scheduled_at=scheduled_at,
+            last_collection_status=context.run_status,
+            collection_revision=snapshot_version,
+            query_max_results=query_max_results,
+            top_n=context.top_n,
+        )
+        session.add(item)
+        await session.flush()
+        stats.created = 1
+        context.seen_keys.add(normalized_key)
+        return stats
+
+    seen_before = normalized_key in context.seen_keys
+    old_heat = float(existing.heat_score)
+    new_heat = float(metrics.heat_score)
+    existing.heat_delta = round(new_heat - old_heat, 2)
+    if new_heat >= old_heat:
+        existing.keyword = keyword
+        existing.category_line = category_line
+        existing.word_type = word_type
+        existing.primary_volume = metrics.primary_volume
+        existing.primary_unit = metrics.primary_unit
+        existing.secondary_volume = metrics.secondary_volume
+        existing.secondary_unit = metrics.secondary_unit
+        existing.heat_score = metrics.heat_score
+        existing.raw_metrics = metrics.raw_metrics
+        existing.last_task_run_id = context.run_id
+        existing.last_raw_record_id = record.id
+        if existing.profile_id is None and context.profile_id is not None:
+            existing.profile_id = context.profile_id
+    existing.last_collected_at = collected_at
+    existing.last_collection_status = context.run_status
+    existing.collection_revision = max(
+        int(existing.collection_revision), snapshot_version
+    )
+    existing.query_max_results = max(1, min(30, query_max_results))
+    existing.top_n = max(1, min(200, int(context.top_n)))
+    # 已存在词条重提时也必须回写 auto_update 配置（吸收 Quarry 缺陷修复）。
+    existing.auto_update_enabled = auto_update_enabled
+    if existing.auto_update_enabled and existing.status != "archived":
+        existing.next_scheduled_at = (
+            collected_at + timedelta(hours=AUTO_UPDATE_INTERVAL_HOURS)
+        )
+    else:
+        existing.next_scheduled_at = None
+
+    context.seen_keys.add(normalized_key)
+    stats.updated = 1
+    if seen_before:
+        stats.merged = 1
+    await session.flush()
+    return stats
+
+
+async def _ingest_raw_records(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    raw_records: list[RawRecord],
+    context: _UpsertContext,
+    auto_update_enabled: bool,
+) -> UpsertStats:
+    total = UpsertStats()
+    for record in raw_records:
+        # content 自带 snapshot_version；调用方 context.snapshot_version 兜底。
+        collected_at = (
+            datetime.now(UTC)
+            if record.collected_at is None
+            else _aware(record.collected_at)
+        )
+        stats = await _upsert_item_from_record(
+            session,
+            record=record,
+            context=context,
+            auto_update_enabled=auto_update_enabled,
+            collected_at=collected_at,
+        )
+        total.created += stats.created
+        total.updated += stats.updated
+        total.merged += stats.merged
+        total.skipped += stats.skipped
+    return total
+
+
+async def apply_top_n_retention(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    top_n: int = DEFAULT_TOP_N,
+) -> int:
+    """按平台/语种分组保留候选池 Top N，超出者归档。
+
+    只影响 ``status == "candidate"`` 的条目；重点监测与已归档不变。
+    """
+    if top_n < 1:
+        raise TopicRadarValidationError("top_n must be >= 1")
+    result = await session.execute(
+        select(TopicRadarItem).where(
+            TopicRadarItem.workspace_id == workspace_id,
+            TopicRadarItem.status == "candidate",
+        )
+    )
+    rows = list(result.scalars().all())
+    groups: dict[tuple[str, str], list[TopicRadarItem]] = {}
+    for row in rows:
+        groups.setdefault((row.platform, row.locale), []).append(row)
+    archived = 0
+    for items in groups.values():
+        items.sort(key=lambda item: (-float(item.heat_score), item.normalized_key))
+        for item in items[top_n:]:
+            item.status = "archived"
+            item.next_scheduled_at = None
+            archived += 1
+    if archived:
+        await session.flush()
+    return archived
+
+
+async def _submit_queries(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    queries: list[QuerySpec],
+    platforms: list[str],
+    locale: str,
+    category_line: str,
+    profile_id: uuid.UUID | None,
+    top_n: int,
+    auto_update_enabled: bool,
+    max_results: int,
+    source_type: str,
+    themes_submitted: int | None = None,
+) -> SubmissionOutcome:
+    clean_platforms = _validate_platforms(platforms)
+    clean_locale = _validate_locale(locale)
+    clean_category = _validate_category_line(category_line)
+    if not 1 <= top_n <= 200:
+        raise TopicRadarValidationError("top_n must be between 1 and 200")
+    if not 1 <= max_results <= 30:
+        raise TopicRadarValidationError("max_results must be between 1 and 30")
+    if not queries:
+        raise TopicRadarValidationError("queries must not be empty")
+
+    deduped_queries: list[QuerySpec] = []
+    seen_query_keys: set[str] = set()
+    for query in queries:
+        keyword = _clean_keyword(query.keyword)
+        word_type = _validate_word_type(query.word_type)
+        key = normalize_topic_key(keyword)
+        if key in seen_query_keys:
+            continue
+        seen_query_keys.add(key)
+        deduped_queries.append(QuerySpec(keyword=keyword, word_type=word_type))
+
+    profile: TopicRadarProfile | None = None
+    if profile_id is not None:
+        profile = await get_profile(session, workspace.id, profile_id)
+        if profile is None:
+            raise TopicRadarNotFoundError("profile_not_found")
+
+    requested_project_id = profile.project_id if profile is not None else None
+    project_id = await ensure_topic_radar_project(
+        session, workspace, requested_project_id
+    )
+    if profile is not None and profile.project_id is None:
+        profile.project_id = project_id
+        await session.flush()
+
+    runs: list[CollectionRunSummary] = []
+    total_stats = UpsertStats()
+
+    for query in deduped_queries:
+        for platform in clean_platforms:
+            outcome, raw_records = await _run_collection_query(
+                session,
+                workspace,
+                project_id=project_id,
+                platform=platform,
+                keyword=query.keyword,
+                locale=clean_locale,
+                category_line=clean_category,
+                word_type=query.word_type,
+                max_results=max_results,
+                snapshot_version=0,
+            )
+            context = _UpsertContext(
+                workspace_id=workspace.id,
+                platform=platform,
+                locale=clean_locale,
+                category_line=clean_category,
+                word_type=query.word_type,
+                seed_keyword=query.keyword,
+                profile_id=profile_id,
+                source_type=source_type,
+                run_id=outcome.run.id,
+                run_status=outcome.run.status,
+                snapshot_version=0,
+                top_n=top_n,
+            )
+            stats = await _ingest_raw_records(
+                session,
+                workspace.id,
+                raw_records=raw_records,
+                context=context,
+                auto_update_enabled=auto_update_enabled,
+            )
+            total_stats.created += stats.created
+            total_stats.updated += stats.updated
+            total_stats.merged += stats.merged
+            total_stats.skipped += stats.skipped
+            runs.append(
+                CollectionRunSummary(
+                    task_run_id=outcome.run.id,
+                    task_id=outcome.task_id,
+                    source_id=outcome.source_id,
+                    platform=platform,
+                    keyword=query.keyword,
+                    status=outcome.run.status,
+                    records_count=outcome.run.records_count,
+                    error_message=outcome.run.error_message,
+                    raw_record_ids=tuple(str(record.id) for record in raw_records),
+                )
+            )
+
+    retention_archived = await apply_top_n_retention(
+        session, workspace.id, top_n=top_n
+    )
+    await session.commit()
+    return SubmissionOutcome(
+        runs=tuple(runs),
+        stats=total_stats,
+        retention_archived=retention_archived,
+        top_n=top_n,
+        themes_submitted=themes_submitted,
+    )
+
+
+async def submit_keyword_batch(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    keywords: list[str],
+    platforms: list[str],
+    locale: str,
+    category_line: str,
+    word_type: str = "product",
+    profile_id: uuid.UUID | None = None,
+    top_n: int = DEFAULT_TOP_N,
+    auto_update_enabled: bool = True,
+    max_results: int = 8,
+) -> SubmissionOutcome:
+    if not keywords:
+        raise TopicRadarValidationError("keywords must not be empty")
+    clean_word_type = _validate_word_type(word_type)
+    queries = [
+        QuerySpec(keyword=_clean_keyword(keyword), word_type=clean_word_type)
+        for keyword in keywords
+    ]
+    return await _submit_queries(
+        session,
+        workspace,
+        queries=queries,
+        platforms=platforms,
+        locale=locale,
+        category_line=category_line,
+        profile_id=profile_id,
+        top_n=top_n,
+        auto_update_enabled=auto_update_enabled,
+        max_results=max_results,
+        source_type=SOURCE_TYPE_DIRECT_INPUT,
+    )
+
+
+async def submit_profile_exploration(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    profile_id: uuid.UUID,
+    platforms: list[str],
+    theme_keys: list[str] | None = None,
+    themes: list[tuple[str, str]] | None = None,
+    top_n: int = DEFAULT_TOP_N,
+    auto_update_enabled: bool = True,
+    max_results: int = 8,
+) -> SubmissionOutcome:
+    """提交产品档案探索主题（可预览勾选）并触发首次跨平台采集。"""
+    profile = await get_profile(session, workspace.id, profile_id)
+    if profile is None:
+        raise TopicRadarNotFoundError("profile_not_found")
+    generated = generate_exploration_themes(profile)
+
+    queries: list[QuerySpec] = []
+    if themes is not None:
+        if not themes:
+            raise TopicRadarValidationError("themes must not be empty")
+        for keyword, word_type in themes:
+            queries.append(
+                QuerySpec(
+                    keyword=_clean_keyword(keyword),
+                    word_type=_validate_word_type(word_type),
+                )
+            )
+    elif theme_keys is not None:
+        by_key = {theme["theme_key"]: theme for theme in generated}
+        unknown = [key for key in theme_keys if key not in by_key]
+        if unknown:
+            raise TopicRadarValidationError(
+                f"unknown theme_keys: {', '.join(unknown[:5])}"
+            )
+        for key in theme_keys:
+            theme = by_key[key]
+            queries.append(
+                QuerySpec(keyword=theme["keyword"], word_type=theme["word_type"])
+            )
+    else:
+        for theme in generated:
+            queries.append(
+                QuerySpec(keyword=theme["keyword"], word_type=theme["word_type"])
+            )
+    if not queries:
+        raise TopicRadarValidationError(
+            "profile has no morpheme terms to build exploration themes"
+        )
+
+    return await _submit_queries(
+        session,
+        workspace,
+        queries=queries,
+        platforms=platforms,
+        locale=profile.target_locale,
+        category_line=profile.category_line,
+        profile_id=profile.id,
+        top_n=top_n,
+        auto_update_enabled=auto_update_enabled,
+        max_results=max_results,
+        source_type=SOURCE_TYPE_PROFILE_EXPLORATION,
+        themes_submitted=len(queries),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Item queries / state / refresh / scheduler
+# ---------------------------------------------------------------------------
+
+
+async def get_item(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    item_id: uuid.UUID,
+) -> TopicRadarItem | None:
+    result = await session.execute(
+        select(TopicRadarItem).where(
+            TopicRadarItem.id == item_id,
+            TopicRadarItem.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+def _build_item_statement(
+    workspace_id: uuid.UUID,
+    filters: TopicItemFilters,
+) -> Any:
+    statement = select(TopicRadarItem).where(
+        TopicRadarItem.workspace_id == workspace_id
+    )
+    if filters.locale is not None:
+        statement = statement.where(
+            TopicRadarItem.locale == _validate_locale(filters.locale)
+        )
+    if filters.platform is not None:
+        statement = statement.where(
+            TopicRadarItem.platform == _validate_platform(filters.platform)
+        )
+    if filters.category_line is not None:
+        statement = statement.where(
+            TopicRadarItem.category_line == _validate_category_line(
+                filters.category_line
+            )
+        )
+    if filters.word_type is not None:
+        statement = statement.where(
+            TopicRadarItem.word_type == _validate_word_type(filters.word_type)
+        )
+    if filters.status is not None:
+        statement = statement.where(
+            TopicRadarItem.status == _validate_status(filters.status)
+        )
+    if filters.profile_id is not None:
+        statement = statement.where(TopicRadarItem.profile_id == filters.profile_id)
+    if filters.q is not None and filters.q.strip():
+        needle = f"%{_aware_escape_like(filters.q.strip().lower())}%"
+        statement = statement.where(
+            or_(
+                func.lower(TopicRadarItem.keyword).like(needle, escape="\\"),
+                func.lower(TopicRadarItem.normalized_key).like(needle, escape="\\"),
+                func.lower(TopicRadarItem.seed_keyword).like(needle, escape="\\"),
+            )
+        )
+    if filters.sort not in ALLOWED_SORTS:
+        raise TopicRadarValidationError(
+            f"sort must be one of {', '.join(sorted(ALLOWED_SORTS))}"
+        )
+    if filters.sort == "heat_desc":
+        statement = statement.order_by(
+            TopicRadarItem.heat_score.desc(),
+            TopicRadarItem.updated_at.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "heat_asc":
+        statement = statement.order_by(
+            TopicRadarItem.heat_score.asc(), TopicRadarItem.id.asc()
+        )
+    elif filters.sort == "primary_desc":
+        statement = statement.order_by(
+            TopicRadarItem.primary_volume.desc(), TopicRadarItem.id.asc()
+        )
+    elif filters.sort == "updated_desc":
+        statement = statement.order_by(
+            TopicRadarItem.updated_at.desc(), TopicRadarItem.id.asc()
+        )
+    else:
+        statement = statement.order_by(
+            TopicRadarItem.last_collected_at.desc().nullslast(),
+            TopicRadarItem.id.asc(),
+        )
+    return statement
+
+
+def _aware_escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def list_items(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    filters: TopicItemFilters | None = None,
+) -> tuple[list[TopicRadarItem], int]:
+    applied = filters or TopicItemFilters()
+    if applied.limit < 1 or applied.limit > MAX_PAGE_LIMIT:
+        raise TopicRadarValidationError(
+            f"limit must be between 1 and {MAX_PAGE_LIMIT}"
+        )
+    if applied.offset < 0:
+        raise TopicRadarValidationError("offset must be >= 0")
+    base = _build_item_statement(workspace_id, applied)
+    count_stmt = select(func.count()).select_from(base.order_by(None).subquery())
+    total = int((await session.execute(count_stmt)).scalar_one())
+    result = await session.execute(base.limit(applied.limit).offset(applied.offset))
+    return list(result.scalars().all()), total
+
+
+async def _set_item_status(
+    item: TopicRadarItem,
+    status: str,
+    *,
+    now: datetime,
+) -> None:
+    validated = _validate_status(status)
+    item.status = validated
+    if validated == "archived":
+        item.next_scheduled_at = None
+    elif item.auto_update_enabled and item.next_scheduled_at is None:
+        item.next_scheduled_at = now + timedelta(hours=AUTO_UPDATE_INTERVAL_HOURS)
+
+
+async def _set_item_auto_update(
+    item: TopicRadarItem,
+    enabled: bool,
+    *,
+    now: datetime,
+) -> None:
+    item.auto_update_enabled = enabled
+    if not enabled or item.status == "archived":
+        item.next_scheduled_at = None
+    elif item.next_scheduled_at is None:
+        item.next_scheduled_at = now + timedelta(hours=AUTO_UPDATE_INTERVAL_HOURS)
+
+
+async def update_item(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    status: str | None = None,
+    auto_update_enabled: bool | None = None,
+    now: datetime | None = None,
+) -> TopicRadarItem:
+    item = await get_item(session, workspace_id, item_id)
+    if item is None:
+        raise TopicRadarNotFoundError("item_not_found")
+    current = _aware(now or datetime.now(UTC))
+    if status is not None:
+        await _set_item_status(item, status, now=current)
+    if auto_update_enabled is not None:
+        await _set_item_auto_update(item, auto_update_enabled, now=current)
+    await session.commit()
+    await session.refresh(item)
+    return item
+
+
+async def batch_update_status(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    item_ids: list[uuid.UUID],
+    status: str,
+    *,
+    now: datetime | None = None,
+) -> list[TopicRadarItem]:
+    validated = _validate_status(status)
+    if not item_ids:
+        raise TopicRadarValidationError("item_ids must not be empty")
+    current = _aware(now or datetime.now(UTC))
+    result = await session.execute(
+        select(TopicRadarItem).where(
+            TopicRadarItem.workspace_id == workspace_id,
+            TopicRadarItem.id.in_(item_ids),
+        )
+    )
+    items = list(result.scalars().all())
+    found = {item.id for item in items}
+    missing = [str(item_id) for item_id in item_ids if item_id not in found]
+    if missing:
+        raise TopicRadarNotFoundError(f"item_not_found: {missing[0]}")
+    for item in items:
+        await _set_item_status(item, validated, now=current)
+    await session.commit()
+    for item in items:
+        await session.refresh(item)
+    return items
+
+
+async def batch_update_auto_update(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    item_ids: list[uuid.UUID],
+    auto_update_enabled: bool,
+    *,
+    now: datetime | None = None,
+) -> list[TopicRadarItem]:
+    if not item_ids:
+        raise TopicRadarValidationError("item_ids must not be empty")
+    current = _aware(now or datetime.now(UTC))
+    result = await session.execute(
+        select(TopicRadarItem).where(
+            TopicRadarItem.workspace_id == workspace_id,
+            TopicRadarItem.id.in_(item_ids),
+        )
+    )
+    items = list(result.scalars().all())
+    found = {item.id for item in items}
+    missing = [str(item_id) for item_id in item_ids if item_id not in found]
+    if missing:
+        raise TopicRadarNotFoundError(f"item_not_found: {missing[0]}")
+    for item in items:
+        await _set_item_auto_update(item, auto_update_enabled, now=current)
+    await session.commit()
+    for item in items:
+        await session.refresh(item)
+    return items
+
+
+async def refresh_item(
+    session: AsyncSession,
+    workspace: Workspace,
+    item_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> RefreshOutcome:
+    """对单个监测话题立即执行增量刷新并记录热度变化差值。"""
+    item = await get_item(session, workspace.id, item_id)
+    if item is None:
+        raise TopicRadarNotFoundError("item_not_found")
+    current = _aware(now or datetime.now(UTC))
+    project_id = await ensure_topic_radar_project(session, workspace, None)
+    snapshot_version = max(0, int(item.collection_revision)) + 1
+    old_heat = float(item.heat_score)
+    keyword = item.seed_keyword
+    old_locale = item.locale
+    old_category = item.category_line
+    old_word_type = item.word_type
+    old_auto_update = bool(item.auto_update_enabled)
+    old_top_n = int(item.top_n)
+    old_profile_id = item.profile_id
+    old_source_type = item.source_type
+
+    outcome, raw_records = await _run_collection_query(
+        session,
+        workspace,
+        project_id=project_id,
+        platform=item.platform,
+        keyword=keyword,
+        locale=old_locale,
+        category_line=old_category,
+        word_type=old_word_type,
+        max_results=max(1, min(30, int(item.query_max_results))),
+        snapshot_version=snapshot_version,
+    )
+    context = _UpsertContext(
+        workspace_id=workspace.id,
+        platform=item.platform,
+        locale=old_locale,
+        category_line=old_category,
+        word_type=old_word_type,
+        seed_keyword=keyword,
+        profile_id=old_profile_id,
+        source_type=old_source_type,
+        run_id=outcome.run.id,
+        run_status=outcome.run.status,
+        snapshot_version=snapshot_version,
+        top_n=old_top_n,
+    )
+    await _ingest_raw_records(
+        session,
+        workspace.id,
+        raw_records=raw_records,
+        context=context,
+        auto_update_enabled=old_auto_update,
+    )
+    await session.flush()
+    refreshed = await get_item(session, workspace.id, item_id)
+    if refreshed is None:
+        raise TopicRadarNotFoundError("item_not_found")
+    refreshed.last_collected_at = current
+    refreshed.last_collection_status = outcome.run.status
+    refreshed.collection_revision = max(
+        int(refreshed.collection_revision), snapshot_version
+    )
+    refreshed.heat_delta = round(float(refreshed.heat_score) - old_heat, 2)
+    if refreshed.auto_update_enabled and refreshed.status != "archived":
+        refreshed.next_scheduled_at = current + timedelta(
+            hours=AUTO_UPDATE_INTERVAL_HOURS
+        )
+    else:
+        refreshed.next_scheduled_at = None
+    await session.commit()
+    await session.refresh(refreshed)
+
+    summary = CollectionRunSummary(
+        task_run_id=outcome.run.id,
+        task_id=outcome.task_id,
+        source_id=outcome.source_id,
+        platform=refreshed.platform,
+        keyword=keyword,
+        status=outcome.run.status,
+        records_count=outcome.run.records_count,
+        error_message=outcome.run.error_message,
+        raw_record_ids=tuple(str(record.id) for record in raw_records),
+    )
+    return RefreshOutcome(item=refreshed, run=summary)
+
+
+async def run_due_auto_updates(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    now: datetime | None = None,
+    force: bool = False,
+    limit: int = 100,
+) -> SchedulerOutcome:
+    """执行到期的每日自动更新（或 force 立即全量刷新）。"""
+    if not 1 <= limit <= 500:
+        raise TopicRadarValidationError("limit must be between 1 and 500")
+    current = _aware(now or datetime.now(UTC))
+    workspace_id = workspace.id
+    conditions = [
+        TopicRadarItem.workspace_id == workspace_id,
+        TopicRadarItem.auto_update_enabled.is_(True),
+        TopicRadarItem.status != "archived",
+    ]
+    if not force:
+        conditions.append(
+            or_(
+                TopicRadarItem.next_scheduled_at.is_(None),
+                TopicRadarItem.next_scheduled_at <= current,
+            )
+        )
+    result = await session.execute(
+        select(TopicRadarItem)
+        .where(*conditions)
+        .order_by(
+            TopicRadarItem.next_scheduled_at.asc().nullsfirst(),
+            TopicRadarItem.id.asc(),
+        )
+        .limit(limit)
+    )
+    due_items = list(result.scalars().all())
+    summaries: list[SchedulerItemSummary] = []
+    succeeded = 0
+    failed = 0
+    for due in due_items:
+        item_id = due.id
+        platform = due.platform
+        locale = due.locale
+        keyword = due.keyword
+        try:
+            outcome = await refresh_item(
+                session, workspace, item_id, now=current
+            )
+            succeeded += 1
+            summaries.append(
+                SchedulerItemSummary(
+                    item_id=item_id,
+                    platform=platform,
+                    locale=locale,
+                    keyword=keyword,
+                    status=outcome.run.status,
+                    heat_delta=outcome.item.heat_delta,
+                    task_run_id=outcome.run.task_run_id,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - 单个话题失败不阻断其余调度
+            await session.rollback()
+            refreshed_workspace = await session.get(Workspace, workspace_id)
+            if refreshed_workspace is not None:
+                workspace = refreshed_workspace
+            failed_item = await get_item(session, workspace_id, item_id)
+            if failed_item is not None:
+                failed_item.last_collection_status = "failed"
+                failed_item.last_collected_at = current
+                failed_item.next_scheduled_at = current + timedelta(
+                    hours=AUTO_UPDATE_INTERVAL_HOURS
+                )
+                await session.commit()
+            failed += 1
+            summaries.append(
+                SchedulerItemSummary(
+                    item_id=item_id,
+                    platform=platform,
+                    locale=locale,
+                    keyword=keyword,
+                    status="failed",
+                    heat_delta=None,
+                    task_run_id=None,
+                    error=str(exc) or exc.__class__.__name__,
+                )
+            )
+    return SchedulerOutcome(
+        processed=len(due_items),
+        succeeded=succeeded,
+        failed=failed,
+        results=tuple(summaries),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+
+_EXPORT_COLUMNS = (
+    "id",
+    "profile_id",
+    "platform",
+    "locale",
+    "category_line",
+    "word_type",
+    "keyword",
+    "normalized_key",
+    "seed_keyword",
+    "source_type",
+    "status",
+    "auto_update_enabled",
+    "top_n",
+    "primary_volume",
+    "primary_unit",
+    "secondary_volume",
+    "secondary_unit",
+    "heat_score",
+    "heat_delta",
+    "last_collected_at",
+    "next_scheduled_at",
+    "last_collection_status",
+    "collection_revision",
+    "last_task_run_id",
+    "last_raw_record_id",
+    "raw_metrics",
+)
+
+
+def _item_export_row(item: TopicRadarItem) -> dict[str, Any]:
+    return {
+        "id": str(item.id),
+        "profile_id": str(item.profile_id) if item.profile_id else "",
+        "platform": item.platform,
+        "locale": item.locale,
+        "category_line": item.category_line,
+        "word_type": item.word_type,
+        "keyword": item.keyword,
+        "normalized_key": item.normalized_key,
+        "seed_keyword": item.seed_keyword,
+        "source_type": item.source_type,
+        "status": item.status,
+        "auto_update_enabled": bool(item.auto_update_enabled),
+        "top_n": int(item.top_n),
+        "primary_volume": int(item.primary_volume),
+        "primary_unit": item.primary_unit,
+        "secondary_volume": int(item.secondary_volume),
+        "secondary_unit": item.secondary_unit,
+        "heat_score": float(item.heat_score),
+        "heat_delta": item.heat_delta,
+        "last_collected_at": item.last_collected_at.isoformat()
+        if item.last_collected_at
+        else "",
+        "next_scheduled_at": item.next_scheduled_at.isoformat()
+        if item.next_scheduled_at
+        else "",
+        "last_collection_status": item.last_collection_status or "",
+        "collection_revision": int(item.collection_revision),
+        "last_task_run_id": str(item.last_task_run_id)
+        if item.last_task_run_id
+        else "",
+        "last_raw_record_id": str(item.last_raw_record_id)
+        if item.last_raw_record_id
+        else "",
+        "raw_metrics": item.raw_metrics,
+    }
+
+
+async def export_items(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    filters: TopicItemFilters,
+    *,
+    export_format: str,
+    now: datetime | None = None,
+) -> ExportOutcome:
+    fmt = export_format.strip().lower()
+    if fmt not in {"csv", "json"}:
+        raise TopicRadarValidationError("format must be csv or json")
+    applied = TopicItemFilters(
+        locale=filters.locale,
+        platform=filters.platform,
+        category_line=filters.category_line,
+        word_type=filters.word_type,
+        status=filters.status,
+        q=filters.q,
+        profile_id=filters.profile_id,
+        sort=filters.sort,
+        limit=EXPORT_MAX_ROWS,
+        offset=0,
+    )
+    base = _build_item_statement(workspace_id, applied)
+    result = await session.execute(base.limit(EXPORT_MAX_ROWS))
+    rows = [_item_export_row(item) for item in result.scalars().all()]
+    stamp = _aware(now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+    scope = applied.status or "all"
+    if fmt == "json":
+        payload = {
+            "schema_version": "topic_radar.export.v1",
+            "exported_at": _aware(now or datetime.now(UTC)).isoformat(),
+            "count": len(rows),
+            "filters": {
+                "locale": applied.locale,
+                "platform": applied.platform,
+                "category_line": applied.category_line,
+                "word_type": applied.word_type,
+                "status": applied.status,
+                "q": applied.q,
+                "profile_id": str(applied.profile_id)
+                if applied.profile_id
+                else None,
+            },
+            "items": rows,
+        }
+        return ExportOutcome(
+            content=json.dumps(payload, ensure_ascii=False, indent=2),
+            media_type="application/json; charset=utf-8",
+            filename=f"topic-radar-{scope}-{stamp}.json",
+        )
+
+    buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(buffer, fieldnames=_EXPORT_COLUMNS)
+    writer.writeheader()
+    for row in rows:
+        csv_row = dict(row)
+        csv_row["raw_metrics"] = json.dumps(
+            row["raw_metrics"], ensure_ascii=False, sort_keys=True
+        )
+        writer.writerow(csv_row)
+    return ExportOutcome(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        filename=f"topic-radar-{scope}-{stamp}.csv",
+    )
