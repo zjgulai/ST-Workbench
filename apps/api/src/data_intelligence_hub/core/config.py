@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def resolve_repo_artifact_dir(configured: str | None, default_relative: str) -> Path:
+    """Resolve an artifact directory relative to repo root if not configured."""
+    if configured and configured.strip():
+        p = Path(configured.strip())
+        return p if p.is_absolute() else (Path(__file__).resolve().parents[5] / p).resolve()
+    # Path(__file__).resolve().parents[5] is workspace/repo root
+    repo_root = Path(__file__).resolve().parents[5]
+    return (repo_root / default_relative).resolve()
 
 
 class Settings(BaseSettings):
@@ -87,6 +98,27 @@ class Settings(BaseSettings):
     # 两把 key 共用会让一次泄露同时解开平台凭证与 Apify token。
     # 默认为空：未配置时托管 token 的解密路径必须保持关闭，不能降级成明文。
     abi_fernet_key: SecretStr | None = None
+
+    # Trend Workbench Read-only Artifact directories
+    voc_artifacts_dir: str | None = Field(default=None, validation_alias="VOC_ARTIFACTS_DIR")
+    insight_viral_dir: str | None = Field(default=None, validation_alias="INSIGHT_VIRAL_DIR")
+    insight_reports_dir: str | None = Field(default=None, validation_alias="INSIGHT_REPORTS_DIR")
+
+    @property
+    def resolved_voc_artifacts_dir(self) -> Path:
+        return resolve_repo_artifact_dir(
+            self.voc_artifacts_dir, "voc_pipeline/artifacts/run-20261029-v2"
+        )
+
+    @property
+    def resolved_insight_viral_dir(self) -> Path:
+        return resolve_repo_artifact_dir(self.insight_viral_dir, "insight_pipeline/tiktok_viral")
+
+    @property
+    def resolved_insight_reports_dir(self) -> Path:
+        return resolve_repo_artifact_dir(
+            self.insight_reports_dir, "tools/insight-reports/tiktok-viral-topic/2026-10-31"
+        )
 
     scheduler_enabled: bool = False
     scheduler_poll_interval_seconds: float = Field(default=60.0, gt=0)

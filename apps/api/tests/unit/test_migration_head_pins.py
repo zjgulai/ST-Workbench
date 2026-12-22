@@ -9,7 +9,7 @@ API_ROOT = PROJECT_ROOT / "apps" / "api"
 SCRIPTS = PROJECT_ROOT / "scripts"
 
 # Pinned in the test on purpose: a change of head must edit this file.
-CURRENT_HEAD = "202612220072"
+CURRENT_HEAD = "202612220074"
 
 VERIFY_SCRIPTS = (
     "verify-capability-governance-migration.sh",

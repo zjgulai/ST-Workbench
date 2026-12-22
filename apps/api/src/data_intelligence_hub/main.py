@@ -76,6 +76,9 @@ from data_intelligence_hub.api.routes.tool_catalog import router as tool_catalog
 from data_intelligence_hub.api.routes.toolkit import router as toolkit_router
 from data_intelligence_hub.api.routes.tools import router as tools_router
 from data_intelligence_hub.api.routes.topic_radar import router as topic_radar_router
+from data_intelligence_hub.api.routes.trend_workbench import (
+    router as trend_workbench_router,
+)
 from data_intelligence_hub.api.routes.usage import router as usage_router
 from data_intelligence_hub.api.routes.webhooks import router as webhooks_router
 from data_intelligence_hub.api.routes.workflow_plans import (
@@ -248,6 +251,7 @@ def create_app() -> FastAPI:
     app.include_router(dashboard_router, prefix="/api/dashboard")
     app.include_router(collectors_router, prefix="/api/collectors")
     app.include_router(topic_radar_router)
+    app.include_router(trend_workbench_router)
     app.include_router(quick_collect_router, prefix="/api/quick-collect")
     app.include_router(projects_router, prefix="/api/projects")
     app.include_router(project_api_keys_router, prefix="/api/projects")

@@ -330,8 +330,8 @@ def test_fresh_upgrade_has_single_head_three_empty_tables_and_preserved_head(
         for line in _run_alembic(postgres_database_url, "heads").stdout.splitlines()
         if line.strip()
     ]
-    assert heads == ["202612220072 (head)"]
-    assert _revision(postgres_database_url) == "202612220072"
+    assert heads == ["202612220074 (head)"]
+    assert _revision(postgres_database_url) == "202612220074"
     assert _tables(postgres_database_url) >= {
         *EXECUTION_TABLES,
         "workflow_versions",

@@ -158,6 +158,10 @@ from data_intelligence_hub.models.topic_radar import (
     TopicRadarItem,
     TopicRadarProfile,
 )
+from data_intelligence_hub.models.trend_workbench import (
+    TrendContentBrief,
+    TrendIdentityDraft,
+)
 from data_intelligence_hub.models.user import User
 from data_intelligence_hub.models.webhook import (
     WebhookDelivery,
@@ -316,6 +320,8 @@ __all__ = [
     "ToolCatalogEntry",
     "TopicRadarItem",
     "TopicRadarProfile",
+    "TrendContentBrief",
+    "TrendIdentityDraft",
     "User",
     "Workspace",
     "WorkspaceMember",

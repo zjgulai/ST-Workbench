@@ -130,5 +130,5 @@ def test_guard_check_only_accepts_exact_local_disposable_boundary() -> None:
 def test_guard_runs_against_current_alembic_head() -> None:
     source = SCRIPT.read_text(encoding="utf-8")
 
-    assert "^202612220072 \\(head\\)$" in source
-    assert "expected exactly one Alembic head at 202612220072" in source
+    assert "^202612220074 \\(head\\)$" in source
+    assert "expected exactly one Alembic head at 202612220074" in source
