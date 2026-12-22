@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+/*
+ * 起势 · 内容趋势观星台 (apps/trend-workbench)
+ * DT-5 Design Tokens: voc-workbench light analytics baseline.
+ * 25 core semantic color values: 10 core surface/brand/text + 5 x 3 state triads.
+ * 严禁混入 opendesign/ 暖玫瑰色 Token。
+ */
+:root {
+  /* ── Core semantic colors (10) ── */
+  --canvas: #FFFFFF;
+  --surface-secondary: #F8FAFC;
+  --border-hairline: #E2E8F0;
+  --border-control: #7C8BA1;
+  --text-primary: #0F172A;
+  --text-secondary: #334155;
+  --text-muted: #556377;
+  --brand-primary: #1D4ED8;
+  --brand-hover: #0F3A8A;
+  --quote-bar: #60A5FA;
+
+  /* ── Five-state semantic triads (15) ── */
+  --danger-fg: #B91C1C;
+  --danger-bg: #FEF2F2;
+  --danger-border: #FECACA;
+
+  --warning-fg: #B45309;
+  --warning-bg: #FFFBEB;
+  --warning-border: #FDE68A;
+
+  --success-fg: #047857;
+  --success-bg: #ECFDF5;
+  --success-border: #A7F3D0;
+
+  --info-fg: #0369A1;
+  --info-bg: #F0F9FF;
+  --info-border: #BAE6FD;
+
+  --neutral-fg: #3F3F46;
+  --neutral-bg: #F4F4F5;
+  --neutral-border: #D4D4D8;
+
+  /* ── Functional aliases & shell geometry ── */
+  --border-focus: var(--brand-primary);
+  --text-inverse: var(--canvas);
+  --sidebar-bg: var(--surface-secondary);
+  --sidebar-active-bg: #EFF6FF;
+  --overlay-scrim: rgb(15 23 42 / 40%);
+  --sidebar-width-expanded: 240px;
+  --sidebar-width-collapsed: 64px;
+  --topbar-height: 56px;
+  --footer-height: 32px;
+  --focus-ring: 0 0 0 3px rgb(29 78 216 / 24%);
+
+  /* ── Typography ── */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    Roboto, "Noto Sans SC", "PingFang SC", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
+
+  --text-h1: 24px;
+  --text-h1-line: 32px;
+  --text-h2: 18px;
+  --text-h2-line: 26px;
+  --text-h3: 15px;
+  --text-h3-line: 22px;
+  --text-body: 14px;
+  --text-body-line: 22px;
+  --text-label: 13px;
+  --text-label-line: 18px;
+  --text-meta: 12px;
+  --text-meta-line: 18px;
+
+  /* ── Spacing (4px base) ── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  /* ── Radii ── */
+  --radius-badge: 4px;
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-pill: 9999px;
+
+  /* ── Shadows ── */
+  --shadow-none: none;
+  --shadow-panel: 0 1px 2px rgb(15 23 42 / 5%);
+  --shadow-overlay: 0 12px 32px rgb(15 23 42 / 16%);
+
+  /* ── Motion ── */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-slow: 240ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body-line);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Global focus ring: 2px brand focus border with 2px offset. */
+  :focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
+
+  /* Numeric tables and KPI values stay tabular for scan-friendly alignment. */
+  table,
+  .tabular-nums,
+  .kpi-value {
+    font-variant-numeric: tabular-nums;
+  }
+
+  h1 {
+    font-size: var(--text-h1);
+    line-height: var(--text-h1-line);
+    font-weight: 600;
+    margin: 0;
+  }
+
+  h2 {
+    font-size: var(--text-h2);
+    line-height: var(--text-h2-line);
+    font-weight: 600;
+    margin: 0;
+  }
+
+  h3 {
+    font-size: var(--text-h3);
+    line-height: var(--text-h3-line);
+    font-weight: 600;
+    margin: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -19,8 +19,16 @@ out/
 dist/
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/
 apps/web/test-results/
 apps/web/playwright-report/
+apps/trend-workbench/test-results/
+apps/trend-workbench/playwright-report/
+apps/trend-workbench/next-env.d.ts
+pgdata/
+pg16-data/
+.pg16/
 apps/api/tmp/**
 
 tmp/**
@@ -56,6 +64,9 @@ assets/
 # 通配规则覆盖现有的与将来的，避免逐个补。
 !apps/scraper-console/src/**/assets/
 !apps/scraper-console/src/**/assets/**
+# 例外：trend-workbench 源码树下的多身份草稿路由与组件目录。
+!apps/trend-workbench/src/**/drafts/
+!apps/trend-workbench/src/**/drafts/**
 generated/
 docs/playbooks/platforms/
 .playwright-cli/

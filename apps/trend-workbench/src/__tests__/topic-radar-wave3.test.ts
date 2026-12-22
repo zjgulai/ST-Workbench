@@ -1,0 +1,603 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  COUNTRY_LOCALE_MAP,
+  EXCEL_TEMPLATE_SHEET_NAME,
+  HEAT_TRENDS,
+  LIVE_CROSS_PERIOD_METRIC_LABEL,
+  MARKETING_CHANNELS,
+  RELEVANCE_LEVELS,
+  STANDARD_COUNTRIES,
+  STANDARD_EXCEL_COLUMNS,
+  STAT_CALIBERS,
+  TAG_TYPES,
+  TAG_TYPE_TO_WORD_TYPE,
+  USAGE_PRIORITIES,
+  WORD_TYPE_TO_TAG_TYPE,
+  buildHashtagClipboardText,
+  buildProfileMetricTiles,
+  buildTopicRadarMetricTiles,
+  buildWatchlistMetricTiles,
+  countryDisplay,
+  extractInitialFiltersFromSearch,
+  formatAudienceList,
+  formatCategoryList,
+  formatChannelList,
+  formatDataUpdatedAt,
+  formatHashtag,
+  formatMeaning,
+  formatOwner,
+  formatPrimaryVolume,
+  localeToCountry,
+  normalizeNfc,
+  normalizePlatformValue,
+  parseHashtagInput,
+  platformDefaultCaliber,
+  platformDisplay,
+  resolveCountry,
+  resolveHeatTrend,
+  resolveRelevance,
+  resolveStatCaliber,
+  resolveTagType,
+  resolveUsagePriority,
+  selectHashtagPackageItems,
+  toPlatformShortCode,
+} from "../lib/topic-radar.ts";
+import { resolveMetricTileDisplay } from "../lib/metric-display.ts";
+import {
+  buildChannelMatrix,
+  describeCaliberGroup,
+  diagnoseChannel,
+  getMatrixCellBadge,
+  sortCaliberGroups,
+} from "../lib/topic-radar-analytics.ts";
+import type {
+  AnalyticsSummary,
+  ChannelCoverage,
+  PlatformCaliberGroup,
+  TopicRadarItem,
+  TopicRadarProfile,
+} from "../lib/api/topic-radar.ts";
+
+const EM_DASH = String.fromCodePoint(0x2014);
+
+function makeItem(overrides: Partial<TopicRadarItem> = {}): TopicRadarItem {
+  const keyword = overrides.keyword ?? "#Milchpumpe";
+  return {
+    id: "item-1",
+    workspace_id: "ws-1",
+    profile_id: null,
+    platform: "instagram",
+    platform_code: "IG",
+    locale: "de-DE",
+    category_line: "mother_baby",
+    word_type: "product",
+    keyword,
+    hashtag_display:
+      overrides.hashtag_display !== undefined
+        ? overrides.hashtag_display
+        : formatHashtag(keyword),
+    normalized_key: keyword.toLowerCase(),
+    seed_keyword: "Milchpumpe",
+    source_type: "direct_input",
+    status: "monitored",
+    auto_update_enabled: true,
+    top_n: 20,
+    primary_volume: 12000,
+    primary_unit: "post_count",
+    secondary_volume: 320,
+    secondary_unit: "avg_engagement",
+    heat_score: 78.5,
+    heat_delta: 4.2,
+    raw_metrics: {},
+    last_task_run_id: "run-1",
+    last_raw_record_id: "raw-1",
+    last_collected_at: "2026-12-22T08:00:00Z",
+    next_scheduled_at: "2026-12-23T08:00:00Z",
+    last_collection_status: "success",
+    collection_revision: 1,
+    query_max_results: 8,
+    meaning_zh: "吸奶器",
+    heat_trend: "快速上升",
+    country_code: "DE",
+    stat_caliber: "帖子量",
+    tag_type: "产品词",
+    applicable_categories: ["吸奶器", "暖奶器"],
+    target_audiences: ["哺乳期妈妈"],
+    relevance_level: "高",
+    usage_priority: "P0必须使用",
+    marketing_channels: ["红人营销", "UGC"],
+    owner_name: "林岚",
+    previous_primary_volume: 10000,
+    freshness_status: "fresh",
+    stale_hours: 2,
+    manual_maintenance: false,
+    created_at: "2026-12-20T08:00:00Z",
+    updated_at: "2026-12-22T08:00:00Z",
+    ...overrides,
+  };
+}
+
+test("Wave 3 15-column header, sheet name and standard enumerations match specification", () => {
+  assert.equal(EXCEL_TEMPLATE_SHEET_NAME, "欧洲社媒 Hashtag 地图及使用指南");
+  assert.deepEqual(STANDARD_EXCEL_COLUMNS, [
+    "Hashtag",
+    "标签含义",
+    "话题量",
+    "近期热度趋势",
+    "适用国家",
+    "社媒平台",
+    "话题量统计口径",
+    "标签类型",
+    "适用品类",
+    "目标人群",
+    "品牌/品类相关性",
+    "使用优先级",
+    "适用营销渠道",
+    "数据更新时间",
+    "负责人",
+  ]);
+  assert.equal(STANDARD_EXCEL_COLUMNS.length, 15);
+
+  assert.deepEqual(HEAT_TRENDS, [
+    "快速上升",
+    "稳定上升",
+    "稳定",
+    "下降",
+    "待观察",
+  ]);
+  assert.deepEqual(STAT_CALIBERS, [
+    "帖子量",
+    "视频量",
+    "浏览量",
+    "其他",
+    "不可获取",
+  ]);
+  assert.equal(TAG_TYPES.length, 11);
+  assert.deepEqual(RELEVANCE_LEVELS, ["高", "中", "低"]);
+  assert.deepEqual(USAGE_PRIORITIES, [
+    "P0必须使用",
+    "P1重点推荐",
+    "P2灵活选用",
+    "P3观察研究",
+    "不建议使用",
+  ]);
+  assert.deepEqual(MARKETING_CHANNELS, [
+    "红人营销",
+    "UGC",
+    "官方社媒",
+    "Campaign",
+    "社媒广告",
+    "PR传播",
+  ]);
+
+  // tag_type <-> word_type backward compatibility
+  for (const [wordType, tagType] of Object.entries(WORD_TYPE_TO_TAG_TYPE)) {
+    assert.equal(TAG_TYPE_TO_WORD_TYPE[tagType], wordType);
+  }
+  assert.equal(
+    resolveTagType(makeItem({ tag_type: null, word_type: "pain_point" })),
+    "用户需求词",
+  );
+  assert.equal(resolveTagType(makeItem({ tag_type: "Campaign词" })), "Campaign词");
+
+  // platform short codes
+  assert.equal(normalizePlatformValue("IG"), "instagram");
+  assert.equal(normalizePlatformValue("TT"), "tiktok");
+  assert.equal(normalizePlatformValue("YT"), "youtube");
+  assert.equal(normalizePlatformValue("FB"), "facebook");
+  assert.equal(toPlatformShortCode("instagram"), "IG");
+  assert.equal(toPlatformShortCode("tiktok"), "TT");
+  assert.equal(toPlatformShortCode("youtube"), "YT");
+  assert.equal(toPlatformShortCode("facebook"), "FB");
+  assert.match(platformDisplay("facebook"), /手工维护/);
+  assert.equal(platformDefaultCaliber("IG"), "帖子量");
+  assert.equal(platformDefaultCaliber("YT"), "浏览量");
+  assert.equal(platformDefaultCaliber("TT"), "浏览量");
+  assert.equal(platformDefaultCaliber("FB"), "其他");
+
+  // countries and locale mapping
+  assert.deepEqual([...STANDARD_COUNTRIES], [
+    "UK",
+    "FR",
+    "DE",
+    "IT",
+    "ES",
+    "PL",
+    "Global",
+  ]);
+  assert.equal(COUNTRY_LOCALE_MAP.UK, "en-GB");
+  assert.equal(COUNTRY_LOCALE_MAP.FR, "fr-FR");
+  assert.equal(COUNTRY_LOCALE_MAP.DE, "de-DE");
+  assert.equal(COUNTRY_LOCALE_MAP.IT, "it-IT");
+  assert.equal(COUNTRY_LOCALE_MAP.ES, "es-ES");
+  assert.equal(COUNTRY_LOCALE_MAP.PL, "pl-PL");
+  assert.equal(COUNTRY_LOCALE_MAP.Global, "Global");
+  assert.equal(COUNTRY_LOCALE_MAP.NL, "nl-NL");
+  assert.equal(localeToCountry("pl-PL"), "PL");
+  assert.equal(localeToCountry("en-GB"), "UK");
+  assert.equal(localeToCountry("nl-NL"), "NL");
+  assert.equal(localeToCountry("Global"), "Global");
+  assert.equal(resolveCountry(makeItem({ country_code: null, locale: "en-GB" })), "UK");
+  assert.equal(resolveCountry(makeItem({ country_code: "GB" })), "UK");
+  assert.equal(countryDisplay("PL"), "波兰 (PL)");
+
+  assert.equal(
+    resolveStatCaliber(makeItem({ stat_caliber: null, platform: "tiktok" })),
+    "浏览量",
+  );
+  assert.equal(resolveHeatTrend(makeItem({ heat_trend: null })), "待观察");
+  assert.equal(resolveRelevance(makeItem({ relevance_level: null })), "中");
+  assert.equal(
+    resolveUsagePriority(makeItem({ usage_priority: null })),
+    "P3观察研究",
+  );
+});
+
+test("NFC normalization preserves German and Polish diacritics and dedups case-insensitively", () => {
+  const nfd = "Mu\u0308tter";
+  assert.equal(normalizeNfc(nfd), "Mütter");
+  assert.equal(formatHashtag("  #StillenMama "), "#StillenMama");
+
+  const parsed = parseHashtagInput(
+    "#StillenMama, stillenmama\n#KarmieniePiersią\n#Flaschenwärmer\n#Łóżeczko\n#Mütter\n#Mu\u0308tter",
+  );
+  assert.deepEqual(parsed, [
+    "#StillenMama",
+    "#KarmieniePiersią",
+    "#Flaschenwärmer",
+    "#Łóżeczko",
+    "#Mütter",
+  ]);
+});
+
+test("A2 missing values use explicit Chinese placeholders and never em dash", () => {
+  const unevaluated = makeItem({
+    meaning_zh: null,
+    owner_name: "  ",
+    last_collected_at: null,
+    primary_volume: 0,
+    applicable_categories: [],
+    target_audiences: [],
+    marketing_channels: [],
+  });
+  const outputs = [
+    formatMeaning(unevaluated.meaning_zh),
+    formatOwner(unevaluated.owner_name),
+    formatDataUpdatedAt(unevaluated),
+    formatPrimaryVolume(unevaluated),
+    formatCategoryList(unevaluated.applicable_categories),
+    formatAudienceList(unevaluated.target_audiences),
+    formatChannelList(unevaluated.marketing_channels),
+  ];
+  assert.equal(outputs[0], "未标注");
+  assert.equal(outputs[1], "未指派");
+  assert.equal(outputs[2], "待首次刷新");
+  assert.equal(outputs[3], "未测");
+  assert.equal(outputs[4], "未标注");
+  assert.equal(outputs[5], "未标注");
+  assert.equal(outputs[6], "未标注");
+
+  const unavailable = makeItem({
+    stat_caliber: "不可获取",
+    last_collected_at: null,
+    primary_volume: 0,
+  });
+  assert.equal(formatPrimaryVolume(unavailable), "不可获取");
+
+  const fbManual = makeItem({
+    platform: "facebook",
+    stat_caliber: "不可获取",
+    last_collected_at: null,
+    primary_volume: 1500,
+  });
+  assert.equal(formatPrimaryVolume(fbManual), "不可获取");
+
+  const fbWithVolume = makeItem({
+    platform: "facebook",
+    stat_caliber: "其他",
+    last_collected_at: null,
+    updated_at: "2026-12-21T10:00:00Z",
+    primary_volume: 2600,
+  });
+  assert.equal(formatPrimaryVolume(fbWithVolume), "2,600");
+  assert.notEqual(formatDataUpdatedAt(fbWithVolume), "待首次刷新");
+
+  for (const text of outputs) {
+    assert.equal(text.includes(EM_DASH), false);
+  }
+});
+
+test("hashtag package excludes unadvised items, ranks priority/relevance/heat and joins cleanly", () => {
+  const items: TopicRadarItem[] = [
+    makeItem({
+      id: "a",
+      keyword: "#LowHeatP0",
+      normalized_key: "#lowheatp0",
+      usage_priority: "P0必须使用",
+      relevance_level: "高",
+      heat_score: 50,
+      marketing_channels: ["红人营销"],
+    }),
+    makeItem({
+      id: "b",
+      keyword: "#HighHeatP0",
+      normalized_key: "#highheatp0",
+      usage_priority: "P0必须使用",
+      relevance_level: "高",
+      heat_score: 95,
+      marketing_channels: ["红人营销"],
+    }),
+    makeItem({
+      id: "c",
+      keyword: "#MidRelevanceP0",
+      normalized_key: "#midrelevancep0",
+      usage_priority: "P0必须使用",
+      relevance_level: "中",
+      heat_score: 99,
+      marketing_channels: ["社媒广告"],
+    }),
+    makeItem({
+      id: "d",
+      keyword: "#KarmieniePiersią",
+      normalized_key: "#karmieniepiersią",
+      usage_priority: "P1重点推荐",
+      relevance_level: "高",
+      heat_score: 80,
+      marketing_channels: ["UGC"],
+    }),
+    makeItem({
+      id: "e",
+      keyword: "#AvoidMe",
+      normalized_key: "#avoidme",
+      usage_priority: "不建议使用",
+      relevance_level: "高",
+      heat_score: 100,
+      marketing_channels: ["红人营销"],
+    }),
+    makeItem({
+      id: "f",
+      keyword: "#P2Word",
+      normalized_key: "#p2word",
+      usage_priority: "P2灵活选用",
+      relevance_level: "低",
+      heat_score: 10,
+    }),
+    // Duplicate of #HighHeatP0 with NFC normalization
+    makeItem({
+      id: "g",
+      keyword: "#HighHeatP0",
+      normalized_key: "#highheatp0",
+      usage_priority: "P0必须使用",
+      relevance_level: "高",
+      heat_score: 95,
+    }),
+  ];
+
+  const selected = selectHashtagPackageItems(items);
+  assert.deepEqual(
+    selected.map((item) => item.id),
+    ["b", "a", "c", "d", "f"],
+  );
+  assert.equal(
+    buildHashtagClipboardText(items),
+    "#HighHeatP0 #LowHeatP0 #MidRelevanceP0 #KarmieniePiersią #P2Word",
+  );
+});
+
+test("In one metric tiles stay honest offline and compute live growth when live", () => {
+  const items = [
+    makeItem({ id: "1", usage_priority: "P0必须使用", auto_update_enabled: true, primary_volume: 1200, previous_primary_volume: 1000 }),
+    makeItem({ id: "2", usage_priority: "P1重点推荐", auto_update_enabled: true, primary_volume: 800, previous_primary_volume: 700 }),
+    makeItem({ id: "3", usage_priority: "P2灵活选用", auto_update_enabled: false, primary_volume: 300, previous_primary_volume: 300 }),
+    makeItem({ id: "4", platform: "facebook", usage_priority: "P0必须使用", auto_update_enabled: false, primary_volume: 500, previous_primary_volume: 500 }),
+  ];
+  const analytics = {
+    total: 4,
+    min_n: 3,
+    network_mode: "offline",
+    country_category_matrix: {
+      total: 4,
+      min_n: 3,
+      core_no_gap_cells: 12,
+      core_total_cells: 48,
+    },
+    tag_type_priority_matrix: {
+      column_totals: {
+        P0必须使用: 2,
+        P1重点推荐: 1,
+        P2灵活选用: 1,
+        P3观察研究: 0,
+        不建议使用: 0,
+      },
+    },
+  } as unknown as AnalyticsSummary;
+
+  const offlineTiles = buildTopicRadarMetricTiles({
+    workspaceItems: items,
+    analytics,
+    networkMode: "offline",
+    minN: 3,
+  });
+  assert.equal(offlineTiles.length, 4);
+  assert.equal(offlineTiles[0]?.label, "P0/P1 核心可用词占比");
+  assert.equal(offlineTiles[0]?.numerator, 3);
+  assert.equal(offlineTiles[0]?.denominator, 4);
+  assert.equal(offlineTiles[2]?.numerator, 2);
+  assert.equal(offlineTiles[2]?.denominator, 3);
+  assert.equal(offlineTiles[3]?.label, LIVE_CROSS_PERIOD_METRIC_LABEL);
+  assert.equal(offlineTiles[3]?.status, "unevaluated");
+  const offlineGrowth = resolveMetricTileDisplay(offlineTiles[3]!);
+  assert.equal(offlineGrowth.mainValue, "未测");
+
+  const liveTiles = buildTopicRadarMetricTiles({
+    workspaceItems: items,
+    analytics,
+    networkMode: "live",
+    minN: 3,
+  });
+  assert.equal(liveTiles[3]?.status, "live");
+  const liveGrowth = resolveMetricTileDisplay(liveTiles[3]!);
+  assert.equal(liveGrowth.mainValue, "+12.0");
+});
+
+test("Profile, watchlist and analytics helper matrices enforce sample boundaries and ordering", () => {
+  const profiles: TopicRadarProfile[] = [
+    {
+      id: "p1",
+      workspace_id: "ws-1",
+      project_id: null,
+      name: "德国吸奶器",
+      target_locale: "de-DE",
+      country_code: "DE",
+      category_line: "mother_baby",
+      sub_category: "吸奶器",
+      product_name: "Milchpumpe",
+      product_attributes: ["Leise"],
+      audience: ["Stillende Mütter"],
+      pain_points: ["Rückenschmerzen"],
+      scenarios: ["Nachts"],
+      selling_points: ["Doppelpumpe"],
+      created_at: "2026-12-20T00:00:00Z",
+      updated_at: "2026-12-20T00:00:00Z",
+    },
+    {
+      id: "p2",
+      workspace_id: "ws-1",
+      project_id: null,
+      name: "波兰吸奶器",
+      target_locale: "pl-PL",
+      country_code: null,
+      category_line: "mother_baby",
+      sub_category: "吸奶器",
+      product_name: "Laktator",
+      product_attributes: [],
+      audience: ["Karmiąca mama"],
+      pain_points: [],
+      scenarios: ["Noc"],
+      selling_points: ["Cichy"],
+      created_at: "2026-12-20T00:00:00Z",
+      updated_at: "2026-12-20T00:00:00Z",
+    },
+  ];
+  const profileTiles = buildProfileMetricTiles({ profiles, themesCount: 12 });
+  assert.equal(profileTiles.length, 4);
+  assert.equal(profileTiles[0]?.value, 2);
+  assert.equal(profileTiles[1]?.numerator, 2);
+  assert.equal(profileTiles[2]?.value, 8);
+
+  const watchTiles = buildWatchlistMetricTiles({
+    items: [
+      makeItem({ id: "w1", status: "monitored", auto_update_enabled: true, freshness_status: "fresh" }),
+      makeItem({ id: "w2", status: "monitored", auto_update_enabled: true, freshness_status: "stale", platform: "tiktok" }),
+      makeItem({ id: "w3", status: "candidate", auto_update_enabled: false, freshness_status: "unevaluated", platform: "facebook" }),
+    ],
+  });
+  assert.equal(watchTiles.length, 4);
+  assert.equal(watchTiles[0]?.numerator, 2);
+  assert.equal(watchTiles[1]?.numerator, 2);
+  assert.equal(watchTiles[1]?.denominator, 2);
+  assert.equal(watchTiles[2]?.value, 1);
+
+  assert.equal(getMatrixCellBadge("covered").label, "已覆盖");
+  assert.equal(getMatrixCellBadge("thin").label, "样本不足");
+  assert.equal(getMatrixCellBadge("gap").label, "0 词缺口");
+
+  const coverage: ChannelCoverage = {
+    dataset: "channel_coverage",
+    total: 12,
+    min_n: 3,
+    network_mode: "offline",
+    core_tag_types: ["品牌词", "品类词", "产品词", "功能卖点词", "用户需求词", "使用场景词"],
+    channels: [
+      {
+        channel: "红人营销",
+        total_count: 8,
+        p0_count: 2,
+        p1_count: 2,
+        p0_p1_count: 4,
+        by_tag_type: { 产品词: 4, 人群标签: 4 },
+        dominant_tag_types: [{ tag_type: "产品词", count: 4 }],
+        missing_core_tag_types: ["品牌词", "品类词"],
+        has_tag_type_imbalance: true,
+        sample_insufficient: false,
+      },
+      {
+        channel: "UGC",
+        total_count: 2,
+        p0_count: 1,
+        p1_count: 0,
+        p0_p1_count: 1,
+        by_tag_type: { 产品词: 2 },
+        dominant_tag_types: [{ tag_type: "产品词", count: 2 }],
+        missing_core_tag_types: [],
+        has_tag_type_imbalance: false,
+        sample_insufficient: true,
+      },
+    ],
+  };
+  const matrix = buildChannelMatrix(coverage);
+  assert.equal(matrix.rows.length, TAG_TYPES.length);
+  assert.equal(matrix.p0p1ByChannel["红人营销"], 4);
+  assert.equal(matrix.rows.find((row) => row.tagType === "产品词")?.countsByChannel["红人营销"], 4);
+  assert.equal(diagnoseChannel(coverage.channels[0]!).label, "存在词型偏科");
+  assert.equal(diagnoseChannel(coverage.channels[1]!).label, "样本不足");
+
+  const groups: PlatformCaliberGroup[] = [
+    {
+      platform_code: "FB",
+      platform: "facebook",
+      stat_caliber: "其他",
+      count: 2,
+      measured_count: 0,
+      unevaluated_count: 2,
+      unavailable_count: 0,
+      manual_count: 2,
+      auto_collect_count: 0,
+      mean: null,
+      median: null,
+      p75: null,
+      max: null,
+      rising_trend_count: 0,
+      rising_trend_ratio: null,
+      p0_p1_count: 1,
+    },
+    {
+      platform_code: "IG",
+      platform: "instagram",
+      stat_caliber: "帖子量",
+      count: 5,
+      measured_count: 5,
+      unevaluated_count: 0,
+      unavailable_count: 0,
+      manual_count: 0,
+      auto_collect_count: 5,
+      mean: 100,
+      median: 90,
+      p75: 120,
+      max: 200,
+      rising_trend_count: 2,
+      rising_trend_ratio: 0.4,
+      p0_p1_count: 3,
+    },
+  ];
+  const sorted = sortCaliberGroups(groups);
+  assert.deepEqual(
+    sorted.map((group) => group.platform_code),
+    ["IG", "FB"],
+  );
+  assert.equal(describeCaliberGroup(sorted[0]!), "自动采集");
+  assert.equal(describeCaliberGroup(sorted[1]!), "手工维护 2 条");
+});
+
+test("URL search query initial filters parse supported Wave 3 filters", () => {
+  const parsed = extractInitialFiltersFromSearch(
+    "?country_code=DE&tag_type=%E4%BA%A7%E5%93%81%E8%AF%8D&usage_priority=P0%E5%BF%85%E9%A1%BB%E4%BD%BF%E7%94%A8&marketing_channel=UGC&tab=analytics",
+  );
+  assert.equal(parsed.filters.country_code, "DE");
+  assert.equal(parsed.filters.tag_type, "产品词");
+  assert.equal(parsed.filters.usage_priority, "P0必须使用");
+  assert.equal(parsed.filters.marketing_channel, "UGC");
+  assert.equal(parsed.tab, "analytics");
+});
