@@ -1,4 +1,4 @@
-"""欧洲多语种话题雷达 API 协议模型。"""
+"""欧洲多语种话题雷达与 15 列 Hashtag 地图 API 协议模型。"""
 
 from __future__ import annotations
 
@@ -7,14 +7,35 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from data_intelligence_hub.topic_radar_constants import (
+    AUTO_COLLECT_PLATFORMS,
     CATEGORY_LINES,
+    COUNTRY_CODES,
+    COUNTRY_LOCALE_MAP,
+    HEAT_TRENDS,
+    LOCALE_TO_COUNTRY_MAP,
+    MARKETING_CHANNELS,
+    RELEVANCE_LEVELS,
+    STAT_CALIBERS,
     SUPPORTED_LOCALES,
     SUPPORTED_PLATFORMS,
+    TAG_TYPES,
     TOPIC_STATUSES,
+    USAGE_PRIORITIES,
     WORD_TYPES,
+    country_to_locale,
+    normalize_country_code,
+    normalize_locale,
+    normalize_platform,
+    normalize_tag_type,
 )
 
 
@@ -56,24 +77,46 @@ def _validate_keywords(values: list[str]) -> list[str]:
     return cleaned
 
 
-def _validate_platforms(values: list[str]) -> list[str]:
+def _validate_platforms(
+    values: list[str], *, allowed: tuple[str, ...] = SUPPORTED_PLATFORMS
+) -> list[str]:
     if not values:
         raise ValueError("platforms must not be empty")
     cleaned: list[str] = []
     for item in values:
-        if not isinstance(item, str) or item not in SUPPORTED_PLATFORMS:
+        if not isinstance(item, str):
             raise ValueError(
-                f"platform must be one of {', '.join(SUPPORTED_PLATFORMS)}"
+                f"platform must be one of {', '.join(allowed)}"
             )
-        if item not in cleaned:
-            cleaned.append(item)
+        try:
+            canonical = normalize_platform(item)
+        except ValueError as exc:
+            raise ValueError(
+                f"platform must be one of {', '.join(allowed)}"
+            ) from exc
+        if canonical not in allowed:
+            raise ValueError(
+                f"platform must be one of {', '.join(allowed)}"
+            )
+        if canonical not in cleaned:
+            cleaned.append(canonical)
     return cleaned
 
 
 def _validate_locale(value: str) -> str:
-    if value not in SUPPORTED_LOCALES:
-        raise ValueError(f"locale must be one of {', '.join(SUPPORTED_LOCALES)}")
-    return value
+    try:
+        return normalize_locale(value)
+    except ValueError as exc:
+        raise ValueError(f"locale must be one of {', '.join(SUPPORTED_LOCALES)}") from exc
+
+
+def _validate_country_code(value: str) -> str:
+    try:
+        return normalize_country_code(value)
+    except ValueError as exc:
+        raise ValueError(
+            f"country_code must be one of {', '.join(COUNTRY_CODES)}"
+        ) from exc
 
 
 def _validate_category_line(value: str) -> str:
@@ -88,17 +131,72 @@ def _validate_word_type(value: str) -> str:
     return value
 
 
+def _validate_tag_type(value: str) -> str:
+    try:
+        return normalize_tag_type(value)
+    except ValueError as exc:
+        raise ValueError(f"tag_type must be one of {', '.join(TAG_TYPES)}") from exc
+
+
 def _validate_status(value: str) -> str:
     if value not in TOPIC_STATUSES:
         raise ValueError(f"status must be one of {', '.join(TOPIC_STATUSES)}")
     return value
 
 
+def _validate_stat_caliber(value: str) -> str:
+    if value not in STAT_CALIBERS:
+        raise ValueError(f"stat_caliber must be one of {', '.join(STAT_CALIBERS)}")
+    return value
+
+
+def _validate_heat_trend(value: str) -> str:
+    if value not in HEAT_TRENDS:
+        raise ValueError(f"heat_trend must be one of {', '.join(HEAT_TRENDS)}")
+    return value
+
+
+def _validate_relevance_level(value: str) -> str:
+    if value not in RELEVANCE_LEVELS:
+        raise ValueError(
+            f"relevance_level must be one of {', '.join(RELEVANCE_LEVELS)}"
+        )
+    return value
+
+
+def _validate_usage_priority(value: str) -> str:
+    if value not in USAGE_PRIORITIES:
+        raise ValueError(
+            f"usage_priority must be one of {', '.join(USAGE_PRIORITIES)}"
+        )
+    return value
+
+
+def _validate_marketing_channels(values: list[str]) -> list[str]:
+    if not isinstance(values, list):
+        raise ValueError("marketing_channels must be a list")
+    cleaned: list[str] = []
+    for item in values:
+        if not isinstance(item, str):
+            raise ValueError("marketing_channels must contain strings")
+        term = _clean_native_term(item)
+        if term not in MARKETING_CHANNELS:
+            raise ValueError(
+                f"marketing_channels must be one of {', '.join(MARKETING_CHANNELS)}"
+            )
+        if term not in cleaned:
+            cleaned.append(term)
+    return cleaned
+
+
 class ProfileCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    target_locale: str = Field(min_length=2, max_length=20)
+    target_locale: str | None = Field(default=None, min_length=2, max_length=20)
+    country_code: str | None = Field(default=None, min_length=2, max_length=20)
     category_line: str = Field(min_length=2, max_length=40)
+    sub_category: str | None = Field(default=None, max_length=100)
     product_name: str = Field(min_length=1, max_length=200)
+    product_attributes: list[str] = Field(default_factory=list)
     audience: list[str] = Field(default_factory=list)
     pain_points: list[str] = Field(default_factory=list)
     scenarios: list[str] = Field(default_factory=list)
@@ -112,18 +210,52 @@ class ProfileCreateRequest(BaseModel):
 
     @field_validator("target_locale")
     @classmethod
-    def _check_locale(cls, value: str) -> str:
+    def _check_locale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return _validate_locale(value)
+
+    @field_validator("country_code")
+    @classmethod
+    def _check_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_country_code(value)
 
     @field_validator("category_line")
     @classmethod
     def _check_category(cls, value: str) -> str:
         return _validate_category_line(value)
 
-    @field_validator("audience", "pain_points", "scenarios", "selling_points")
+    @field_validator("sub_category")
+    @classmethod
+    def _check_sub_category(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _clean_native_term(value)
+
+    @field_validator(
+        "audience",
+        "pain_points",
+        "scenarios",
+        "selling_points",
+        "product_attributes",
+    )
     @classmethod
     def _check_terms(cls, value: list[str], info: Any) -> list[str]:
         return _validate_term_list(value, str(info.field_name))
+
+    @model_validator(mode="after")
+    def _resolve_locale_and_country(self) -> ProfileCreateRequest:
+        if self.target_locale is None and self.country_code is None:
+            raise ValueError("either target_locale or country_code is required")
+        if self.target_locale is None and self.country_code is not None:
+            self.target_locale = country_to_locale(self.country_code)
+        if self.country_code is None and self.target_locale is not None:
+            self.country_code = LOCALE_TO_COUNTRY_MAP.get(
+                self.target_locale, "Global"
+            )
+        return self
 
 
 class ProfileResponse(BaseModel):
@@ -134,8 +266,11 @@ class ProfileResponse(BaseModel):
     project_id: uuid.UUID | None
     name: str
     target_locale: str
+    country_code: str | None = None
     category_line: str
+    sub_category: str | None = None
     product_name: str
+    product_attributes: list[str] = Field(default_factory=list)
     audience: list[str]
     pain_points: list[str]
     scenarios: list[str]
@@ -195,14 +330,16 @@ class ProfileExploreRequest(BaseModel):
     @field_validator("platforms")
     @classmethod
     def _check_platforms(cls, value: list[str]) -> list[str]:
-        return _validate_platforms(value)
+        return _validate_platforms(value, allowed=AUTO_COLLECT_PLATFORMS)
 
     @field_validator("theme_keys")
     @classmethod
     def _check_theme_keys(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        cleaned = [item.strip() for item in value if isinstance(item, str) and item.strip()]
+        cleaned = [
+            item.strip() for item in value if isinstance(item, str) and item.strip()
+        ]
         if not cleaned:
             raise ValueError("theme_keys must not be empty")
         return cleaned
@@ -211,9 +348,20 @@ class ProfileExploreRequest(BaseModel):
 class KeywordBatchRequest(BaseModel):
     keywords: list[str] = Field(min_length=1)
     platforms: list[str] = Field(min_length=1)
-    locale: str = Field(min_length=2, max_length=20)
-    category_line: str = Field(min_length=2, max_length=40)
+    locale: str | None = Field(default=None, min_length=2, max_length=20)
+    country_code: str | None = Field(default=None, min_length=2, max_length=20)
+    category_line: str = Field(default="mother_baby", min_length=2, max_length=40)
     word_type: str = "product"
+    tag_type: str | None = None
+    meaning_zh: str | None = Field(default=None, max_length=500)
+    stat_caliber: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+    target_audiences: list[str] = Field(default_factory=list)
+    relevance_level: str | None = None
+    usage_priority: str | None = None
+    marketing_channels: list[str] = Field(default_factory=list)
+    owner_name: str | None = Field(default=None, max_length=100)
+    status: str | None = None
     profile_id: uuid.UUID | None = None
     top_n: int = Field(default=20, ge=1, le=200)
     auto_update_enabled: bool = True
@@ -231,8 +379,17 @@ class KeywordBatchRequest(BaseModel):
 
     @field_validator("locale")
     @classmethod
-    def _check_locale(cls, value: str) -> str:
+    def _check_locale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         return _validate_locale(value)
+
+    @field_validator("country_code")
+    @classmethod
+    def _check_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_country_code(value)
 
     @field_validator("category_line")
     @classmethod
@@ -243,6 +400,69 @@ class KeywordBatchRequest(BaseModel):
     @classmethod
     def _check_word_type(cls, value: str) -> str:
         return _validate_word_type(value)
+
+    @field_validator("tag_type")
+    @classmethod
+    def _check_tag_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_tag_type(value)
+
+    @field_validator("meaning_zh", "owner_name")
+    @classmethod
+    def _clean_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean_native_term(value)
+        return None if cleaned in {"未标注", "未指派"} else cleaned
+
+    @field_validator("stat_caliber")
+    @classmethod
+    def _check_caliber(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_stat_caliber(value)
+
+    @field_validator("relevance_level")
+    @classmethod
+    def _check_relevance(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_relevance_level(value)
+
+    @field_validator("usage_priority")
+    @classmethod
+    def _check_priority(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_usage_priority(value)
+
+    @field_validator("status")
+    @classmethod
+    def _check_status(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_status(value)
+
+    @field_validator("applicable_categories", "target_audiences")
+    @classmethod
+    def _check_text_lists(cls, value: list[str], info: Any) -> list[str]:
+        return _validate_term_list(value, str(info.field_name))
+
+    @field_validator("marketing_channels")
+    @classmethod
+    def _check_channels(cls, value: list[str]) -> list[str]:
+        return _validate_marketing_channels(value)
+
+    @model_validator(mode="after")
+    def _resolve_locale_and_country(self) -> KeywordBatchRequest:
+        if self.locale is None and self.country_code is None:
+            raise ValueError("either locale or country_code is required")
+        if self.locale is None and self.country_code is not None:
+            self.locale = COUNTRY_LOCALE_MAP[self.country_code]
+        if self.country_code is None and self.locale is not None:
+            self.country_code = LOCALE_TO_COUNTRY_MAP.get(self.locale, "Global")
+        return self
 
 
 class CollectionRunResponse(BaseModel):
@@ -275,10 +495,12 @@ class TopicRadarItemResponse(BaseModel):
     workspace_id: uuid.UUID
     profile_id: uuid.UUID | None
     platform: str
+    platform_code: str | None = None
     locale: str
     category_line: str
     word_type: str
     keyword: str
+    hashtag_display: str | None = None
     normalized_key: str
     seed_keyword: str
     source_type: str
@@ -299,6 +521,23 @@ class TopicRadarItemResponse(BaseModel):
     last_collection_status: str | None
     collection_revision: int
     query_max_results: int
+    # 15 列标准业务治理字段
+    meaning_zh: str | None = None
+    heat_trend: str = "待观察"
+    country_code: str | None = None
+    stat_caliber: str | None = None
+    tag_type: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+    target_audiences: list[str] = Field(default_factory=list)
+    relevance_level: str = "中"
+    usage_priority: str = "P3观察研究"
+    marketing_channels: list[str] = Field(default_factory=list)
+    owner_name: str | None = None
+    previous_primary_volume: int | None = None
+    # 派生观测字段
+    freshness_status: str | None = None
+    stale_hours: float | None = None
+    manual_maintenance: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -313,6 +552,19 @@ class TopicRadarItemListResponse(BaseModel):
 class ItemUpdateRequest(BaseModel):
     status: str | None = None
     auto_update_enabled: bool | None = None
+    top_n: int | None = Field(default=None, ge=1, le=200)
+    meaning_zh: str | None = Field(default=None, max_length=500)
+    heat_trend: str | None = None
+    country_code: str | None = None
+    stat_caliber: str | None = None
+    tag_type: str | None = None
+    word_type: str | None = None
+    applicable_categories: list[str] | None = None
+    target_audiences: list[str] | None = None
+    relevance_level: str | None = None
+    usage_priority: str | None = None
+    marketing_channels: list[str] | None = None
+    owner_name: str | None = Field(default=None, max_length=100)
 
     @field_validator("status")
     @classmethod
@@ -320,6 +572,79 @@ class ItemUpdateRequest(BaseModel):
         if value is None:
             return None
         return _validate_status(value)
+
+    @field_validator("meaning_zh", "owner_name")
+    @classmethod
+    def _clean_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean_native_term(value)
+        return None if cleaned in {"未标注", "未指派"} else cleaned
+
+    @field_validator("heat_trend")
+    @classmethod
+    def _check_heat_trend(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_heat_trend(value)
+
+    @field_validator("country_code")
+    @classmethod
+    def _check_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_country_code(value)
+
+    @field_validator("stat_caliber")
+    @classmethod
+    def _check_stat_caliber(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_stat_caliber(value)
+
+    @field_validator("tag_type")
+    @classmethod
+    def _check_tag_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_tag_type(value)
+
+    @field_validator("word_type")
+    @classmethod
+    def _check_word_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_word_type(value)
+
+    @field_validator("relevance_level")
+    @classmethod
+    def _check_relevance(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_relevance_level(value)
+
+    @field_validator("usage_priority")
+    @classmethod
+    def _check_priority(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_usage_priority(value)
+
+    @field_validator("applicable_categories", "target_audiences")
+    @classmethod
+    def _check_text_lists(
+        cls, value: list[str] | None, info: Any
+    ) -> list[str] | None:
+        if value is None:
+            return None
+        return _validate_term_list(value, str(info.field_name))
+
+    @field_validator("marketing_channels")
+    @classmethod
+    def _check_channels(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _validate_marketing_channels(value)
 
 
 class BatchStatusRequest(BaseModel):
@@ -335,6 +660,93 @@ class BatchStatusRequest(BaseModel):
 class BatchAutoUpdateRequest(BaseModel):
     item_ids: list[uuid.UUID] = Field(min_length=1)
     auto_update_enabled: bool
+
+
+class BatchClassifyRequest(BaseModel):
+    item_ids: list[uuid.UUID] = Field(min_length=1)
+    usage_priority: str | None = None
+    relevance_level: str | None = None
+    marketing_channels: list[str] | None = None
+    owner_name: str | None = Field(default=None, max_length=100)
+    status: str | None = None
+    tag_type: str | None = None
+    applicable_categories: list[str] | None = None
+    target_audiences: list[str] | None = None
+    auto_update_enabled: bool | None = None
+    promote_to_monitored: bool = False
+
+    @field_validator("usage_priority")
+    @classmethod
+    def _check_priority(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_usage_priority(value)
+
+    @field_validator("relevance_level")
+    @classmethod
+    def _check_relevance(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_relevance_level(value)
+
+    @field_validator("owner_name")
+    @classmethod
+    def _clean_owner(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _clean_native_term(value)
+        return None if cleaned == "未指派" else cleaned
+
+    @field_validator("status")
+    @classmethod
+    def _check_status(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_status(value)
+
+    @field_validator("tag_type")
+    @classmethod
+    def _check_tag_type(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _validate_tag_type(value)
+
+    @field_validator("applicable_categories", "target_audiences")
+    @classmethod
+    def _check_text_lists(
+        cls, value: list[str] | None, info: Any
+    ) -> list[str] | None:
+        if value is None:
+            return None
+        return _validate_term_list(value, str(info.field_name))
+
+    @field_validator("marketing_channels")
+    @classmethod
+    def _check_channels(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _validate_marketing_channels(value)
+
+
+class BatchClassifyResponse(BaseModel):
+    updated_count: int
+    items: list[TopicRadarItemResponse]
+
+
+class ImportRowError(BaseModel):
+    row: int
+    field: str
+    message: str
+
+
+class ImportResponse(BaseModel):
+    total_rows: int
+    imported: int
+    merged: int
+    skipped: int
+    errors: list[ImportRowError] = Field(default_factory=list)
+    sheet_name: str | None = None
+    format: str
 
 
 class RefreshItemResponse(BaseModel):
@@ -355,6 +767,7 @@ class SchedulerItemResult(BaseModel):
     keyword: str
     status: str
     heat_delta: float | None
+    heat_trend: str | None = None
     task_run_id: uuid.UUID | None
     error: str | None = None
 
@@ -364,3 +777,14 @@ class SchedulerRunResponse(BaseModel):
     succeeded: int
     failed: int
     results: list[SchedulerItemResult]
+
+
+class AnalyticsSummaryResponse(BaseModel):
+    generated_at: str
+    total: int
+    min_n: int
+    network_mode: str
+    country_category_matrix: dict[str, Any]
+    platform_caliber_breakdown: dict[str, Any]
+    tag_type_priority_matrix: dict[str, Any]
+    channel_coverage: dict[str, Any]

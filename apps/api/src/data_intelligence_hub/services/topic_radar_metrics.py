@@ -161,3 +161,85 @@ def extract_platform_metrics(
         heat_score=heat_score,
         raw_metrics=dict(raw_metrics),
     )
+
+
+def format_hashtag_display(keyword: str) -> str:
+    """将原生关键词格式化为带单个前导 # 的展示 Hashtag（NFC 保真）。"""
+    if not isinstance(keyword, str):
+        return "#"
+    text = unicodedata.normalize("NFC", keyword).strip()
+    while text.startswith("#"):
+        text = text[1:].strip()
+    return f"#{text}" if text else "#"
+
+
+def split_multi_value(raw: object) -> list[str]:
+    """多值单元格解析：支持中英文逗号、顿号、分号与竖线分隔，NFC 保真去重。"""
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        items = [str(item) for item in raw]
+    else:
+        text = str(raw).strip()
+        if not text:
+            return []
+        normalized = text.replace("，", ",").replace("、", ",").replace("；", ";")
+        normalized = normalized.replace("|", ",").replace(";", ",")
+        items = normalized.split(",")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        text = unicodedata.normalize("NFC", str(item)).strip()
+        if not text or text in {"未标注", "未指派", "待首次刷新", "未测"}:
+            continue
+        key = text.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(text)
+    return cleaned
+
+
+def derive_heat_trend(
+    previous_primary_volume: int | None,
+    current_primary_volume: int | None,
+) -> str:
+    """依据刷新前后主声量变化自动推算 5 态近期热度趋势。
+
+    首次采集或缺少历史基线（previous == 0 或 None）返回 ``待观察``；
+    后续刷新按环比变化区间映射：快速上升 / 稳定上升 / 稳定 / 下降。
+    """
+    if (
+        previous_primary_volume is None
+        or current_primary_volume is None
+        or previous_primary_volume <= 0
+    ):
+        return "待观察"
+    if current_primary_volume == previous_primary_volume:
+        return "稳定"
+    delta = current_primary_volume - previous_primary_volume
+    ratio = delta / previous_primary_volume
+    if ratio >= 0.12:
+        return "快速上升"
+    if ratio >= 0.02:
+        return "稳定上升"
+    if ratio > -0.02:
+        return "稳定"
+    return "下降"
+
+
+def percentile(values: list[float], p: float) -> float | None:
+    """线性插值分位数（p 取 0~1，如 0.75 表示 P75）。"""
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return round(ordered[0], 2)
+    index = (len(ordered) - 1) * p
+    lower = int(math.floor(index))
+    upper = int(math.ceil(index))
+    if lower == upper:
+        return round(ordered[lower], 2)
+    weight = index - lower
+    value = ordered[lower] * (1 - weight) + ordered[upper] * weight
+    return round(value, 2)

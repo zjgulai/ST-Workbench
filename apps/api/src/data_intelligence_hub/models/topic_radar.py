@@ -48,6 +48,11 @@ class TopicRadarProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     target_locale: Mapped[str] = mapped_column(String(20), nullable=False)
     category_line: Mapped[str] = mapped_column(String(40), nullable=False)
     product_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    country_code: Mapped[str | None] = mapped_column(String(20))
+    sub_category: Mapped[str | None] = mapped_column(String(100))
+    product_attributes: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     audience: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     pain_points: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     scenarios: Mapped[list[str]] = mapped_column(JSON, nullable=False)
@@ -129,3 +134,29 @@ class TopicRadarItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     query_max_results: Mapped[int] = mapped_column(Integer, default=8, nullable=False)
     # 最近一次提交该词条时生效的 Top N 保留配置，用于响应与导出的可观测性。
     top_n: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+
+    # 15 列《欧洲社媒 Hashtag 地图及使用指南》标准业务治理字段。
+    meaning_zh: Mapped[str | None] = mapped_column(String(500))
+    heat_trend: Mapped[str] = mapped_column(
+        String(20), default="待观察", nullable=False
+    )
+    country_code: Mapped[str | None] = mapped_column(String(20))
+    stat_caliber: Mapped[str | None] = mapped_column(String(30))
+    tag_type: Mapped[str | None] = mapped_column(String(40))
+    applicable_categories: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    target_audiences: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    relevance_level: Mapped[str] = mapped_column(
+        String(20), default="中", nullable=False
+    )
+    usage_priority: Mapped[str] = mapped_column(
+        String(20), default="P3观察研究", nullable=False
+    )
+    marketing_channels: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    owner_name: Mapped[str | None] = mapped_column(String(100))
+    previous_primary_volume: Mapped[int | None] = mapped_column(BigInteger)

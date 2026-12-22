@@ -1447,19 +1447,27 @@ def _validate_topic_search_config(config: dict[str, Any]) -> dict[str, Any]:
     import unicodedata
 
     from data_intelligence_hub.services.exceptions import CollectorConfigError
+    from data_intelligence_hub.topic_radar_constants import (
+        CATEGORY_LINES,
+        SUPPORTED_LOCALES,
+        WORD_TYPES,
+    )
 
     keyword = _require_text(config, "keyword")
     keyword = unicodedata.normalize("NFC", keyword).strip()
     if not keyword or keyword.strip("#").strip() == "":
         raise CollectorConfigError
-    locale = config.get("locale", "UK-en")
-    if not isinstance(locale, str) or locale not in _TOPIC_SEARCH_LOCALES:
+    locale = config.get("locale", "en-GB")
+    if not isinstance(locale, str) or locale not in SUPPORTED_LOCALES:
         raise CollectorConfigError
-    category_line = config.get("category_line", "beauty")
-    if not isinstance(category_line, str) or category_line not in _TOPIC_SEARCH_CATEGORIES:
+    category_line = config.get("category_line", "mother_baby")
+    if (
+        not isinstance(category_line, str)
+        or category_line not in CATEGORY_LINES
+    ):
         raise CollectorConfigError
     word_type = config.get("word_type", "product")
-    if not isinstance(word_type, str) or word_type not in _TOPIC_SEARCH_WORD_TYPES:
+    if not isinstance(word_type, str) or word_type not in WORD_TYPES:
         raise CollectorConfigError
     max_results = config.get("max_results", 8)
     if (

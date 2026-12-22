@@ -2,7 +2,7 @@
 
 扩展边界：
 - 采集器只依赖 ``TopicDataProvider`` 协议；
-- 默认 ``offline`` Provider 在本地生成确定性、贴合欧洲 6 国原生语种场景的
+- 默认 ``offline`` Provider 在本地生成确定性、贴合欧洲 6 国 + Global 原生语种场景的
   话题与指标，不发起任何外网请求；
 - 后续接入真实上游时，在 ``register_topic_provider`` 注册新的 Provider 工厂，
   并在采集配置里传 ``provider`` 名称即可切换，业务路由与 Service 无需改动。
@@ -74,10 +74,10 @@ class TopicDataProvider(Protocol):
     async def search(self, query: TopicSearchQuery) -> list[TopicCandidate]: ...
 
 
-# 欧洲 6 国原生语种的标签词干与关联话题词库。
+# 欧洲 6 国 + Global + NL 原生语种的标签词干、关联话题词库与母婴核心词库。
 # 所有字符串均为原生语言，不做翻译。
 _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
-    "DE-de": {
+    "de-DE": {
         "suffixes": (
             "Tipps",
             "Routine",
@@ -98,8 +98,22 @@ _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
             "#Umweltfreundlich",
             "#TrockeneHaut",
         ),
+        "mother_baby": (
+            "#StillenMama",
+            "#Milchpumpe",
+            "#Flaschenwärmer",
+            "#BabyphoneTest",
+            "#KinderwagenTipps",
+            "#StillkissenMama",
+            "#BabytrageAlltag",
+            "#WhiteNoiseBaby",
+            "#ElternAlltag",
+            "#BabyErstausstattung",
+            "#Nachtfütterung",
+            "#MutterKindBindung",
+        ),
     },
-    "FR-fr": {
+    "fr-FR": {
         "suffixes": (
             "Conseils",
             "Routine",
@@ -120,8 +134,22 @@ _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
             "#ÉcoResponsable",
             "#PeauSensible",
         ),
+        "mother_baby": (
+            "#MamanAllaitante",
+            "#BiberonChauffe",
+            "#PoussetteBebeEurope",
+            "#TireLaitMaman",
+            "#BabyphoneMaison",
+            "#CoussinAllaitement",
+            "#PorteBebePromenade",
+            "#BruitBlancBebe",
+            "#PuéricultureMaman",
+            "#NuitBebeCalme",
+            "#AllaitementConseils",
+            "#NaissanceBebe",
+        ),
     },
-    "ES-es": {
+    "es-ES": {
         "suffixes": (
             "Consejos",
             "Rutina",
@@ -142,8 +170,22 @@ _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
             "#EcoFriendly",
             "#CabelloRizo",
         ),
+        "mother_baby": (
+            "#LactanciaMaterna",
+            "#SacalechesElectrico",
+            "#CalientaBiberones",
+            "#IntercomunicadorBebe",
+            "#CochecitoBebe",
+            "#CojinLactancia",
+            "#PortabebesErgonomico",
+            "#RuidoBlancoBebe",
+            "#MaternidadReal",
+            "#CuidadoRecienNacido",
+            "#NocheDeLactancia",
+            "#CrianzaRespetuosa",
+        ),
     },
-    "IT-it": {
+    "it-IT": {
         "suffixes": (
             "Consigli",
             "Routine",
@@ -164,30 +206,58 @@ _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
             "#EcoFriendly",
             "#PelleSensibile",
         ),
+        "mother_baby": (
+            "#AllattamentoMamma",
+            "#TiralatteElettrico",
+            "#Scaldabiberon",
+            "#BabyMonitorCasa",
+            "#PassegginoBebe",
+            "#CuscinoAllattamento",
+            "#MarsupioBebe",
+            "#RumoreBiancoBebe",
+            "#NeomammaItalia",
+            "#NotteSenzaFine",
+            "#CuraDelNeonato",
+            "#MammaPratica",
+        ),
     },
-    "NL-nl": {
+    "pl-PL": {
         "suffixes": (
-            "Tips",
-            "Routine",
-            "Verzorging",
-            "Trends",
-            "Ervaringen",
-            "Producten",
+            "Porady",
+            "Rutyna",
+            "Pielęgnacja",
+            "Trendy",
+            "Opinie",
+            "Produkty",
             "Test",
-            "Vergelijking",
+            "Porównanie",
         ),
         "related": (
-            "#NatuurlijkeCosmetica",
-            "#DuurzameSchoonheid",
-            "#DagelijkseRoutine",
-            "#Schoonheidstips",
-            "#Klantbeoordeling",
-            "#Kwaliteit",
-            "#Milieuvriendelijk",
-            "#GevoeligeHuid",
+            "#PolskaMama",
+            "#Macierzyństwo",
+            "#ZdrowieDziecka",
+            "#WyprawkaDlaDzieci",
+            "#PoradyMamy",
+            "#PolskieMarki",
+            "#OpiekaNadDzieckiem",
+            "#BezpieczeństwoDziecka",
+        ),
+        "mother_baby": (
+            "#KarmieniePiersią",
+            "#Laktator",
+            "#PodgrzewaczDoButelek",
+            "#NianiaElektroniczna",
+            "#WózekDziecięcy",
+            "#RogalDoKarmienia",
+            "#NosidłoDlaDzieci",
+            "#BiałySzum",
+            "#MamaPolka",
+            "#NocneKarmienie",
+            "#PierwszeDniZMaluszkiem",
+            "#PielęgnacjaNiemowlaka",
         ),
     },
-    "UK-en": {
+    "en-GB": {
         "suffixes": (
             "Tips",
             "Routine",
@@ -208,8 +278,103 @@ _LOCALE_VOCAB: dict[str, dict[str, tuple[str, ...]]] = {
             "#EcoFriendly",
             "#SensitiveSkin",
         ),
+        "mother_baby": (
+            "#BreastfeedingMom",
+            "#BreastPumpUK",
+            "#BottleWarmerTips",
+            "#BabyMonitorUK",
+            "#PramLife",
+            "#NursingPillow",
+            "#BabyCarrierGuide",
+            "#WhiteNoiseMachine",
+            "#NewMumDiaries",
+            "#NightFeeds",
+            "#PostpartumSupport",
+            "#BabyEssentialsUK",
+        ),
+    },
+    "nl-NL": {
+        "suffixes": (
+            "Tips",
+            "Routine",
+            "Verzorging",
+            "Trends",
+            "Ervaringen",
+            "Producten",
+            "Test",
+            "Vergelijking",
+        ),
+        "related": (
+            "#NatuurlijkeCosmetica",
+            "#DuurzameSchoonheid",
+            "#DagelijkseRoutine",
+            "#Schoonheidstips",
+            "#Klantbeoordeling",
+            "#Kwaliteit",
+            "#Milieuvriendelijk",
+            "#GevoeligeHuid",
+        ),
+        "mother_baby": (
+            "#BorstvoedingMoeder",
+            "#Kolfmachine",
+            "#Flesopwarmer",
+            "#BabyfoonTest",
+            "#KinderwagenNL",
+            "#Voedingskussen",
+            "#DraagzakBebe",
+            "#WitteRuismachine",
+            "#JongeOuders",
+            "#Babyverzorging",
+        ),
+    },
+    "Global": {
+        "suffixes": (
+            "Tips",
+            "Routine",
+            "Care",
+            "Trends",
+            "Reviews",
+            "Products",
+            "Guide",
+            "Comparison",
+        ),
+        "related": (
+            "#GlobalParenting",
+            "#MotherhoodCommunity",
+            "#ParentingTips",
+            "#BabyTech",
+            "#SustainableParenting",
+            "#NewParents",
+            "#PostpartumCare",
+            "#FamilyLife",
+        ),
+        "mother_baby": (
+            "#BreastfeedingJourney",
+            "#DoublePumpLife",
+            "#BottleWarmingHack",
+            "#SmartBabyMonitor",
+            "#TravelStroller",
+            "#NursingComfort",
+            "#BabywearingLove",
+            "#WhiteNoiseSleep",
+            "#NewMomTips",
+            "#NightShiftParenting",
+            "#BabyGearEssentials",
+            "#MotherBabyCare",
+        ),
     },
 }
+
+# 存量语种别名共享标准语种词库。
+for _alias, _canonical in (
+    ("DE-de", "de-DE"),
+    ("FR-fr", "fr-FR"),
+    ("ES-es", "es-ES"),
+    ("IT-it", "it-IT"),
+    ("NL-nl", "nl-NL"),
+    ("UK-en", "en-GB"),
+):
+    _LOCALE_VOCAB[_alias] = _LOCALE_VOCAB[_canonical]
 
 
 def _hash_int(*parts: object) -> int:
@@ -321,16 +486,19 @@ class OfflineTopicDataProvider:
     - 主种子话题（带 #）；
     - 一个大小写/无 # 变体，用于验证多语种安全去重合并；
     - 原生语言后缀扩展话题；
-    - 原生语言关联 Hashtag。
+    - 原生语言关联 Hashtag（母婴品类优先注入核心原生语种词条）。
     """
 
     name = "offline"
 
     async def search(self, query: TopicSearchQuery) -> list[TopicCandidate]:
-        vocab = _LOCALE_VOCAB[query.locale]
+        vocab = _LOCALE_VOCAB.get(query.locale) or _LOCALE_VOCAB["en-GB"]
         compact = _compact_hashtag(query.keyword)
         seed_hashtag = f"#{compact}"
-        category_word = LOCALIZED_CATEGORY_TERMS[query.locale][query.category_line]
+        category_terms = LOCALIZED_CATEGORY_TERMS.get(query.locale) or (
+            LOCALIZED_CATEGORY_TERMS["en-GB"]
+        )
+        category_word = category_terms.get(query.category_line, query.category_line)
 
         entries: list[tuple[str, float, bool]] = [(seed_hashtag, 1.0, True)]
         if query.max_results >= 2:
@@ -340,13 +508,23 @@ class OfflineTopicDataProvider:
         secondary_pool: list[str] = []
         suffixes = vocab["suffixes"]
         related = vocab["related"]
-        for index in range(max(len(suffixes), len(related))):
-            if index < len(suffixes):
-                secondary_pool.append(f"#{compact}{suffixes[index]}")
-            if index < len(related):
-                secondary_pool.append(related[index])
-        if query.category_line in CATEGORY_LINES:
+        mother_baby_terms = vocab["mother_baby"]
+
+        if query.category_line == "mother_baby":
+            # 母婴场景优先注入原生语种核心母婴 Hashtag，再补词干组合与品类词。
+            for term in mother_baby_terms:
+                secondary_pool.append(term)
+            for suffix in suffixes:
+                secondary_pool.append(f"#{compact}{suffix}")
             secondary_pool.append(f"#{category_word}")
+        else:
+            for index in range(max(len(suffixes), len(related))):
+                if index < len(suffixes):
+                    secondary_pool.append(f"#{compact}{suffixes[index]}")
+                if index < len(related):
+                    secondary_pool.append(related[index])
+            if query.category_line in CATEGORY_LINES:
+                secondary_pool.append(f"#{category_word}")
 
         taken_keys = {normalize_topic_key(entries[0][0])}
         for index, candidate_keyword in enumerate(secondary_pool):
@@ -398,4 +576,3 @@ def get_topic_provider(name: str) -> TopicDataProvider:
     if factory is None:
         raise TopicProviderNotFoundError(f"unknown topic provider: {name}")
     return factory()
-

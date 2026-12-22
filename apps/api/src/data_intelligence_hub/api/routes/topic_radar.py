@@ -1,4 +1,4 @@
-"""欧洲多语种社媒话题雷达 REST API。"""
+"""欧洲多语种社媒话题雷达与 15 列 Hashtag 地图 REST API。"""
 
 from __future__ import annotations
 
@@ -6,14 +6,29 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, NoReturn
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 
 from data_intelligence_hub.api.deps import AuthContextDep, SessionDep
+from data_intelligence_hub.core.config import get_settings
 from data_intelligence_hub.schemas.topic_radar import (
+    AnalyticsSummaryResponse,
     BatchAutoUpdateRequest,
+    BatchClassifyRequest,
+    BatchClassifyResponse,
     BatchStatusRequest,
     CollectionRunResponse,
     ExplorationThemesResponse,
+    ImportResponse,
+    ImportRowError,
     ItemUpdateRequest,
     KeywordBatchRequest,
     ProfileCreateRequest,
@@ -27,6 +42,9 @@ from data_intelligence_hub.schemas.topic_radar import (
     TopicRadarItemListResponse,
     TopicRadarItemResponse,
 )
+from data_intelligence_hub.services.topic_radar_metrics import (
+    format_hashtag_display,
+)
 from data_intelligence_hub.services.topic_radar_service import (
     CollectionRunSummary,
     SubmissionOutcome,
@@ -34,12 +52,16 @@ from data_intelligence_hub.services.topic_radar_service import (
     TopicRadarError,
     TopicRadarNotFoundError,
     TopicRadarValidationError,
+    batch_classify_items,
     batch_update_auto_update,
     batch_update_status,
+    compute_item_freshness,
     create_profile,
     export_items,
     generate_exploration_themes,
+    get_analytics_summary,
     get_profile,
+    import_items,
     list_items,
     list_profiles,
     refresh_item,
@@ -49,19 +71,42 @@ from data_intelligence_hub.services.topic_radar_service import (
     update_item,
 )
 from data_intelligence_hub.topic_radar_constants import (
+    APPLICABLE_CATEGORY_OPTIONS,
+    AUTO_COLLECT_PLATFORMS,
     AUTO_UPDATE_INTERVAL_HOURS,
     CATEGORY_LINE_LABELS,
     CATEGORY_LINES,
+    CORE_EU_COUNTRY_CODES,
+    COUNTRY_CODES,
+    COUNTRY_LABELS,
+    COUNTRY_LOCALE_MAP,
     DEFAULT_TOP_N,
+    HEAT_TRENDS,
     LOCALE_LABELS,
+    MARKETING_CHANNELS,
+    PLATFORM_CALIBER_SPECS,
     PLATFORM_LABELS,
     PLATFORM_METRIC_SPECS,
+    PLATFORM_SHORT_CODES,
+    RELEVANCE_LEVELS,
+    SOURCE_TYPE_IMPORT,
+    SOURCE_TYPE_MANUAL,
+    STANDARD_EXCEL_COLUMNS,
+    STANDARD_EXCEL_SHEET_NAME,
+    STAT_CALIBERS,
     SUPPORTED_LOCALES,
     SUPPORTED_PLATFORMS,
+    TAG_TYPES,
+    TARGET_AUDIENCE_OPTIONS,
     TOPIC_STATUS_LABELS,
     TOPIC_STATUSES,
+    USAGE_PRIORITIES,
     WORD_TYPE_LABELS,
     WORD_TYPES,
+    locale_to_country,
+    platform_default_stat_caliber,
+    platform_to_short_code,
+    word_type_to_tag_type,
 )
 
 router = APIRouter(prefix="/api/topic-radar", tags=["topic-radar"])
@@ -111,7 +156,25 @@ def _submission_response(outcome: SubmissionOutcome) -> SubmissionResponse:
 
 
 def _item_response(item: Any) -> TopicRadarItemResponse:
-    return TopicRadarItemResponse.model_validate(item)
+    payload = TopicRadarItemResponse.model_validate(item).model_dump()
+    freshness_status, stale_hours = compute_item_freshness(item.last_collected_at)
+    payload.update(
+        {
+            "platform_code": platform_to_short_code(item.platform),
+            "hashtag_display": format_hashtag_display(item.keyword),
+            "country_code": item.country_code or locale_to_country(item.locale),
+            "tag_type": item.tag_type or word_type_to_tag_type(item.word_type),
+            "stat_caliber": item.stat_caliber
+            or platform_default_stat_caliber(item.platform),
+            "freshness_status": freshness_status,
+            "stale_hours": stale_hours,
+            "manual_maintenance": (
+                item.platform == "facebook"
+                or item.source_type in {SOURCE_TYPE_MANUAL, SOURCE_TYPE_IMPORT}
+            ),
+        }
+    )
+    return TopicRadarItemResponse.model_validate(payload)
 
 
 def _parse_filters(
@@ -126,6 +189,17 @@ def _parse_filters(
     sort: str,
     limit: int,
     offset: int,
+    country_code: str | None = None,
+    stat_caliber: str | None = None,
+    tag_type: str | None = None,
+    applicable_category: str | None = None,
+    target_audience: str | None = None,
+    relevance_level: str | None = None,
+    usage_priority: str | None = None,
+    marketing_channel: str | None = None,
+    heat_trend: str | None = None,
+    source_type: str | None = None,
+    freshness_status: str | None = None,
 ) -> TopicItemFilters:
     return TopicItemFilters(
         locale=locale or None,
@@ -135,6 +209,17 @@ def _parse_filters(
         status=status_value or None,
         q=q or None,
         profile_id=profile_id,
+        country_code=country_code or None,
+        stat_caliber=stat_caliber or None,
+        tag_type=tag_type or None,
+        applicable_category=applicable_category or None,
+        target_audience=target_audience or None,
+        relevance_level=relevance_level or None,
+        usage_priority=usage_priority or None,
+        marketing_channel=marketing_channel or None,
+        heat_trend=heat_trend or None,
+        source_type=source_type or None,
+        freshness_status=freshness_status or None,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -144,15 +229,33 @@ def _parse_filters(
 @router.get("/meta")
 async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
     del context
+    settings = get_settings()
     return {
         "locales": [
             {"value": locale, "label": LOCALE_LABELS[locale]}
             for locale in SUPPORTED_LOCALES
         ],
+        "country_codes": [
+            {
+                "value": code,
+                "label": COUNTRY_LABELS[code],
+                "locale": COUNTRY_LOCALE_MAP[code],
+                "is_core_eu": code in CORE_EU_COUNTRY_CODES,
+            }
+            for code in COUNTRY_CODES
+        ],
+        "country_locale_map": COUNTRY_LOCALE_MAP,
         "platforms": [
-            {"value": platform, "label": PLATFORM_LABELS[platform]}
+            {
+                "value": platform,
+                "label": PLATFORM_LABELS[platform],
+                "short_code": PLATFORM_SHORT_CODES[platform],
+                "auto_collect": platform in AUTO_COLLECT_PLATFORMS,
+            }
             for platform in SUPPORTED_PLATFORMS
         ],
+        "platform_short_codes": PLATFORM_SHORT_CODES,
+        "platform_caliber_specs": PLATFORM_CALIBER_SPECS,
         "category_lines": [
             {"value": category, "label": CATEGORY_LINE_LABELS[category]}
             for category in CATEGORY_LINES
@@ -161,11 +264,28 @@ async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
             {"value": word_type, "label": WORD_TYPE_LABELS[word_type]}
             for word_type in WORD_TYPES
         ],
+        "tag_types": [{"value": tag, "label": tag} for tag in TAG_TYPES],
+        "stat_calibers": [{"value": c, "label": c} for c in STAT_CALIBERS],
+        "heat_trends": [{"value": t, "label": t} for t in HEAT_TRENDS],
+        "relevance_levels": [{"value": r, "label": r} for r in RELEVANCE_LEVELS],
+        "usage_priorities": [{"value": p, "label": p} for p in USAGE_PRIORITIES],
+        "marketing_channels": [
+            {"value": ch, "label": ch} for ch in MARKETING_CHANNELS
+        ],
+        "applicable_categories": [
+            {"value": c, "label": c} for c in APPLICABLE_CATEGORY_OPTIONS
+        ],
+        "target_audiences": [
+            {"value": a, "label": a} for a in TARGET_AUDIENCE_OPTIONS
+        ],
         "statuses": [
             {"value": status_value, "label": TOPIC_STATUS_LABELS[status_value]}
             for status_value in TOPIC_STATUSES
         ],
         "metric_specs": PLATFORM_METRIC_SPECS,
+        "standard_excel_columns": list(STANDARD_EXCEL_COLUMNS),
+        "excel_sheet_name": STANDARD_EXCEL_SHEET_NAME,
+        "network_mode": settings.collection_network_mode,
         "default_top_n": DEFAULT_TOP_N,
         "auto_update_interval_hours": AUTO_UPDATE_INTERVAL_HOURS,
     }
@@ -187,12 +307,15 @@ async def create_topic_radar_profile(
             context.workspace,
             name=payload.name,
             target_locale=payload.target_locale,
+            country_code=payload.country_code,
             category_line=payload.category_line,
+            sub_category=payload.sub_category,
             product_name=payload.product_name,
             audience=payload.audience,
             pain_points=payload.pain_points,
             scenarios=payload.scenarios,
             selling_points=payload.selling_points,
+            product_attributes=payload.product_attributes,
             project_id=payload.project_id,
         )
     except TopicRadarError as exc:
@@ -298,8 +421,19 @@ async def submit_topic_radar_keywords(
             keywords=payload.keywords,
             platforms=payload.platforms,
             locale=payload.locale,
+            country_code=payload.country_code,
             category_line=payload.category_line,
             word_type=payload.word_type,
+            tag_type=payload.tag_type,
+            meaning_zh=payload.meaning_zh,
+            stat_caliber=payload.stat_caliber,
+            applicable_categories=payload.applicable_categories,
+            target_audiences=payload.target_audiences,
+            relevance_level=payload.relevance_level,
+            usage_priority=payload.usage_priority,
+            marketing_channels=payload.marketing_channels,
+            owner_name=payload.owner_name,
+            status=payload.status,
             profile_id=payload.profile_id,
             top_n=payload.top_n,
             auto_update_enabled=payload.auto_update_enabled,
@@ -308,6 +442,47 @@ async def submit_topic_radar_keywords(
     except TopicRadarError as exc:
         _raise_domain_error(exc)
     return _submission_response(outcome)
+
+
+@router.post(
+    "/items/import",
+    response_model=ImportResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def import_topic_radar_items(
+    session: SessionDep,
+    context: AuthContextDep,
+    file: Annotated[UploadFile, File()],
+    clean_example_prefix: Annotated[bool, Form()] = True,
+) -> ImportResponse:
+    content = await file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="上传文件内容为空",
+        )
+    try:
+        outcome = await import_items(
+            session,
+            context.workspace,
+            content=content,
+            filename=file.filename or "import.xlsx",
+            clean_example_prefix=clean_example_prefix,
+        )
+    except TopicRadarError as exc:
+        _raise_domain_error(exc)
+    return ImportResponse(
+        total_rows=outcome.total_rows,
+        imported=outcome.imported,
+        merged=outcome.merged,
+        skipped=outcome.skipped,
+        errors=[
+            ImportRowError(row=e.row, field=e.field, message=e.message)
+            for e in outcome.errors
+        ],
+        sheet_name=outcome.sheet_name,
+        format=outcome.format,
+    )
 
 
 @router.get("/items", response_model=TopicRadarItemListResponse)
@@ -321,6 +496,17 @@ async def list_topic_radar_items(
     status_value: Annotated[str | None, Query(alias="status")] = None,
     q: Annotated[str | None, Query()] = None,
     profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    country_code: Annotated[str | None, Query()] = None,
+    stat_caliber: Annotated[str | None, Query()] = None,
+    tag_type: Annotated[str | None, Query()] = None,
+    applicable_category: Annotated[str | None, Query()] = None,
+    target_audience: Annotated[str | None, Query()] = None,
+    relevance_level: Annotated[str | None, Query()] = None,
+    usage_priority: Annotated[str | None, Query()] = None,
+    marketing_channel: Annotated[str | None, Query()] = None,
+    heat_trend: Annotated[str | None, Query()] = None,
+    source_type: Annotated[str | None, Query()] = None,
+    freshness_status: Annotated[str | None, Query()] = None,
     sort: Annotated[str, Query()] = "heat_desc",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -333,6 +519,17 @@ async def list_topic_radar_items(
         status_value=status_value,
         q=q,
         profile_id=profile_id,
+        country_code=country_code,
+        stat_caliber=stat_caliber,
+        tag_type=tag_type,
+        applicable_category=applicable_category,
+        target_audience=target_audience,
+        relevance_level=relevance_level,
+        usage_priority=usage_priority,
+        marketing_channel=marketing_channel,
+        heat_trend=heat_trend,
+        source_type=source_type,
+        freshness_status=freshness_status,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -361,6 +558,17 @@ async def export_topic_radar_items(
     status_value: Annotated[str | None, Query(alias="status")] = None,
     q: Annotated[str | None, Query()] = None,
     profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    country_code: Annotated[str | None, Query()] = None,
+    stat_caliber: Annotated[str | None, Query()] = None,
+    tag_type: Annotated[str | None, Query()] = None,
+    applicable_category: Annotated[str | None, Query()] = None,
+    target_audience: Annotated[str | None, Query()] = None,
+    relevance_level: Annotated[str | None, Query()] = None,
+    usage_priority: Annotated[str | None, Query()] = None,
+    marketing_channel: Annotated[str | None, Query()] = None,
+    heat_trend: Annotated[str | None, Query()] = None,
+    source_type: Annotated[str | None, Query()] = None,
+    freshness_status: Annotated[str | None, Query()] = None,
     sort: Annotated[str, Query()] = "heat_desc",
 ) -> Response:
     filters = _parse_filters(
@@ -371,6 +579,17 @@ async def export_topic_radar_items(
         status_value=status_value,
         q=q,
         profile_id=profile_id,
+        country_code=country_code,
+        stat_caliber=stat_caliber,
+        tag_type=tag_type,
+        applicable_category=applicable_category,
+        target_audience=target_audience,
+        relevance_level=relevance_level,
+        usage_priority=usage_priority,
+        marketing_channel=marketing_channel,
+        heat_trend=heat_trend,
+        source_type=source_type,
+        freshness_status=freshness_status,
         sort=sort,
         limit=50,
         offset=0,
@@ -402,12 +621,44 @@ async def update_topic_radar_item(
             session,
             context.workspace.id,
             item_id,
-            status=payload.status,
-            auto_update_enabled=payload.auto_update_enabled,
+            updates=payload.model_dump(exclude_unset=True),
         )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
     return _item_response(item)
+
+
+@router.post(
+    "/items/batch-classify",
+    response_model=BatchClassifyResponse,
+)
+async def batch_classify_topic_radar_items(
+    payload: BatchClassifyRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> BatchClassifyResponse:
+    try:
+        items = await batch_classify_items(
+            session,
+            context.workspace.id,
+            payload.item_ids,
+            usage_priority=payload.usage_priority,
+            relevance_level=payload.relevance_level,
+            marketing_channels=payload.marketing_channels,
+            owner_name=payload.owner_name,
+            status=payload.status,
+            tag_type=payload.tag_type,
+            applicable_categories=payload.applicable_categories,
+            target_audiences=payload.target_audiences,
+            auto_update_enabled=payload.auto_update_enabled,
+            promote_to_monitored=payload.promote_to_monitored,
+        )
+    except TopicRadarError as exc:
+        _raise_domain_error(exc)
+    return BatchClassifyResponse(
+        updated_count=len(items),
+        items=[_item_response(item) for item in items],
+    )
 
 
 @router.post("/items/status", response_model=list[TopicRadarItemResponse])
@@ -495,9 +746,22 @@ async def run_topic_radar_scheduler(
                 keyword=item.keyword,
                 status=item.status,
                 heat_delta=item.heat_delta,
+                heat_trend=item.heat_trend,
                 task_run_id=item.task_run_id,
                 error=item.error,
             )
             for item in outcome.results
         ],
     )
+
+
+@router.get("/analytics/summary", response_model=AnalyticsSummaryResponse)
+async def get_topic_radar_analytics_summary(
+    session: SessionDep,
+    context: AuthContextDep,
+    min_n: Annotated[int, Query(ge=1, le=100)] = 3,
+) -> AnalyticsSummaryResponse:
+    summary = await get_analytics_summary(
+        session, context.workspace.id, min_n=min_n
+    )
+    return AnalyticsSummaryResponse.model_validate(summary)
