@@ -6,6 +6,7 @@ import type {
   TopicRadarProfile,
 } from "./api/topic-radar";
 import type { MetricTileProps } from "./metric-display";
+import { isUUID } from "./utils.ts";
 
 /**
  * 15 列《欧洲社媒 Hashtag 地图及使用指南》纯逻辑工具。
@@ -1110,6 +1111,57 @@ export function extractInitialFiltersFromSearch(search: string): {
 } {
   const params = new URLSearchParams(search);
   const filters: Record<string, string | number> = {};
+  const validLocales = new Set([
+    ...Object.values(COUNTRY_LOCALE_MAP),
+    "DE-de",
+    "FR-fr",
+    "ES-es",
+    "IT-it",
+    "NL-nl",
+    "UK-en",
+  ]);
+  const validCountries = new Set(Object.keys(COUNTRY_LABELS));
+  const validPlatforms = new Set<string>(ALL_PLATFORMS);
+  const validCategoryLines = new Set([
+    "mother_baby",
+    "beauty",
+    "fashion",
+    "home",
+    "electronics",
+    "health",
+    "food",
+  ]);
+  const validWordTypes = new Set(Object.keys(WORD_TYPE_LABELS));
+  const validStatuses = new Set(Object.keys(TOPIC_STATUS_LABELS));
+  const validSourceTypes = new Set(Object.keys(SOURCE_TYPE_LABELS));
+  const validFreshness = new Set(
+    FRESHNESS_FILTER_OPTIONS.map((item) => item.value),
+  );
+  const validSorts = new Set(SORT_OPTIONS.map((item) => item.value));
+  const validCalibers = new Set<string>(STAT_CALIBERS);
+  const validTagTypes = new Set<string>(TAG_TYPES);
+  const validRelevance = new Set<string>(RELEVANCE_LEVELS);
+  const validPriorities = new Set<string>(USAGE_PRIORITIES);
+  const validHeatTrends = new Set<string>(HEAT_TRENDS);
+  const validChannels = new Set<string>(MARKETING_CHANNELS);
+  const validators: Readonly<Record<string, (value: string) => boolean>> = {
+    locale: (value) => validLocales.has(value),
+    platform: (value) => validPlatforms.has(value),
+    category_line: (value) => validCategoryLines.has(value),
+    word_type: (value) => validWordTypes.has(value),
+    status: (value) => validStatuses.has(value),
+    profile_id: (value) => isUUID(value),
+    country_code: (value) => validCountries.has(value),
+    stat_caliber: (value) => validCalibers.has(value),
+    tag_type: (value) => validTagTypes.has(value),
+    relevance_level: (value) => validRelevance.has(value),
+    usage_priority: (value) => validPriorities.has(value),
+    marketing_channel: (value) => validChannels.has(value),
+    heat_trend: (value) => validHeatTrends.has(value),
+    source_type: (value) => validSourceTypes.has(value),
+    freshness_status: (value) => validFreshness.has(value),
+    sort: (value) => validSorts.has(value),
+  };
   const allowedFilterKeys = [
     "locale",
     "platform",
@@ -1134,19 +1186,36 @@ export function extractInitialFiltersFromSearch(search: string): {
   for (const key of allowedFilterKeys) {
     const value = params.get(key);
     if (value && value.trim().length > 0) {
-      filters[key] = value.trim();
+      const trimmed = value.trim();
+      const validator = validators[key];
+      // 非法 UUID / 非法枚举直接忽略，回退默认列表态，避免后端 422。
+      if (validator && !validator(trimmed)) continue;
+      if (key === "q" && trimmed.length > 200) continue;
+      if (
+        (key === "applicable_category" || key === "target_audience") &&
+        trimmed.length > 64
+      ) {
+        continue;
+      }
+      if (
+        (key === "applicable_category" || key === "target_audience") &&
+        trimmed.length > 64
+      ) {
+        continue;
+      }
+      filters[key] = trimmed;
     }
   }
   if (!("country_code" in filters)) {
-    const country = params.get("country");
-    if (country && country.trim().length > 0) {
-      filters.country_code = country.trim();
+    const country = params.get("country")?.trim();
+    if (country && validCountries.has(country)) {
+      filters.country_code = country;
     }
   }
   if (!("applicable_category" in filters)) {
-    const category = params.get("category");
-    if (category && category.trim().length > 0) {
-      filters.applicable_category = category.trim();
+    const category = params.get("category")?.trim();
+    if (category && category.length <= 64) {
+      filters.applicable_category = category;
     }
   }
   const tab =

@@ -40,7 +40,8 @@ function buildUpstreamUrl(request: Request): URL {
   return new URL(incoming.pathname + incoming.search, resolveApiOrigin());
 }
 
-function buildForwardHeaders(requestHeaders: Headers, target: URL): Headers {
+function buildForwardHeaders(request: Request, target: URL): Headers {
+  const requestHeaders = request.headers;
   const headers = new Headers();
   requestHeaders.forEach((value, key) => {
     const lower = key.toLowerCase();
@@ -48,10 +49,47 @@ function buildForwardHeaders(requestHeaders: Headers, target: URL): Headers {
     headers.append(key, value);
   });
   headers.set("host", target.host);
+
+  // 透传并补齐反向代理标准头，确保后端 uvicorn --proxy-headers 能识别真实客户端协议与主机。
+  const incomingUrl = new URL(request.url);
+  const forwardedProto =
+    requestHeaders.get("x-forwarded-proto")?.trim() ||
+    incomingUrl.protocol.replace(":", "") ||
+    "http";
+  const forwardedHost =
+    requestHeaders.get("x-forwarded-host")?.trim() ||
+    requestHeaders.get("host")?.trim() ||
+    incomingUrl.host;
+  headers.set("x-forwarded-proto", forwardedProto);
+  if (forwardedHost) {
+    headers.set("x-forwarded-host", forwardedHost);
+  }
+  const forwardedFor =
+    requestHeaders.get("x-forwarded-for")?.trim() ||
+    requestHeaders.get("x-real-ip")?.trim();
+  if (forwardedFor) {
+    headers.set("x-forwarded-for", forwardedFor);
+  }
   return headers;
 }
 
-function buildResponseHeaders(upstreamHeaders: Headers): Headers {
+function rewriteLocationHeader(location: string, upstreamOrigin: string): string {
+  try {
+    const upstreamBase = new URL(upstreamOrigin);
+    const resolved = new URL(location, upstreamBase);
+    if (resolved.origin === upstreamBase.origin) {
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+  } catch {
+    // 非法或纯相对 Location 保持原样。
+  }
+  return location;
+}
+
+function buildResponseHeaders(
+  upstreamHeaders: Headers,
+  upstreamOrigin: string,
+): Headers {
   const headers = new Headers();
   const contentEncoding = (upstreamHeaders.get("content-encoding") ?? "")
     .trim()
@@ -67,6 +105,10 @@ function buildResponseHeaders(upstreamHeaders: Headers): Headers {
     const lower = key.toLowerCase();
     if (lower === "set-cookie" || HOP_BY_HOP_HEADERS.has(lower)) return;
     if (wasAutoDecoded && (lower === "content-encoding" || lower === "content-length")) {
+      return;
+    }
+    if (lower === "location") {
+      headers.append(key, rewriteLocationHeader(value, upstreamOrigin));
       return;
     }
     headers.append(key, value);
@@ -95,9 +137,10 @@ async function proxyRequest(
   request: Request,
   _context: { params: Promise<{ path: string[] }> },
 ): Promise<Response> {
+  const apiOrigin = resolveApiOrigin();
   const target = buildUpstreamUrl(request);
   const method = request.method.toUpperCase();
-  const headers = buildForwardHeaders(request.headers, target);
+  const headers = buildForwardHeaders(request, target);
   const hasBody =
     method !== "GET" && method !== "HEAD" && request.body !== null;
 
@@ -123,7 +166,7 @@ async function proxyRequest(
     );
   }
 
-  const responseHeaders = buildResponseHeaders(upstream.headers);
+  const responseHeaders = buildResponseHeaders(upstream.headers, apiOrigin);
   const nullBodyStatus =
     upstream.status === 204 ||
     upstream.status === 205 ||

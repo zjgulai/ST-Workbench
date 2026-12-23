@@ -52,6 +52,20 @@ export function classifyApiStatus(status: number): ApiErrorKind {
 
 function extractDetailMessage(detail: unknown): string | null {
   if (typeof detail === "string" && detail.trim().length > 0) return detail;
+  if (Array.isArray(detail)) {
+    // FastAPI/Pydantic 422: detail 为校验错误数组，取首个 loc/msg 组成可读文本。
+    const first = detail.find(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === "object" && !Array.isArray(item),
+    );
+    if (first) {
+      const loc = Array.isArray(first.loc) ? first.loc.filter(Boolean).join(".") : "";
+      const msg = typeof first.msg === "string" ? first.msg : "";
+      const parts = [loc, msg].filter((part) => part.length > 0);
+      if (parts.length > 0) return parts.join(": ");
+    }
+    return null;
+  }
   if (detail && typeof detail === "object") {
     const record = detail as Record<string, unknown>;
     if (typeof record.message === "string" && record.message.trim().length > 0) {

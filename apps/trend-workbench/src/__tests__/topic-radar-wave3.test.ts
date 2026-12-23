@@ -604,6 +604,37 @@ test("URL search query initial filters parse supported Wave 3 filters", () => {
   assert.equal(parsed.tab, "analytics");
 });
 
+test("URL profile_id filter soft-drops invalid UUID and keeps valid one", () => {
+  const valid = extractInitialFiltersFromSearch(
+    "?profile_id=44444444-4444-5444-8444-444444444444",
+  );
+  assert.equal(
+    valid.filters.profile_id,
+    "44444444-4444-5444-8444-444444444444",
+  );
+
+  // 非法 UUID 直接忽略，不进入后端请求，避免 FastAPI 422 页面报错。
+  const invalid = extractInitialFiltersFromSearch("?profile_id=not-a-uuid&country_code=DE");
+  assert.equal(invalid.filters.profile_id, undefined);
+  assert.equal(invalid.filters.country_code, "DE");
+
+  // 非法枚举值同样被忽略，回退默认列表态；合法枚举保留。
+  const badEnum = extractInitialFiltersFromSearch(
+    "?platform=bogus&sort=not-a-sort&status=bogus&country_code=ZZ&tag_type=not-a-tag&locale=xx-XX&view=candidates",
+  );
+  assert.deepEqual(badEnum.filters, {});
+  assert.equal(badEnum.tab, "candidates");
+  const goodEnum = extractInitialFiltersFromSearch(
+    "?platform=instagram&sort=heat_desc&status=monitored&country_code=DE&tag_type=%E4%BA%A7%E5%93%81%E8%AF%8D&locale=de-DE",
+  );
+  assert.equal(goodEnum.filters.platform, "instagram");
+  assert.equal(goodEnum.filters.sort, "heat_desc");
+  assert.equal(goodEnum.filters.status, "monitored");
+  assert.equal(goodEnum.filters.country_code, "DE");
+  assert.equal(goodEnum.filters.tag_type, "产品词");
+  assert.equal(goodEnum.filters.locale, "de-DE");
+});
+
 test("URL search query supports view param, view precedence and shorthand prefilter mapping", () => {
   assert.equal(extractInitialFiltersFromSearch("?view=analytics").tab, "analytics");
   assert.equal(

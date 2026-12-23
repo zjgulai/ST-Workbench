@@ -1055,6 +1055,8 @@ export function buildDraftMarkdown(draft: DraftItem): string {
 /* Query prefill helpers                                                       */
 /* -------------------------------------------------------------------------- */
 
+import { isUUID } from "./utils.ts";
+
 export type BriefQueryPrefill = Readonly<{
   itemId: string | null;
   vocId: string | null;
@@ -1067,11 +1069,29 @@ export type DraftQueryPrefill = Readonly<{
   briefId: string | null;
 }>;
 
+/**
+ * 校验 URL 预填参数：item_id / brief_id / draft_id 必须是合法 UUID，
+ * 非法值直接忽略并回退 null（由页面回退默认列表态），避免向后端发送非法
+ * UUID 触发 FastAPI 422 页面报错。voc_id 与 viral_cluster 同样按形状宽松过滤。
+ */
 function readParam(params: URLSearchParams, key: string): string | null {
   const raw = params.get(key);
   if (raw === null) return null;
   const trimmed = raw.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function readIdParam(params: URLSearchParams, key: string): string | null {
+  const raw = readParam(params, key);
+  if (raw === null) return null;
+  return isUUID(raw) ? raw : null;
+}
+
+function readCodeParam(params: URLSearchParams, key: string): string | null {
+  const raw = readParam(params, key);
+  if (raw === null) return null;
+  // 病毒机制族与 VOC canonical_id 均为短标识符；超长输入视为非法直接忽略。
+  return raw.length <= 64 ? raw : null;
 }
 
 export function parseBriefQueryPrefill(search: string): BriefQueryPrefill {
@@ -1082,10 +1102,10 @@ export function parseBriefQueryPrefill(search: string): BriefQueryPrefill {
     params = new URLSearchParams();
   }
   return {
-    itemId: readParam(params, "item_id"),
-    vocId: readParam(params, "voc_id"),
-    viralCluster: readParam(params, "viral_cluster"),
-    briefId: readParam(params, "brief_id"),
+    itemId: readIdParam(params, "item_id"),
+    vocId: readCodeParam(params, "voc_id"),
+    viralCluster: readCodeParam(params, "viral_cluster"),
+    briefId: readIdParam(params, "brief_id"),
   };
 }
 
@@ -1097,8 +1117,8 @@ export function parseDraftQueryPrefill(search: string): DraftQueryPrefill {
     params = new URLSearchParams();
   }
   return {
-    draftId: readParam(params, "draft_id"),
-    briefId: readParam(params, "brief_id"),
+    draftId: readIdParam(params, "draft_id"),
+    briefId: readIdParam(params, "brief_id"),
   };
 }
 

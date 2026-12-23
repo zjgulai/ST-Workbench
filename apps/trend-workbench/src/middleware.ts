@@ -9,10 +9,32 @@ import { resolveAuthRedirect } from "./lib/auth-route";
  * 废弃提示）；本工程按 Wave 2 契约保留 src/middleware.ts，后续波次可平滑迁移至 src/proxy.ts。
  * 密钥缺失或 Token 无效/过期时一律 fail closed，清Cookie 并跳转 /login?next=...。
  */
+function isSecureRequest(request: NextRequest): boolean {
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  if (forwardedProto) {
+    return forwardedProto.split(",")[0]?.trim().toLowerCase() === "https";
+  }
+  return request.nextUrl.protocol === "https:";
+}
+
+function clearAuthCookies(response: NextResponse, secure: boolean): void {
+  for (const name of ["access_token", "active_workspace"]) {
+    response.cookies.set(name, "", {
+      path: "/",
+      maxAge: 0,
+      expires: new Date(0),
+      httpOnly: true,
+      sameSite: "lax",
+      secure,
+    });
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const token = request.cookies.get("access_token")?.value;
   const valid = token ? await verifyAccessToken(token) : false;
+  const secure = isSecureRequest(request);
 
   const decision = resolveAuthRedirect(pathname, search, Boolean(token), valid);
 
@@ -20,16 +42,16 @@ export async function middleware(request: NextRequest) {
     const response = NextResponse.redirect(
       new URL(decision.location, request.url),
     );
-    if (decision.clearAccessToken) {
-      response.cookies.delete("access_token");
+    if (decision.clearAccessToken || !valid) {
+      clearAuthCookies(response, secure);
     }
     return response;
   }
 
   const response = NextResponse.next();
   if (!valid && token) {
-    // 即使当前停留在 /login，也清掉失效或伪造的 access_token。
-    response.cookies.delete("access_token");
+    // 即使当前停留在 /login，也清掉失效或伪造的 access_token 与 active_workspace。
+    clearAuthCookies(response, secure);
   }
   return response;
 }

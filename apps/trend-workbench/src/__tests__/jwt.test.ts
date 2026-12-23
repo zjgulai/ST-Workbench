@@ -176,6 +176,10 @@ test("middleware file exists and excludes /api/* from auth redirects", () => {
   const source = readFileSync(middlewarePath, "utf8");
   assert.match(source, /verifyAccessToken/);
   assert.match(source, /resolveAuthRedirect/);
-  assert.match(source, /response\.cookies\.delete\("access_token"\)/);
+  assert.match(source, /clearAuthCookies/);
+  assert.match(source, /"access_token", "active_workspace"/);
+  assert.match(source, /path: "\/"/);
+  assert.match(source, /x-forwarded-proto/);
+  assert.match(source, /secure/);
   assert.match(source, /api\//);
 });

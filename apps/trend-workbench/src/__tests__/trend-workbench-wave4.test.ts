@@ -9,6 +9,7 @@ import {
   filterViralMechanisms,
   isDraftReadyToLock,
   parseBriefQueryPrefill,
+  parseDraftQueryPrefill,
   resolveCountryDisclosure,
 } from "../lib/trend-workbench.ts";
 import { resolveMetricTileDisplay } from "../lib/metric-display.ts";
@@ -528,20 +529,30 @@ test("Markdown export includes KOC/Official scripts, isolated disclosure, hashta
   assert.equal(markdown.includes(EM_DASH), false);
 });
 
-test("brief query prefill parses all fields and evidence completeness reports Chinese missing labels", () => {
-  const prefill = parseBriefQueryPrefill(
-    "?item_id=abc&voc_id=c-1&viral_cluster=F8&brief_id=brief-9",
+test("brief query prefill validates UUID ids and soft-drops invalid params", () => {
+  const valid = parseBriefQueryPrefill(
+    "?item_id=11111111-1111-5111-8111-111111111111"
+      + "&voc_id=c-1opsx7o&viral_cluster=F8"
+      + "&brief_id=22222222-2222-5222-8222-222222222222",
   );
-  assert.equal(prefill.itemId, "abc");
-  assert.equal(prefill.vocId, "c-1");
-  assert.equal(prefill.viralCluster, "F8");
-  assert.equal(prefill.briefId, "brief-9");
+  assert.equal(valid.itemId, "11111111-1111-5111-8111-111111111111");
+  assert.equal(valid.vocId, "c-1opsx7o");
+  assert.equal(valid.viralCluster, "F8");
+  assert.equal(valid.briefId, "22222222-2222-5222-8222-222222222222");
 
-  const emptyPrefill = parseBriefQueryPrefill("?item_id=abc&voc_id=c-1&viral_cluster=F8");
-  assert.equal(emptyPrefill.itemId, "abc");
-  assert.equal(emptyPrefill.vocId, "c-1");
-  assert.equal(emptyPrefill.viralCluster, "F8");
-  assert.equal(emptyPrefill.briefId, null);
+  // 非法 UUID 与超长标识符必须被软兜底丢弃，回退默认列表态而非发 422。
+  const invalid = parseBriefQueryPrefill(
+    "?item_id=abc&voc_id=" + "x".repeat(65) + "&brief_id=%3Cscript%3E",
+  );
+  assert.equal(invalid.itemId, null);
+  assert.equal(invalid.vocId, null);
+  assert.equal(invalid.briefId, null);
+
+  const invalidDraft = parseDraftQueryPrefill(
+    "?draft_id=not-a-uuid&brief_id=33333333-3333-5333-8333-333333333333",
+  );
+  assert.equal(invalidDraft.draftId, null);
+  assert.equal(invalidDraft.briefId, "33333333-3333-5333-8333-333333333333");
 
   const incomplete = assessBriefEvidenceCompleteness({
     primary_item_id: null,

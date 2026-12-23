@@ -11,7 +11,9 @@ ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} \
     COREPACK_NPM_REGISTRY=${COREPACK_NPM_REGISTRY}
 
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+RUN apk add --no-cache libc6-compat \
+    && corepack enable \
+    && corepack prepare pnpm@9.15.4 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/web/package.json apps/web/package.json
@@ -28,9 +30,12 @@ ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} \
     COREPACK_NPM_REGISTRY=${COREPACK_NPM_REGISTRY}
 
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+RUN apk add --no-cache libc6-compat \
+    && corepack enable \
+    && corepack prepare pnpm@9.15.4 --activate
 
 ENV NEXT_TELEMETRY_DISABLED=1
+# 保留 NEXT_PUBLIC_API_URL 未设置：运行时同源 /api/* 代理在每次请求时读取 API_INTERNAL_URL。
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/trend-workbench/node_modules ./apps/trend-workbench/node_modules
@@ -48,7 +53,9 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3002
 
-RUN addgroup -S nextjs && adduser -S nextjs -G nextjs
+RUN apk add --no-cache libc6-compat \
+    && addgroup -S nextjs \
+    && adduser -S nextjs -G nextjs
 
 # monorepo standalone 产物保留 apps/trend-workbench/server.js 路径。
 # 入口在请求时读取 API_INTERNAL_URL（优先）或 NEXT_PUBLIC_API_URL，容器编排可直接注入。
@@ -59,5 +66,8 @@ COPY --from=builder --chown=nextjs:nextjs /app/apps/trend-workbench/.next/static
 USER nextjs
 
 EXPOSE 3002
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3002/login').then((r)=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "apps/trend-workbench/server.js"]
