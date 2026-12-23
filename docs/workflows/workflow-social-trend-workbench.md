@@ -18,7 +18,7 @@ description: 起势 · 内容趋势观星台（apps/trend-workbench）的双前�
 | 核心职责 | 平台目录、采集任务、Source/TaskRun、运行时状态、Provider 实测、通道与系统运维 | 今日起势、话题雷达、爆款拆解、评论洞察（VOC）、选题简报、多身份草稿、产品档案、重点监测与数据源边界 |
 | 欧洲话题雷达入口 | `/topic-radar`（工程编排、调度与原始采集任务视角） | `/topic-radar`（15 列业务底表治理、导入导出与监测视角） |
 | 文案与壳层约束 | 工程运维导航 | 禁用 `shellNoSignal` 伪实时/夸张营销词（见 `apps/trend-workbench/src/lib/navigation.ts`） |
-| 鉴权 | `JWT_SECRET` 校验，fail-closed | 同样校验 `JWT_SECRET`（`src/middleware.ts`），排除 `/api/*` 供同源代理直通 |
+| 鉴权 | `JWT_SECRET` 校验，fail-closed | 同样校验 `JWT_SECRET`（`src/middleware.ts`），排除 `/api/*` 供同源代理直通；`#129` 门禁对 `/dashboard` 及 `/dashboard/*` 在鉴权前直接返回 404 |
 | 关联文档 | [欧洲多语种话题雷达（Topic Radar）](./workflow-europe-topic-radar.md) | 本文档 |
 
 两个前端共享同一个 FastAPI 后端（`apps/api`，`:8000`）与 PostgreSQL；`apps/trend-workbench` 所有浏览器请求均走同源相对路径 `/api/*`，由运行时 Route Handler 转发到 `API_INTERNAL_URL`，不直接跨域调用后端。
@@ -116,7 +116,7 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
 
 - **Unicode NFC 与原生语种**：导入与存储前统一执行 NFC 规范化并保留原生语言（德/法/西/意/英/波兰语等），**一期不做机器翻译**，禁止把自动机翻文本写回 `Hashtag` 字段。
 - **安全去重**：同一 `(workspace, platform, locale, normalized_key)` 只保留一条记录，同词条再次导入或采集时按更高热度 / 最新指标更新，不产生重复行。
-- **下拉校验**：导出 `.xlsx` 时在 `D / E / F / G / H / K / L` 列自动写入 Excel `DataValidation` 下拉枚举；导入时同样按服务端枚举校验并返回拒绝明细，不以客户端表格内容代替服务端校验。
+- **下拉校验（共 7 条规则）**：导出 `.xlsx` 时在 `D / E / F / G / H / K / L` 列（对应 `近期热度趋势 / 适用国家 / 社媒平台 / 话题量统计口径 / 标签类型 / 品牌·品类相关性 / 使用优先级`）自动写入 7 条 Excel `DataValidation` 下拉枚举（`topic_radar_constants.py` 的 `EXCEL_DROPDOWN_ENUMS`，导出 XML 为 `<dataValidations count="7">` 含 7 个 `<dataValidation>` 元素）；导入时同样按服务端枚举校验并返回拒绝明细，不以客户端表格内容代替服务端校验。
 - **导入导出入口**：
   - 导出：`GET /api/topic-radar/items/export?format=xlsx`（也支持 `csv` 带 UTF-8 BOM、`json`）；下载响应保留 `Content-Disposition`、`Content-Type` 与二进制字节流，经运行时 `/api/*` 代理原样透传。
   - 导入：`POST /api/topic-radar/items/import`（`multipart/form-data` 上传 `.xlsx`）；代理层流式转发请求体并完整保留 `multipart/form-data; boundary=...` 与二进制内容。
@@ -315,6 +315,19 @@ curl -fsS http://127.0.0.1:13302/api/trend-workbench/sources/registry | head -c 
 - 热加载前先执行 `nginx -t` 校验语法，通过后再 `nginx -s reload`；reload 失败不重启网关，先回滚文件再 reload；
 - 若网关容器通过 bind mount 挂载配置文件，替换文件会更换 inode，只 reload 不会生效，必须重建网关容器；
 - 回滚：保留上一版配置副本（如 `nginx-geo.luteos.com.conf.bak`），原子替换回去后重新 `nginx -t && nginx -s reload`。
+
+#### 8.4.3 公网生产验收脚本（`scripts/verify-prod-geo.mjs`）
+
+仓库提供零硬编码凭据的公网巡检脚本，凭据仅从临时环境变量注入，不写入仓库或日志：
+
+```bash
+VERIFY_BASE_URL="https://geo.luteos.com" \
+VERIFY_ADMIN_EMAIL="<admin-email>" \
+VERIFY_ADMIN_PASSWORD="<admin-password>" \
+node scripts/verify-prod-geo.mjs
+```
+
+覆盖项：TLS 证书链与主机名匹配、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、11 个前端视图 `200`、`/api/health` schema、232 条话题雷达数据与 6 国×8 品类矩阵、`.xlsx` 导出 15 列表头与 7 条 `DataValidation`（`D/E/F/G/H/K/L`）、`voc/summary`（423 条 canonical / `g7_status=BLOCKED` / 12 条 FC）、`virals/summary`（288 条视频）、简报与 Markdown 导出、双身份草稿、`sources/registry`（`network_mode=offline`、4/90 离线采集器、环境变量仅布尔态）以及登出 `204` 清 Cookie。
 
 ### 8.5 本地开发启动
 

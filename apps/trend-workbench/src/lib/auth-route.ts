@@ -12,6 +12,27 @@ export type AuthRedirectDecision =
       clearAccessToken: boolean;
     };
 
+export type HardNotFoundDecision = {
+  action: "not_found";
+  status: 404;
+  body: "Not Found";
+};
+
+/**
+ * #129 门禁：/dashboard 与 /dashboard/* 属于已废弃运维台路径，
+ * 在任何鉴权判断之前硬返回 404，不暴露登录跳转线索。
+ */
+export function isHardNotFoundPath(pathname: string): boolean {
+  return pathname === "/dashboard" || pathname.startsWith("/dashboard/");
+}
+
+export function evaluateEarlyGuard(pathname: string): HardNotFoundDecision | null {
+  if (!isHardNotFoundPath(pathname)) {
+    return null;
+  }
+  return { action: "not_found", status: 404, body: "Not Found" };
+}
+
 export function resolveAuthRedirect(
   pathname: string,
   search: string,

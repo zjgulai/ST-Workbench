@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { verifyAccessToken } from "./lib/jwt";
-import { resolveAuthRedirect } from "./lib/auth-route";
+import {
+  evaluateEarlyGuard,
+  resolveAuthRedirect,
+} from "./lib/auth-route";
 
 /**
  * Edge 鉴权门禁：校验 access_token 的 HS256 签名与有效期。
@@ -32,6 +35,14 @@ function clearAuthCookies(response: NextResponse, secure: boolean): void {
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+
+  // #129 门禁收口：/dashboard 与 /dashboard/* 在鉴权判断之前硬返回 404，
+  // 无论是否携带 access_token 一律不进入 verifyAccessToken / 登录跳转。
+  const earlyGuard = evaluateEarlyGuard(pathname);
+  if (earlyGuard) {
+    return new NextResponse(earlyGuard.body, { status: earlyGuard.status });
+  }
+
   const token = request.cookies.get("access_token")?.value;
   const valid = token ? await verifyAccessToken(token) : false;
   const secure = isSecureRequest(request);
