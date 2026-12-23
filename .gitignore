@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 __pycache__/
 *.py[cod]
@@ -88,6 +89,8 @@ data_scrapy-apify-docs/
 # 例外：洞察报告包与报告构建源必须入库。导入器按字节校验 report.html。
 !tools/insight-reports/**/*.html
 !insight_pipeline/**/*.html
+# 例外：报告语言门禁测试夹具必须入库（63 处违禁词命中正则断言）。
+!apps/api/tests/fixtures/report_language_63.html
 
 # Baidu Cloud sync temp files
 *.baiduyun.uploading.cfg

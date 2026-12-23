@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -26,6 +27,7 @@ from data_intelligence_hub.models.project import Project
 from data_intelligence_hub.models.topic_radar import TopicRadarItem, TopicRadarProfile
 from data_intelligence_hub.models.user import User
 from data_intelligence_hub.models.workspace import Workspace, WorkspaceMember
+from data_intelligence_hub.repositories.users import get_user_by_email
 from data_intelligence_hub.repositories.workspaces import (
     DEMO_WORKSPACE_SLUG,
     get_demo_workspace,
@@ -999,20 +1001,91 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
 )
 
 DEMO_PLATFORMS = ["instagram", "youtube", "tiktok"]
+DEFAULT_DEMO_EMAIL = "topic-radar-demo@example.com"
+DEFAULT_DEMO_PASSWORD = "DemoPass123!"
 
 
-async def _ensure_demo_workspace(session: AsyncSession) -> Workspace:
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _ensure_demo_workspace(
+    session: AsyncSession,
+    *,
+    email: str | None = None,
+    password: str | None = None,
+    force_reset_password: bool | None = None,
+) -> Workspace:
+    demo_email = (
+        email
+        if email is not None
+        else (os.environ.get("SEED_DEMO_EMAIL", "").strip() or DEFAULT_DEMO_EMAIL)
+    ).strip().lower()
+    demo_password = (
+        password
+        if password is not None
+        else (os.environ.get("SEED_DEMO_PASSWORD") or DEFAULT_DEMO_PASSWORD)
+    )
+    should_reset = (
+        force_reset_password
+        if force_reset_password is not None
+        else _env_flag("SEED_FORCE_RESET_PASSWORD")
+    )
+
     workspace = await get_demo_workspace(session)
     if workspace is not None:
+        owner = await session.get(User, workspace.owner_id)
+        existing_by_email = await get_user_by_email(session, demo_email)
+        if owner is None:
+            owner = existing_by_email or User(
+                email=demo_email,
+                password_hash=hash_password(demo_password),
+                name="Topic Radar Demo",
+                status="active",
+            )
+            if owner.id is None:
+                session.add(owner)
+                await session.flush()
+            workspace.owner_id = owner.id
+        else:
+            # 目标邮箱未被其他账号占用时同步管理员邮箱；已被占用则保留原邮箱避免冲突。
+            if (
+                (existing_by_email is None or existing_by_email.id == owner.id)
+                and owner.email != demo_email
+            ):
+                owner.email = demo_email
+            if should_reset:
+                owner.password_hash = hash_password(demo_password)
+        member_result = await session.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace.id,
+                WorkspaceMember.user_id == owner.id,
+            )
+        )
+        if member_result.scalar_one_or_none() is None:
+            session.add(
+                WorkspaceMember(
+                    workspace_id=workspace.id,
+                    user_id=owner.id,
+                    role="owner",
+                )
+            )
+        await session.commit()
+        await session.refresh(workspace)
         return workspace
-    owner = User(
-        email="topic-radar-demo@example.com",
-        password_hash=hash_password("DemoPass123!"),
-        name="Topic Radar Demo",
-        status="active",
-    )
-    session.add(owner)
-    await session.flush()
+
+    owner = await get_user_by_email(session, demo_email)
+    if owner is None:
+        owner = User(
+            email=demo_email,
+            password_hash=hash_password(demo_password),
+            name="Topic Radar Demo",
+            status="active",
+        )
+        session.add(owner)
+        await session.flush()
+    elif should_reset:
+        owner.password_hash = hash_password(demo_password)
     workspace = Workspace(
         name="Data Intelligence Demo",
         slug=DEMO_WORKSPACE_SLUG,
@@ -1726,7 +1799,9 @@ async def _upsert_curated_hashtag(
     return existing, False
 
 
-async def seed_topic_radar(*, collect: bool = True) -> dict[str, Any]:
+async def seed_topic_radar(
+    *, collect: bool = True, admin_only: bool = False
+) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "profiles": [],
         "runs": 0,
@@ -1739,6 +1814,17 @@ async def seed_topic_radar(*, collect: bool = True) -> dict[str, Any]:
     now = datetime.now(UTC)
     async with async_session_factory() as session:
         workspace = await _ensure_demo_workspace(session)
+        if admin_only:
+            summary["admin_only"] = True
+            summary["workspace_id"] = str(workspace.id)
+            summary["admin_email"] = (
+                os.environ.get("SEED_DEMO_EMAIL", "").strip().lower()
+                or DEFAULT_DEMO_EMAIL
+            )
+            summary["collection_network_mode"] = (
+                os.environ.get("COLLECTION_NETWORK_MODE", "offline")
+            )
+            return summary
         project = await _ensure_project(session, workspace)
         countries_seen: set[str] = set()
         categories_seen: set[str] = set()
@@ -1878,8 +1964,18 @@ def main() -> None:
         action="store_true",
         help="Only create profiles and curated hashtag base table; skip collector runs.",
     )
+    parser.add_argument(
+        "--admin-only",
+        action="store_true",
+        help=(
+            "Only ensure demo workspace and admin account exist; "
+            "skip profiles, hashtags, briefs and drafts."
+        ),
+    )
     args = parser.parse_args()
-    result = asyncio.run(seed_topic_radar(collect=not args.no_collect))
+    result = asyncio.run(
+        seed_topic_radar(collect=not args.no_collect, admin_only=args.admin_only)
+    )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
