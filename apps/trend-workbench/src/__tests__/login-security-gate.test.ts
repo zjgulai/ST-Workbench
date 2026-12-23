@@ -199,3 +199,36 @@ test("duplicate next parameters cannot hide a sensitive return path", () => {
     location: "/login?next=%2Foverview",
   });
 });
+
+
+test("return path checks normalize URL whitespace and plus without false positives", () => {
+  for (const nested of [
+    "/topic-radar?+password=example",
+    "/topic-radar?password+=example",
+    "/topic-radar?pass\tword=example",
+    "/topic-radar?percent=%ZZ%26password%3Dexample",
+  ]) {
+    const decision = resolveLoginSanitizeRedirect(
+      "/login",
+      new URLSearchParams({ next: nested }),
+      "https://geo.luteos.com",
+    );
+    assert.deepEqual(decision, {
+      action: "redirect",
+      status: 303,
+      location: "/login?next=%2Foverview",
+    });
+  }
+  assert.equal(
+    resolveSafeNextPath("/topic-radar?q=100%25", "https://geo.luteos.com"),
+    "/topic-radar?q=100%25",
+  );
+  assert.equal(
+    resolveLoginSanitizeRedirect(
+      "/login",
+      new URLSearchParams({ next: "/topic-radar?q=100%25" }),
+      "https://geo.luteos.com",
+    ),
+    null,
+  );
+});

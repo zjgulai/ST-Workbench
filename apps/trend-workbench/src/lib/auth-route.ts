@@ -49,20 +49,50 @@ export function hasSensitiveLoginQuery(searchParams: URLSearchParams): boolean {
   return false;
 }
 
+function decodePercentLenient(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    if (
+      value[i] !== "%" ||
+      i + 2 >= value.length ||
+      !/^[0-9a-fA-F]{2}$/.test(value.slice(i + 1, i + 3))
+    ) {
+      out += value[i];
+      continue;
+    }
+    let end = i;
+    while (
+      end + 2 < value.length &&
+      value[end] === "%" &&
+      /^[0-9a-fA-F]{2}$/.test(value.slice(end + 1, end + 3))
+    ) {
+      end += 3;
+    }
+    const run = value.slice(i, end);
+    try {
+      out += decodeURIComponent(run);
+    } catch {
+      out += run;
+    }
+    i = end - 1;
+  }
+  return out;
+}
+
+function normalizeReturnPath(value: string): string {
+  return value.replace(/[\t\n\r]/g, "").replace(/\+/g, " ");
+}
+
 // Reject sensitive query keys in nested and encoded return paths.
 function hasSensitiveReturnPath(value: string): boolean {
   const sensitiveKey = /(?:^|[?&#;])\s*(?:password|passwd|secret)\s*(?:=|[&#;]|$)/i;
-  let decoded = value;
+  let decoded = normalizeReturnPath(value);
   for (let depth = 0; depth < 8; depth += 1) {
     if (sensitiveKey.test(decoded)) return true;
     if (!decoded.includes("%")) return false;
-    try {
-      const next = decodeURIComponent(decoded.replace(/\+/g, " "));
-      if (next === decoded) return false;
-      decoded = next;
-    } catch {
-      return true;
-    }
+    const next = normalizeReturnPath(decodePercentLenient(decoded));
+    if (next === decoded) return false;
+    decoded = next;
   }
   return true;
 }
