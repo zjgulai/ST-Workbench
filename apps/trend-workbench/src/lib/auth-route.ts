@@ -40,43 +40,23 @@ export function evaluateEarlyGuard(pathname: string): HardNotFoundDecision | nul
   return { action: "not_found", status: 404, body: "Not Found" };
 }
 
+function decodePercentLenient(value: string): string {
+  return value.replace(/%([0-9a-fA-F]{2})/g, (_match, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)),
+  );
+}
+
 export function hasSensitiveLoginQuery(searchParams: URLSearchParams): boolean {
-  for (const key of searchParams.keys()) {
-    if (SENSITIVE_LOGIN_QUERY_KEYS.has(key.trim().toLowerCase())) {
-      return true;
+  for (const rawKey of searchParams.keys()) {
+    let key = rawKey.trim().toLowerCase();
+    for (let depth = 0; depth < 8; depth += 1) {
+      if (SENSITIVE_LOGIN_QUERY_KEYS.has(key)) return true;
+      const next = decodePercentLenient(key);
+      if (next === key) break;
+      key = next;
     }
   }
   return false;
-}
-
-function decodePercentLenient(value: string): string {
-  let out = "";
-  for (let i = 0; i < value.length; i += 1) {
-    if (
-      value[i] !== "%" ||
-      i + 2 >= value.length ||
-      !/^[0-9a-fA-F]{2}$/.test(value.slice(i + 1, i + 3))
-    ) {
-      out += value[i];
-      continue;
-    }
-    let end = i;
-    while (
-      end + 2 < value.length &&
-      value[end] === "%" &&
-      /^[0-9a-fA-F]{2}$/.test(value.slice(end + 1, end + 3))
-    ) {
-      end += 3;
-    }
-    const run = value.slice(i, end);
-    try {
-      out += decodeURIComponent(run);
-    } catch {
-      out += run;
-    }
-    i = end - 1;
-  }
-  return out;
 }
 
 function normalizeReturnPath(value: string): string {

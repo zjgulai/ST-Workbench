@@ -232,3 +232,33 @@ test("return path checks normalize URL whitespace and plus without false positiv
     null,
   );
 });
+
+
+test("invalid UTF-8 percent runs and double-encoded outer keys stay fail-closed", () => {
+  for (const nested of [
+    "/topic-radar?x=%FF%26password%3Dexample",
+    "/topic-radar?x=%E2%82%26password%3Dexample",
+  ]) {
+    assert.deepEqual(
+      resolveLoginSanitizeRedirect(
+        "/login",
+        new URLSearchParams({ next: nested }),
+        "https://geo.luteos.com",
+      ),
+      {
+        action: "redirect",
+        status: 303,
+        location: "/login?next=%2Foverview",
+      },
+    );
+  }
+  const outer = new URLSearchParams("?%2570" + "assword=example");
+  assert.deepEqual(
+    resolveLoginSanitizeRedirect("/login", outer, "https://geo.luteos.com"),
+    {
+      action: "redirect",
+      status: 303,
+      location: "/login?next=%2Foverview",
+    },
+  );
+});
