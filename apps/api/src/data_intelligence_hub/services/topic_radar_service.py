@@ -2409,7 +2409,12 @@ async def refresh_item(
     snapshot_version = max(0, int(item.collection_revision)) + 1
     old_heat = float(item.heat_score)
     old_primary_volume = int(item.primary_volume or 0)
-    keyword = item.seed_keyword
+    keyword = (
+        item.keyword
+        if resolve_active_topic_provider(get_settings()) != "offline"
+        else item.seed_keyword
+    )
+    seed_keyword = item.seed_keyword or item.keyword
     old_locale = item.locale
     old_category = item.category_line
     old_word_type = item.word_type
@@ -2437,7 +2442,7 @@ async def refresh_item(
         locale=old_locale,
         category_line=old_category,
         word_type=old_word_type,
-        seed_keyword=keyword,
+        seed_keyword=seed_keyword,
         profile_id=old_profile_id,
         source_type=old_source_type,
         run_id=outcome.run.id,

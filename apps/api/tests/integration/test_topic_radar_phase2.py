@@ -514,6 +514,86 @@ async def test_live_refresh_overwrites_stale_offline_seed_volume(
 
 
 @pytest.mark.asyncio
+async def test_refresh_uses_item_keyword_not_seed_phrase(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """种子词条的 seed_keyword 常为长尾发现短语，刷新必须按展示词条 keyword 查询并原位更新。"""
+    _configure(
+        monkeypatch,
+        network_mode="restricted",
+        topic_radar_provider="live_hybrid",
+        tikhub_key="test-tikhub-key",
+        monid_key=None,
+    )
+    session_factory = client.session_factory  # type: ignore[attr-defined]
+    workspace_id = client.workspace_id  # type: ignore[attr-defined]
+    async with session_factory() as session:
+        item = TopicRadarItem(
+            workspace_id=workspace_id,
+            platform="instagram",
+            locale="fr-FR",
+            category_line="mother_baby",
+            word_type="audience",
+            keyword="#MamanAllaitante",
+            normalized_key="mamanallaitante",
+            seed_keyword="Biberon chauffant maman allaitante",
+            source_type="direct_input",
+            status="monitored",
+            auto_update_enabled=False,
+            primary_volume=12_800,
+            primary_unit="posts",
+            secondary_volume=460,
+            secondary_unit="interactions",
+            heat_score=62.0,
+            raw_metrics={"post_count": 12_800, "avg_likes": 400},
+            data_origin="offline_fixture",
+            country_code="FR",
+            stat_caliber="帖子量",
+        )
+        session.add(item)
+        await session.commit()
+        item_id = item.id
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/instagram/v2/general_search"
+        assert request.url.params["keyword"] == "MamanAllaitante"
+        return httpx.Response(
+            200,
+            json={
+                "code": 200,
+                "data": {
+                    "items": [
+                        {
+                            "id": "ig_refresh_1",
+                            "shortcode": "sc_refresh",
+                            "caption": {"text": "Mon allaitement #MamanAllaitante"},
+                            "user": {"username": "lea"},
+                            "like_count": 10,
+                            "comment_count": 2,
+                            "taken_at": 1735000000,
+                        }
+                    ]
+                },
+            },
+        )
+
+    with override_live_http_transport(httpx.MockTransport(handler)):
+        resp = await client.post(f"/api/topic-radar/items/{item_id}/refresh")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["item"]["keyword"] == "#MamanAllaitante"
+    assert body["item"]["data_origin"] == "live_hybrid"
+    assert body["item"]["primary_volume"] == 0
+    assert len(body["item"]["sample_posts"]) == 1
+    assert "样本窗口口径" in (body["item"]["volume_caliber_note"] or "")
+
+    listed = (await client.get("/api/topic-radar/items", params={"limit": 50})).json()
+    assert listed["total"] == 1
+    assert listed["items"][0]["keyword"] == "#MamanAllaitante"
+
+
+@pytest.mark.asyncio
 async def test_manual_facebook_and_csv_import_mark_manual_import(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
