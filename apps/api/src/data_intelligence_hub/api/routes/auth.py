@@ -67,8 +67,17 @@ async def login(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(response: Response) -> Response:
     settings = get_settings()
-    response.delete_cookie(key=settings.auth_cookie_name, path="/")
-    response.delete_cookie(key=WORKSPACE_COOKIE_NAME, path="/")
+    for cookie_name in (settings.auth_cookie_name, WORKSPACE_COOKIE_NAME):
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.auth_cookie_secure,
+        )
+    # delete_cookie 清空 raw_headers 时会连带清掉路由级 status_code，
+    # 显式回填 204，避免 STATUS_LINE[None] 崩溃（KeyError -> 502）。
+    response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
 

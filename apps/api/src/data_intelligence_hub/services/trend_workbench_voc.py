@@ -9,7 +9,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from data_intelligence_hub.core.config import get_settings
+from data_intelligence_hub.core.config import get_repo_root, get_settings
 from data_intelligence_hub.services.trend_workbench_boundary import build_evidence_boundary
 
 logger = logging.getLogger(__name__)
@@ -139,8 +139,10 @@ def _load_voc_json_files(art_dir: Path) -> dict[str, Any]:
 
 
 def _load_spec_forbidden_conclusions() -> list[dict[str, Any]]:
-    # Attempt to load 12 items from voc_pipeline/spec/forbidden_conclusions.json
-    spec_path = resolve_repo_path("voc_pipeline/spec/forbidden_conclusions.json")
+    # Load FC-01..FC-12 from VOC_SPEC_DIR (defaults to <repo_root>/voc_pipeline/spec).
+    spec_path = get_settings().resolved_voc_spec_dir / "forbidden_conclusions.json"
+    if not spec_path.is_file():
+        spec_path = resolve_repo_path("voc_pipeline/spec/forbidden_conclusions.json")
     if spec_path.is_file():
         try:
             data = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -160,8 +162,7 @@ def _load_spec_forbidden_conclusions() -> list[dict[str, Any]]:
 
 
 def resolve_repo_path(relative: str) -> Path:
-    repo_root = Path(__file__).resolve().parents[5]
-    return (repo_root / relative).resolve()
+    return (get_repo_root() / relative).resolve()
 
 
 def _load_records_cached(art_dir: Path) -> list[dict[str, Any]]:

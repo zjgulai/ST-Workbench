@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -8,14 +9,46 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def get_repo_root() -> Path:
+    """Safely resolve repository root across local checkouts and Docker containers.
+
+    Never indexes ``parents[N]`` blindly, so shallow container layouts such as
+    ``/app/src/data_intelligence_hub/core/config.py`` cannot raise ``IndexError``.
+    """
+    env_root = os.environ.get("REPO_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).resolve()
+
+    here = Path(__file__).resolve()
+    curr = here
+    while True:
+        if (
+            (curr / "pnpm-workspace.yaml").exists()
+            or (curr / ".git").exists()
+            or ((curr / "apps").is_dir() and (curr / "voc_pipeline").is_dir())
+        ):
+            return curr
+        if curr.parent == curr:
+            break
+        curr = curr.parent
+
+    # Docker / copy layout: <root>/src/data_intelligence_hub/core/config.py
+    for candidate in here.parents:
+        if (candidate / "src" / "data_intelligence_hub").is_dir():
+            return candidate
+    if Path("/app").is_dir():
+        return Path("/app")
+    if here.parents:
+        return here.parents[min(3, len(here.parents) - 1)]
+    return here.parent
+
+
 def resolve_repo_artifact_dir(configured: str | None, default_relative: str) -> Path:
     """Resolve an artifact directory relative to repo root if not configured."""
     if configured and configured.strip():
         p = Path(configured.strip())
-        return p if p.is_absolute() else (Path(__file__).resolve().parents[5] / p).resolve()
-    # Path(__file__).resolve().parents[5] is workspace/repo root
-    repo_root = Path(__file__).resolve().parents[5]
-    return (repo_root / default_relative).resolve()
+        return p if p.is_absolute() else (get_repo_root() / p).resolve()
+    return (get_repo_root() / default_relative).resolve()
 
 
 class Settings(BaseSettings):
@@ -100,9 +133,14 @@ class Settings(BaseSettings):
     abi_fernet_key: SecretStr | None = None
 
     # Trend Workbench Read-only Artifact directories
+    voc_spec_dir: str | None = Field(default=None, validation_alias="VOC_SPEC_DIR")
     voc_artifacts_dir: str | None = Field(default=None, validation_alias="VOC_ARTIFACTS_DIR")
     insight_viral_dir: str | None = Field(default=None, validation_alias="INSIGHT_VIRAL_DIR")
     insight_reports_dir: str | None = Field(default=None, validation_alias="INSIGHT_REPORTS_DIR")
+
+    @property
+    def resolved_voc_spec_dir(self) -> Path:
+        return resolve_repo_artifact_dir(self.voc_spec_dir, "voc_pipeline/spec")
 
     @property
     def resolved_voc_artifacts_dir(self) -> Path:
