@@ -1,8 +1,8 @@
 ---
 name: design-social-trend-workbench
 description: 起势 · 内容趋势观星台（apps/trend-workbench）的设计系统契约。固定 voc-workbench 浅色分析台色板、#129 / DT-8 / A2 / A6 / D10 五项硬性门禁、AppShell 240px/64px 侧栏与三大业务分组导航映射、核心组件语义及页脚证据边界铁律文案。
-status: proposed
-updated: 2026-12-22
+status: accepted
+updated: 2026-12-23
 scope: apps/trend-workbench
 ---
 
@@ -162,7 +162,7 @@ scope: apps/trend-workbench
 | 组 1：趋势观星 | **评论洞察** | `/voc` | 洞察真实评论语义、痛点共现、四类 frame 计数账本与证据评级 | 桥接 `voc_pipeline`（`run-20261029-v2`）；强透出 `g7_status=BLOCKED`、`metric_rows=0`（样本不足）、六层计数链、四 frame 独立分母与 12 条禁止结论（FC-01..FC-12） |
 | **组 2：内容策源** | **选题简报** | `/briefs` | 将趋势判据、爆款机制与评论需求收敛为可拍板的选题简报 | 锚定产品档案 + 话题雷达条目 + 事实/机制引用；每条选题带证据级别、反证/边界、建议目标语种、格式与人工拍板动作 |
 | 组 2：内容策源 | **多身份草稿** | `/drafts` | 素人号与品牌官号多稿对比，事实与商业披露隔离 | 并排对照素人号（UGC 口吻）与品牌官号（品牌声明口吻）；强制标注 `已核事实` / `机器推断` / `商业披露要求` / `禁止话术`；状态锁为草稿待人工拍板，不自动发布 |
-| 组 2：内容策源 | **产品档案** | `/profiles` | 管理目标市场产品档案与原生语种词素（人群/痛点/场景/卖点） | 复用 `/api/topic-radar/profiles*`；6 语种（`DE-de/FR-fr/ES-es/IT-it/NL-nl/UK-en`）与 6 品类线原生词条；不做机器翻译 |
+| 组 2：内容策源 | **产品档案** | `/profiles` | 管理目标市场产品档案与原生语种词素（人群/痛点/场景/卖点） | 复用 `/api/topic-radar/profiles*`；语种真源为 `topic_radar_constants.py` 的 `SUPPORTED_LOCALES`（标准 `de-DE / fr-FR / es-ES / it-IT / en-GB / pl-PL / Global`，兼容存量 `DE-de / FR-fr / ES-es / IT-it / NL-nl / UK-en` 等旧写法）；不做机器翻译 |
 | **组 3：采集治理** | **重点监测与调度** | `/watchlist` | 管理重点监测话题（`candidate/monitored/archived`）、自动更新与最近运行状态 | 复用 `/api/topic-radar/items*` + `/api/tasks` + `/api/runs` + `/api/sources`；暴露 `auto_update_enabled`、`next_scheduled_at`、`freshness_status`、`stale_hours` 与 `scheduler/run` |
 | 组 3：采集治理 | **数据源与能力边界** | `/sources` | 集中呈现各平台/数据源可用状态、五态边界、样本与离线/实网标识 | 复用 `/api/platform-packages/providers/status`（6 态 `availability` + `evidence_freshness`）、`/api/collectors/catalog` 与管线快照边界，统一投影为五态 + `未测/样本不足` |
 

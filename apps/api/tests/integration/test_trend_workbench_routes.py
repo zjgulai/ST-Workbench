@@ -12,6 +12,7 @@ import unicodedata
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 import pytest_asyncio
@@ -129,7 +130,9 @@ async def _create_profile(client: AsyncClient, **overrides: object) -> dict[str,
         "/api/topic-radar/profiles", json=_profile_payload(**overrides)
     )
     assert resp.status_code == 201, resp.text
-    return resp.json()
+    result = resp.json()
+    assert isinstance(result, dict)
+    return cast("dict[str, object]", result)
 
 
 async def _insert_item(

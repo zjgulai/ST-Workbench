@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from openpyxl import load_workbook
+from openpyxl import load_workbook  # type: ignore[import-untyped]
 
 from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.services.topic_radar_analytics import build_analytics_summary

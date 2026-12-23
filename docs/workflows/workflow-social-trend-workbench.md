@@ -76,12 +76,16 @@ uv run alembic upgrade head
 
 # 仅创建产品档案与标准底表，不触发初始离线采集
 ./scripts/seed-topic-radar.sh --no-collect
+
+# 生产上线：只确保 demo 工作区与管理员账号存在，不灌入演示词条/简报/草稿
+uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_radar --admin-only
 ```
 
 说明：
 
 - 种子脚本可重复执行，不会重复插入同一 `(workspace, platform, locale, normalized_key)` 词条。
 - 若数据库尚无 demo workspace，脚本会创建示例账号与 demo 工作区；已有 demo workspace 时沿用既有账号。
+- 生产账号通过环境变量参数化（幂等，不写入仓库）：`SEED_DEMO_EMAIL`（默认 `topic-radar-demo@example.com`）、`SEED_DEMO_PASSWORD`（默认仅用于本地演示）、`SEED_FORCE_RESET_PASSWORD=true` 时重置既有管理员密码；三者均只从环境变量注入，严禁写入 Compose 或文档。
 - 全程在 `COLLECTION_NETWORK_MODE=offline` 下通过确定性离线夹具完成，不会发起外网请求。
 
 ## 4. 15 列 Excel 标准底表导入导出规范
@@ -120,7 +124,7 @@ uv run alembic upgrade head
 
 ## 5. 九大页面操作指南
 
-导航分为三组：**趋势观星**（4 页）、**内容策源**（3 页）、**采集治理**（2 页）。所有页面共用 32px 底部证据边界条带与 9 态 D10 状态边界，不将离线夹具或受限样本包装为全网真相。
+导航分为三组：**趋势观星**（4 页）、**内容策源**（3 页）、**采集治理**（2 页）。所有页面共用 32px 底部证据边界条带与 10 态 D10 状态边界，不将离线夹具或受限样本包装为全网真相。
 
 ### 5.1 趋势观星
 
@@ -228,8 +232,14 @@ uv run alembic upgrade head
 
 ### 7.3 容器镜像与 Compose 编排
 
-- **Dockerfile**：`apps/trend-workbench/Dockerfile` 采用 Node 22 alpine 多阶段构建，启用 `corepack` 并固定 `pnpm@9.15.4`，使用根 `pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile --filter trend-workbench...`，以 monorepo standalone 结构复制产物到 `/app` 与 `/app/apps/trend-workbench/.next/static`，以非 root 用户 `nextjs` 运行 `node apps/trend-workbench/server.js`，监听 `3002`（当前无 `public/` 目录，未复制）。
-- **Compose 覆盖文件**：`configs/deploy/scrapy/docker-compose.trend-workbench.yml` 在不修改既有 `docker-compose.yml` 的前提下：
+- **Dockerfile**：`apps/trend-workbench/Dockerfile` 采用 Node 22 alpine 多阶段构建，`apk add libc6-compat`，启用 `corepack` 并固定 `pnpm@9.15.4`，使用根 `pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile --filter trend-workbench...`，以 monorepo standalone 结构复制产物到 `/app` 与 `/app/apps/trend-workbench/.next/static`，以非 root 用户 `nextjs` 运行 `node apps/trend-workbench/server.js`，监听 `3002`；内置 `HEALTHCHECK` 探测 `http://127.0.0.1:3002/login` 返回 200。
+- **独立生产编排（推荐）**：`configs/deploy/trend-workbench/docker-compose.prod.yml`（compose 项目名 `st_trend_workbench`，独立网络 `st_trend_workbench_internal` 与数据卷 `st_trend_workbench_postgres_data`，与 `data_achieve_scrapy` 完全解耦）：
+  - `db`：`postgres:16-alpine`，不映射宿主机端口，`pg_isready` 健康检查；
+  - `migrate`：复用 api 镜像执行 `alembic upgrade head`（当前 head `202612220074`），依赖 db healthy；
+  - `api`：`APP_ENV=production`、`AUTH_COOKIE_SECURE`、`JWT_SECRET`、`DATABASE_URL`、`COLLECTION_NETWORK_MODE` 与四个只读归档目录环境变量（`VOC_SPEC_DIR` / `VOC_ARTIFACTS_DIR` / `INSIGHT_VIRAL_DIR` / `INSIGHT_REPORTS_DIR`），对应 `:ro` 挂载，`/api/health` 健康检查；
+  - `trend-workbench`：注入 `API_INTERNAL_URL=http://api:8000`、`JWT_SECRET`，端口映射 `${TREND_WORKBENCH_BIND_IP:-127.0.0.1}:${TREND_WORKBENCH_PORT:-13302}:3002`（生产 `.env` 设 `172.20.0.1:13302` 仅供网关桥接访问）；
+  - 环境变量模板：`configs/deploy/trend-workbench/.env.prod.example`；网关反代片段：`configs/deploy/trend-workbench/nginx-geo.luteos.com.conf`。
+- **历史 Compose 覆盖文件**（腾讯云生产 A/B 的 `data_achieve_scrapy` 栈内挂载，仅供既有栈兼容）：`configs/deploy/scrapy/docker-compose.trend-workbench.yml` 在不修改既有 `docker-compose.yml` 的前提下：
   - 追加 `trend-workbench` 服务（`context: ../../..`, `dockerfile: apps/trend-workbench/Dockerfile`，`scrapy_internal` 网络），显式注入 `JWT_SECRET`（来自 `SCRAPY_JWT_SECRET`）、`API_INTERNAL_URL: http://api:8000`、`COLLECTION_NETWORK_MODE: offline` 与三个归档目录环境变量；
   - 为 `api` 服务补齐 `COLLECTION_NETWORK_MODE` 与三个归档目录环境变量；
   - 将三份冻结归档以 `:ro` 只读挂载到 `/app/readonly-snapshots/...`：
@@ -278,6 +288,33 @@ docker compose --env-file "$ENV_FILE" \
 # 验证运行时代理穿透到 api:8000
 curl -fsS http://127.0.0.1:3002/api/health
 ```
+
+#### 8.4.1 独立生产栈（st_trend_workbench）启动与验证
+
+```bash
+# 生产 .env 参考 configs/deploy/trend-workbench/.env.prod.example
+# （生产设 TREND_WORKBENCH_BIND_IP=172.20.0.1 仅供网关桥接；本地冒烟用 127.0.0.1）
+docker compose --env-file .env.prod \
+  -f configs/deploy/trend-workbench/docker-compose.prod.yml up -d --build
+
+docker compose --env-file .env.prod \
+  -f configs/deploy/trend-workbench/docker-compose.prod.yml \
+  exec api python -m data_intelligence_hub.scripts.seed_topic_radar --admin-only
+
+# 冒烟校验（宿主机端口默认 13302）
+curl -fsS http://127.0.0.1:13302/api/health
+curl -fsS http://127.0.0.1:13302/api/trend-workbench/voc/summary | head -c 200
+curl -fsS http://127.0.0.1:13302/api/trend-workbench/virals/summary | head -c 200
+curl -fsS http://127.0.0.1:13302/api/trend-workbench/sources/registry | head -c 200
+```
+
+#### 8.4.2 网关热加载上线 SOP（Inode 无损）
+
+`geo.luteos.com` 反代片段位于 `configs/deploy/trend-workbench/nginx-geo.luteos.com.conf`（由生产网关按规范部署到 nginx 配置目录）。
+- 更新配置文件时**先复制到同目录临时文件再原子重命名替换**，避免就地覆写产生半截内容；
+- 热加载前先执行 `nginx -t` 校验语法，通过后再 `nginx -s reload`；reload 失败不重启网关，先回滚文件再 reload；
+- 若网关容器通过 bind mount 挂载配置文件，替换文件会更换 inode，只 reload 不会生效，必须重建网关容器；
+- 回滚：保留上一版配置副本（如 `nginx-geo.luteos.com.conf.bak`），原子替换回去后重新 `nginx -t && nginx -s reload`。
 
 ### 8.5 本地开发启动
 

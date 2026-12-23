@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 from data_intelligence_hub.services.topic_radar_service import (
     generate_exploration_themes,
 )
 
+if TYPE_CHECKING:
+    from data_intelligence_hub.models.topic_radar import TopicRadarProfile
+
 
 def _profile(**overrides: object) -> SimpleNamespace:
-    defaults = {
+    """构造 generate_exploration_themes 所需的 duck-typed profile 测试替身。
+
+    显式 cast 仅为 mypy 窄化 SimpleNamespace；运行时不变。
+    """
+    defaults: dict[str, Any] = {
         "target_locale": "DE-de",
         "category_line": "beauty",
         "product_name": "Haarpflege Serum",
@@ -17,12 +25,14 @@ def _profile(**overrides: object) -> SimpleNamespace:
         "scenarios": ["Morgenroutine", "nach dem Sport"],
         "selling_points": ["vegan"],
     }
-    defaults.update(overrides)
+    defaults.update(cast("dict[str, Any]", overrides))
     return SimpleNamespace(**defaults)
 
 
 def test_generate_exploration_themes_combines_all_morpheme_dimensions() -> None:
-    themes = generate_exploration_themes(_profile())
+    themes = generate_exploration_themes(
+        cast("TopicRadarProfile", _profile())
+    )
     dimensions = {theme["dimension"] for theme in themes}
     assert {
         "product_audience",
@@ -50,13 +60,16 @@ def test_generate_exploration_themes_combines_all_morpheme_dimensions() -> None:
 
 def test_generate_exploration_themes_preserves_french_native_characters() -> None:
     themes = generate_exploration_themes(
-        _profile(
-            target_locale="FR-fr",
-            product_name="Sérum Visage Éclat",
-            audience=["peaux sensibles"],
-            pain_points=["peau sèche"],
-            scenarios=["routine du soir"],
-            selling_points=["naturel"],
+        cast(
+            "TopicRadarProfile",
+            _profile(
+                target_locale="FR-fr",
+                product_name="Sérum Visage Éclat",
+                audience=["peaux sensibles"],
+                pain_points=["peau sèche"],
+                scenarios=["routine du soir"],
+                selling_points=["naturel"],
+            ),
         )
     )
     keywords = " | ".join(theme["keyword"] for theme in themes)

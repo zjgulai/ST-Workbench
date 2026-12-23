@@ -1,15 +1,15 @@
 ---
 name: adr-010-extract-social-trend-workbench
 description: 裁决在 ST-Workbench 平行抽离独立业务工作台 apps/trend-workbench（起势 · 内容趋势观星台，端口 3002）的职责边界、零耦合共享策略、后端底座复用原则，以及证据边界五态显式化与 voc_pipeline / insight_pipeline 薄聚合 API 扩展契约。
-status: proposed
-updated: 2026-12-22
+status: accepted
+updated: 2026-12-23
 scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insight_pipeline
 ---
 
 # ADR-010：平行抽离社媒趋势与内容策源工作台（apps/trend-workbench）
 
-- **状态**：提议中（Wave 1 契约立项，只读盘点完成，尚未动代码）
-- **日期**：2026-12-22
+- **状态**：accepted
+- **日期**：2026-12-23
 - **编号说明**：`docs/architecture/decisions/` 已占用 `ADR-001`–`ADR-008`，`docs/tickets/NB-2026-11-02-next-batch.md` 预占 `ADR-009`（两前端边界）；本文按 `docs/adr/` 新建首个顺序编号 ADR 记为 `ADR-010`。
 - **关联文档**：
   - [新工作台设计系统契约](../design/DESIGN-social-trend-workbench.md)
@@ -26,7 +26,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 1. **Monorepo 与前端基线**
    - 根目录 `package.json` 使用 `pnpm@9.15.4`；`pnpm-workspace.yaml` 当前仅声明 `apps/web` 与 `apps/scraper-console`。
    - 现有三个应用：
-     - `apps/api`：FastAPI 后端（端口 `8000`），`main.py` 挂载 46 处 `include_router`，共 43 个路由模块、约 250+ 端点；Alembic 最新迁移为 `202612220072_topic_radar_item_top_n`（在 `202611010071_europe_topic_radar` 上追加 `top_n`）。
+     - `apps/api`：FastAPI 后端（端口 `8000`），`main.py` 挂载 46 处 `include_router`，共 43 个路由模块、约 250+ 端点；Alembic 最新迁移为 `202612220074_trend_workbench_briefs_and_drafts`（单 head，历史共 74 个迁移）。
      - `apps/web`：Next.js `^15.0.0` + React `^19.0.0` + Tailwind v4 + **Vitest `^2.1.0`**，端口 `3000`，生产挂 `/insight`（有 `NEXT_PUBLIC_MOCK_API` 开关）。
      - `apps/scraper-console`：Next.js `16.3.0`（App Router，`output: "standalone"`）+ React `19.2.8` + TypeScript `^5` + Tailwind CSS `^4`（`@tailwindcss/postcss`）+ `@tanstack/react-query ^5.101.4` + `zod ^4.4.3` + `lucide-react ^1.31.0`，端口 `3001`；**单测为 `node --test "src/**/*.test.ts"`**，E2E 为 `@playwright/test 1.60.0`（无 Vitest）。
    - **鉴权与 Cookie 真实协议**：
@@ -84,7 +84,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 
 1. **100% 沿用现有 PostgreSQL 模型与迁移链**：
    - 不新建平行核心业务表取代 `topic_radar_profiles`、`topic_radar_items`、`projects`、`sources`、`collection_tasks`、`task_runs`、`raw_records`、`insight_reports`、`insight_report_contents`。
-   - **禁止修改既有迁移链与并行开 head**（当前 head 为 `202612220072`，遵循 ADR-007 D1 单 head 纪律）。Wave 1 与 Wave 2 零数据库迁移；若后续 Wave 3+ 确需持久化「选题简报 / 多身份草稿 / 产品档案扩展」业务态表，须另立新编号迁移并保持单 head，且不与采集事实表耦合。
+   - **禁止修改既有迁移链与并行开 head**（当前 head 为 `202612220074`，遵循 ADR-007 D1 单 head 纪律）。Wave 1 与 Wave 2 零数据库迁移；若后续 Wave 3+ 确需持久化「选题简报 / 多身份草稿 / 产品档案扩展」业务态表，须另立新编号迁移并保持单 head，且不与采集事实表耦合。
 2. **100% 沿用 Collector 抽象层与 `provider_call=false`**：
    - 所有采集必须经 `BaseCollector` / `COLLECTOR_REGISTRY` / `outbound_policy` / `quick_collect` 链路；前端和聚合路由永不直接请求 TikHub/Apify/YouTube/Reddit。
    - 严守「不新增独立官方 Reddit/YouTube collector」约束。
@@ -191,10 +191,10 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 1. **中间件鉴权**：`apps/trend-workbench/src/middleware.ts` 复制 `scraper-console` 的 Web Crypto HS256 验签逻辑，读取同一 `JWT_SECRET` 与 Cookie `access_token`；缺 `JWT_SECRET` 严格 fail closed。
 2. **路由差异**：登录成功或已登录访问 `/login` 时，**统一跳转 `/overview`**；严禁出现 `/dashboard` 路由（落实 `#129` 门禁）。
 3. **本地跨端口（3002 → 8000）**：
-   - `apps/api/src/data_intelligence_hub/core/config.py` 默认 `cors_origins` 仅含 `3000/3001`；本轮禁止修改 `apps/api`。
-   - Wave 2 在本地或后续允许配置时，优先通过 `trend-workbench` 本地路由代理（如 `next.config.ts` rewrites `/api/:path*` → `NEXT_PUBLIC_API_URL`）或本地环境变量 `CORS_ORIGINS` 显式放行 `http://localhost:3002` / `http://127.0.0.1:3002`，避免修改生产默认值。
-4. **生产挂载规划（后续发布波次）**：与 `apps/web` 挂 `/insight` 类似，在生产 `configs/deploy/scrapy/docker-compose.yml` 与 `edge-nginx.conf` 中新增 `trend-workbench` 服务（内部端口 3002，注入同一 `SCRAPY_JWT_SECRET`）并由 edge 反向代理至约定路径（例如 `/trend` 或在独立子域名承载）。**本轮不改部署配置**。
-5. **数据库与快照只读接入**：在容器化生产运行时，`voc_pipeline/artifacts` 与 `insight_pipeline/tiktok_viral` 静态 JSON 不在 API 镜像内；后续桥接可采用容器只读挂载或受控快照导入表（按 `alembic` 单 head 纪律另行立项）。
+   - 运行时同源代理已落地：`apps/trend-workbench/src/app/api/[...path]/route.ts` 在每次请求时读取 `API_INTERNAL_URL`，浏览器只访问同源 `/api/*`，不依赖 CORS。
+   - 如需直连后端（如脚本调试），通过本地环境变量 `CORS_ORIGINS` 显式放行 `http://localhost:3002` / `http://127.0.0.1:3002`，避免修改生产默认值。
+4. **生产挂载（已落地）**：独立生产编排位于 `configs/deploy/trend-workbench/`（compose 项目名 `st_trend_workbench`，独立网络与数据卷），与 `data_achieve_scrapy` 完全解耦；网关通过 `configs/deploy/trend-workbench/nginx-geo.luteos.com.conf` 反代 `https://geo.luteos.com` → `172.20.0.1:13302`。前端容器注入同一 `JWT_SECRET` 与 `API_INTERNAL_URL=http://api:8000`。
+5. **数据库与快照只读接入（已落地）**：`voc_pipeline/spec`、`voc_pipeline/artifacts/run-20261029-v2`、`insight_pipeline/tiktok_viral` 与 `tools/insight-reports/...` 四个冻结归档以只读卷挂载到 `/app/readonly-snapshots/...`，并通过 `VOC_SPEC_DIR` / `VOC_ARTIFACTS_DIR` / `INSIGHT_VIRAL_DIR` / `INSIGHT_REPORTS_DIR` 注入容器。
 
 ---
 
@@ -221,7 +221,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 
 - 薄聚合层需桥接本地静态 JSON 产物，容器化部署前需明确只读挂载策略或快照表结构。
 - `topic_radar` 当前硬编码 `offline`、`voc_pipeline` `g7_status=BLOCKED`，Wave 2 初始所见数据将以 `limited` / `not_built` 状态为主；需确保 UI 严格按 `A2`/`D10` 呈现，而不是为了好看伪造完整指标。
-- 本地 `3002` 端口跨域需在 Wave 2 显式处理（rewrites 或本地 CORS）。
+- 本地 `3002` 端口跨域已由运行时同源代理彻底规避；仅直连调试才需要本地 CORS 显式放行。
 
 ### Wave 2 准入结论
 
