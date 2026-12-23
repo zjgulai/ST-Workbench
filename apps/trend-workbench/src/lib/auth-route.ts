@@ -49,6 +49,24 @@ export function hasSensitiveLoginQuery(searchParams: URLSearchParams): boolean {
   return false;
 }
 
+// Reject sensitive query keys in nested and encoded return paths.
+function hasSensitiveReturnPath(value: string): boolean {
+  const sensitiveKey = /(?:^|[?&#;])\s*(?:password|passwd|secret)\s*(?:=|[&#;]|$)/i;
+  let decoded = value;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (sensitiveKey.test(decoded)) return true;
+    if (!decoded.includes("%")) return false;
+    try {
+      const next = decodeURIComponent(decoded.replace(/\+/g, " "));
+      if (next === decoded) return false;
+      decoded = next;
+    } catch {
+      return true;
+    }
+  }
+  return true;
+}
+
 /**
  * 纵深防御：/login 若意外携带 password / passwd / secret 查询参数，
  * 立即剥离所有非白名单参数，仅保留经安全校验的 next（缺省回退 /overview），
@@ -60,10 +78,15 @@ export function resolveLoginSanitizeRedirect(
   origin = "http://localhost:3002",
 ): LoginSanitizeDecision | null {
   const isLoginPage = pathname === LOGIN_ROUTE || pathname === `${LOGIN_ROUTE}/`;
-  if (!isLoginPage || !hasSensitiveLoginQuery(searchParams)) {
+  const nextValues = searchParams.getAll("next");
+  const sensitiveNext = nextValues.some(hasSensitiveReturnPath);
+  if (!isLoginPage || (!hasSensitiveLoginQuery(searchParams) && !sensitiveNext)) {
     return null;
   }
-  const safeNext = resolveSafeNextPath(searchParams.get("next"), origin);
+  const safeNext =
+    sensitiveNext || nextValues.length > 1
+      ? DEFAULT_AUTHENTICATED_ROUTE
+      : resolveSafeNextPath(nextValues[0], origin);
   return {
     action: "redirect",
     status: 303,
@@ -90,9 +113,12 @@ export function resolveAuthRedirect(
 
   if (!tokenValid && !isLoginPage) {
     const nextTarget = pathname + (search || "");
+    const safeTarget = hasSensitiveReturnPath(nextTarget)
+      ? DEFAULT_AUTHENTICATED_ROUTE
+      : nextTarget;
     return {
       action: "redirect",
-      location: `${LOGIN_ROUTE}?next=${encodeURIComponent(nextTarget)}`,
+      location: `${LOGIN_ROUTE}?next=${encodeURIComponent(safeTarget)}`,
       clearAccessToken: hasToken,
     };
   }
@@ -107,7 +133,7 @@ export function resolveSafeNextPath(
   nextPath: string | null | undefined,
   origin = "http://localhost:3002",
 ): string {
-  if (!nextPath || nextPath.includes("\\")) {
+  if (!nextPath || nextPath.includes("\\") || hasSensitiveReturnPath(nextPath)) {
     return DEFAULT_AUTHENTICATED_ROUTE;
   }
   try {

@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 
 import {
   evaluateEarlyGuard,
+  resolveAuthRedirect,
   resolveLoginSanitizeRedirect,
+  resolveSafeNextPath,
 } from "../lib/auth-route.ts";
 
 const SRC_DIR = fileURLToPath(new URL("../", import.meta.url));
@@ -126,5 +128,74 @@ test("middleware wires login sanitization before token verification and retains 
     action: "not_found",
     status: 404,
     body: "Not Found",
+  });
+});
+
+
+test("login redirect rejects nested sensitive parameters without retaining them", () => {
+  const origin = "https://geo.luteos.com";
+  for (const [nested, outerSensitive] of [
+    ["/overview?password=example", true],
+    ["/overview?password=example", false],
+    ["/topic-radar?view=analytics&SeCrEt=example", false],
+    ["/overview?next=%2Ftopic-radar%3Fpasswd%3Dexample", false],
+    ["/overview#password=example", false],
+  ] as const) {
+    const params = new URLSearchParams({ next: nested });
+    if (outerSensitive) params.set("password", "example");
+    assert.deepEqual(resolveLoginSanitizeRedirect("/login", params, origin), {
+      action: "redirect",
+      status: 303,
+      location: "/login?next=%2Foverview",
+    });
+  }
+});
+
+test("login redirect preserves a legitimate safe next including query", () => {
+  const origin = "https://geo.luteos.com";
+  const params = new URLSearchParams({
+    next: "/topic-radar?view=analytics",
+    password: "example",
+  });
+  assert.deepEqual(resolveLoginSanitizeRedirect("/login", params, origin), {
+    action: "redirect",
+    status: 303,
+    location: "/login?next=%2Ftopic-radar%3Fview%3Danalytics",
+  });
+  params.delete("password");
+  assert.equal(resolveLoginSanitizeRedirect("/login", params, origin), null);
+});
+
+
+test("protected routes and client return paths never forward credential query keys", () => {
+  for (const value of [
+    "/topic-radar?password=example",
+    "/overview?next=%2Ftopic-radar%3Fpasswd%3Dexample",
+    "/overview#secret=example",
+  ]) {
+    assert.equal(resolveSafeNextPath(value, "https://geo.luteos.com"), "/overview");
+  }
+  for (const search of ["?password=example", "?next=%2Foverview%3Fpasswd%3Dexample"]) {
+    assert.deepEqual(resolveAuthRedirect("/topic-radar", search, false, false), {
+      action: "redirect",
+      location: "/login?next=%2Foverview",
+      clearAccessToken: false,
+    });
+  }
+  assert.equal(
+    resolveSafeNextPath("/topic-radar?view=analytics", "https://geo.luteos.com"),
+    "/topic-radar?view=analytics",
+  );
+});
+
+
+test("duplicate next parameters cannot hide a sensitive return path", () => {
+  const params = new URLSearchParams();
+  params.append("next", "/topic-radar");
+  params.append("next", "/overview?password=example");
+  assert.deepEqual(resolveLoginSanitizeRedirect("/login", params, "https://geo.luteos.com"), {
+    action: "redirect",
+    status: 303,
+    location: "/login?next=%2Foverview",
   });
 });
