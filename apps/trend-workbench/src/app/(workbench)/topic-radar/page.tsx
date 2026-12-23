@@ -43,6 +43,7 @@ import {
 } from "@/lib/api-client";
 import {
   APPLICABLE_CATEGORY_OPTIONS,
+  DATA_ORIGIN_FILTER_OPTIONS,
   FRESHNESS_FILTER_OPTIONS,
   HASHTAG_COLUMNS,
   HEAT_TRENDS,
@@ -57,10 +58,12 @@ import {
   buildTopicRadarMetricTiles,
   buildTopicRadarViewSearch,
   countryDisplay,
+  dataOriginBadgeVariant,
   extractInitialFiltersFromSearch,
   formatAudienceList,
   formatCategoryList,
   formatChannelList,
+  formatDataOrigin,
   formatDataUpdatedAt,
   formatHashtag,
   formatMeaning,
@@ -74,6 +77,7 @@ import {
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
+  resolveDataOrigin,
   resolveHeatTrend,
   resolveRelevance,
   resolveStatCaliber,
@@ -689,6 +693,9 @@ function TopicRadarPageContent() {
       entries.push(`新鲜度 ${filters.freshness_status}`);
     }
     if (filters.source_type) entries.push(`来源 ${filters.source_type}`);
+    if (filters.data_origin) {
+      entries.push(`数据来源 ${formatDataOrigin(filters.data_origin)}`);
+    }
     if (filters.q) entries.push(`关键词 ${filters.q}`);
     return entries.length > 0
       ? `当前筛选：${entries.join(" · ")}`
@@ -1015,6 +1022,13 @@ function TopicRadarPageContent() {
                 placeholder="全部来源"
               />
               <SelectField
+                label="数据来源"
+                value={filters.data_origin ?? ""}
+                onChange={(value) => updateFilter("data_origin", value)}
+                options={DATA_ORIGIN_FILTER_OPTIONS}
+                placeholder="全部数据来源"
+              />
+              <SelectField
                 label="排序方式"
                 value={filters.sort ?? "priority_desc"}
                 onChange={(value) => updateFilter("sort", value)}
@@ -1102,8 +1116,15 @@ function TopicRadarPageContent() {
                             className="px-3 py-2.5 whitespace-nowrap"
                           >
                             {column.key === "hashtag" ? (
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 {renderCell(item, column.key)}
+                                <StatusBadge
+                                  variant={dataOriginBadgeVariant(
+                                    resolveDataOrigin(item),
+                                  )}
+                                >
+                                  {formatDataOrigin(resolveDataOrigin(item))}
+                                </StatusBadge>
                                 <Button
                                   type="button"
                                   variant="icon"

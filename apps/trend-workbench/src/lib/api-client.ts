@@ -136,11 +136,25 @@ export async function apiFetch<T>(
   }
 }
 
+/** 提取结构化 API 错误码（如 daily_quota_reached）。 */
+export function getApiErrorCode(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const detail = error.detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const record = detail as Record<string, unknown>;
+    if (typeof record.code === "string" && record.code.trim().length > 0) {
+      return record.code.trim();
+    }
+  }
+  return null;
+}
+
 /** 将 API 错误映射为 D10 状态，供 <D10StateBoundary> 直接消费。 */
 export function mapApiErrorToD10State(error: unknown): D10State {
   if (error instanceof ApiError) {
+    const code = getApiErrorCode(error) ?? "";
     const detailText =
-      typeof error.detail === "string" ? error.detail : "";
+      typeof error.detail === "string" ? error.detail : code;
     if (error.status === 401) return "unauthorized";
     if (
       error.status === 403 ||
@@ -152,7 +166,9 @@ export function mapApiErrorToD10State(error: unknown): D10State {
     }
     if (
       error.status === 429 ||
-      /daily_cap|quota_reached|rate_limit|too_many_requests/i.test(detailText)
+      /daily_cap|daily_quota_reached|quota_reached|rate_limit|too_many_requests/i.test(
+        detailText,
+      )
     ) {
       return "quota_reached";
     }

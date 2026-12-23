@@ -56,6 +56,24 @@ export type TopicRadarMeta = Readonly<{
   standard_excel_columns?: string[];
   excel_sheet_name?: string;
   network_mode?: string;
+  effective_network_mode?: string;
+  active_topic_provider?: string;
+  configured_topic_provider?: string;
+  exa_expand_enabled?: boolean;
+  exa_expand_hint?: string;
+  data_origins?: TopicMetaOption[];
+}>;
+
+export type TopicRadarSamplePost = Readonly<{
+  id?: string | null;
+  title?: string | null;
+  author?: string | null;
+  url?: string | null;
+  like_count?: number | null;
+  comment_count?: number | null;
+  view_count?: number | null;
+  published_at?: string | null;
+  co_hashtags?: string[] | null;
 }>;
 
 export type TopicRadarItem = Readonly<{
@@ -104,6 +122,9 @@ export type TopicRadarItem = Readonly<{
   freshness_status?: string | null;
   stale_hours?: number | null;
   manual_maintenance?: boolean;
+  data_origin?: string | null;
+  volume_caliber_note?: string | null;
+  sample_posts?: TopicRadarSamplePost[];
   created_at: string;
   updated_at: string;
 }>;
@@ -134,6 +155,7 @@ export type TopicRadarItemFilters = Readonly<{
   heat_trend?: string;
   source_type?: string;
   freshness_status?: string;
+  data_origin?: string;
   sort?: string;
   limit?: number;
   offset?: number;
@@ -295,6 +317,47 @@ export type BatchClassifyResponse = Readonly<{
 export type RefreshItemResponse = Readonly<{
   item: TopicRadarItem;
   run: CollectionRunResponse;
+}>;
+
+export type ExaExpandPayload = Readonly<{
+  num_results?: number;
+  auto_collect?: boolean;
+  selected_keywords?: string[];
+  platforms?: string[];
+  top_n?: number;
+  max_results?: number;
+  word_type?: string;
+}>;
+
+export type ExaExpandEvidence = Readonly<{
+  title: string;
+  url: string;
+  domain: string;
+  snippet: string;
+}>;
+
+export type ExaExpandCandidate = Readonly<{
+  keyword: string;
+  kind: string;
+  normalized_key: string;
+  occurrences?: number;
+  word_type?: string;
+  evidence?: ExaExpandEvidence[];
+}>;
+
+export type ExaExpandResponse = Readonly<{
+  profile_id: string;
+  locale: string;
+  country_code: string;
+  query: string;
+  num_results_requested: number;
+  results_count: number;
+  cost_usd: number;
+  candidates: ExaExpandCandidate[];
+  sources: ExaExpandEvidence[];
+  auto_collect: boolean;
+  submitted_keywords: string[];
+  submission: SubmissionResponse | null;
 }>;
 
 export type SchedulerRunPayload = Readonly<{
@@ -472,6 +535,7 @@ const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [
   "heat_trend",
   "source_type",
   "freshness_status",
+  "data_origin",
   "sort",
 ];
 
@@ -567,6 +631,19 @@ export function submitTopicRadarKeywordBatch(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function expandTopicRadarProfileWithExa(
+  profileId: string,
+  payload: ExaExpandPayload,
+): Promise<ExaExpandResponse> {
+  return apiFetch<ExaExpandResponse>(
+    `/api/topic-radar/profiles/${profileId}/exa-expand`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export function updateTopicRadarItem(

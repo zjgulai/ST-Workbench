@@ -24,6 +24,8 @@ import {
   FRESHNESS_FILTER_OPTIONS,
   SORT_OPTIONS,
   buildWatchlistMetricTiles,
+  dataOriginBadgeVariant,
+  formatDataOrigin,
   formatDataUpdatedAt,
   formatFreshnessLabel,
   formatHashtag,
@@ -41,6 +43,7 @@ import {
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
+  resolveDataOrigin,
   resolveFreshnessStatus,
   resolveHeatTrend,
   resolveRelevance,
@@ -786,6 +789,15 @@ export default function WatchlistPage() {
                         <p className="font-mono text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
                           {formatHashtag(item.hashtag_display ?? item.keyword)}
                         </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <StatusBadge
+                            variant={dataOriginBadgeVariant(
+                              resolveDataOrigin(item),
+                            )}
+                          >
+                            {formatDataOrigin(resolveDataOrigin(item))}
+                          </StatusBadge>
+                        </div>
                         <p className="mt-0.5 text-[var(--text-secondary)]">
                           {formatMeaning(item.meaning_zh)}
                         </p>

@@ -1338,6 +1338,40 @@ export type SourcesDecisionContractEntry = Readonly<{
   prohibited_actions?: string[];
 }>;
 
+export type Phase2LiveEngine = Readonly<{
+  provider: string;
+  label: string;
+  key_configured: boolean;
+  used_calls: number;
+  daily_call_limit: number;
+  cost_usd: number;
+  daily_budget_usd: number | null;
+  max_cost_per_call_usd: number | null;
+  state: string;
+  state_label: string;
+  balance_available?: boolean;
+  balance_usd?: number | null;
+  balance_held_usd?: number | null;
+  balance_checked_at?: string | null;
+  probe_state?: string | null;
+}>;
+
+export type Phase2LiveEngines = Readonly<{
+  active_topic_provider: string;
+  configured_topic_provider?: string;
+  network_mode?: string;
+  usage_date?: string;
+  engines: Phase2LiveEngine[];
+}>;
+
+export type ProbeSourceBalancesResponse = Readonly<{
+  network_mode: string;
+  checked_at: string;
+  cache_ttl_seconds: number;
+  balances: Record<string, Record<string, unknown>>;
+  phase2_live_engines: Phase2LiveEngines;
+}>;
+
 export type SourcesRegistryResponse = Readonly<{
   generated_at: string;
   runtime_gate: SourcesRuntimeGate;
@@ -1345,6 +1379,7 @@ export type SourcesRegistryResponse = Readonly<{
   evidence_boundary?: EvidenceBoundary;
   capability_groups: SourcesCapabilityGroup[];
   decision_contract: SourcesDecisionContractEntry[];
+  phase2_live_engines?: Phase2LiveEngines;
 }>;
 
 export type SourcesRegistryExportOutcome = Readonly<{
@@ -1355,6 +1390,13 @@ export type SourcesRegistryExportOutcome = Readonly<{
 export function fetchSourcesRegistry(): Promise<SourcesRegistryResponse> {
   return apiFetch<SourcesRegistryResponse>(
     "/api/trend-workbench/sources/registry",
+  );
+}
+
+export function probeSourceBalances(): Promise<ProbeSourceBalancesResponse> {
+  return apiFetch<ProbeSourceBalancesResponse>(
+    "/api/trend-workbench/sources/probe-balances",
+    { method: "POST" },
   );
 }
 

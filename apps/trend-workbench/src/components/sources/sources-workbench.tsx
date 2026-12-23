@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Database,
   Download,
@@ -13,6 +13,8 @@ import {
 import {
   downloadSourcesRegistryExport,
   fetchSourcesRegistry,
+  probeSourceBalances,
+  type Phase2LiveEngines,
   type SourcesCapabilityGroup,
   type SourcesCollector,
   type SourcesDecisionContractEntry,
@@ -22,11 +24,18 @@ import { getErrorMessage, mapApiErrorToD10State } from "@/lib/api-client";
 import {
   buildSourcesMetricTiles,
   filterSourcesCapabilityGroups,
+  formatActiveTopicProviderLabel,
   formatCount,
+  getLiveEngineStateTone,
   getSourcesExternalStateTone,
   getSourcesPartitionOptions,
   getSourcesStateMeta,
 } from "@/lib/trend-workbench";
+import {
+  formatEngineBalanceText,
+  formatQuotaUsage,
+  formatUsdAmount,
+} from "@/lib/topic-radar-phase2";
 import { PageHeader } from "@/components/ui/page-header";
 import { BoundaryStrip } from "@/components/ui/boundary-strip";
 import { InlineMetricSummary } from "@/components/ui/inline-metric-summary";
@@ -384,13 +393,25 @@ export function SourcesWorkbench() {
   const [exporting, setExporting] = useState<boolean>(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [probeSnapshot, setProbeSnapshot] =
+    useState<Phase2LiveEngines | null>(null);
 
   const registryQuery = useQuery({
     queryKey: ["trend-workbench", "sources", "registry"],
     queryFn: fetchSourcesRegistry,
   });
 
+  const probeMutation = useMutation({
+    mutationFn: probeSourceBalances,
+    onSuccess: (data) => {
+      setProbeSnapshot(data.phase2_live_engines);
+      void registryQuery.refetch();
+    },
+  });
+
   const registry = registryQuery.data;
+  const phase2Engines = probeSnapshot ?? registry?.phase2_live_engines ?? null;
+  const liveEngines = phase2Engines?.engines ?? [];
   const allGroups = useMemo<SourcesCapabilityGroup[]>(
     () => registry?.capability_groups ?? [],
     [registry],
@@ -646,6 +667,141 @@ export function SourcesWorkbench() {
         items={boundaryItems}
         note="provider_call=false；只读注册表仅展示环境变量名称与布尔配置状态，绝不返回任何密钥明文；离线夹具与受限快照绝不包装为实网真相。"
       />
+
+      <section
+        aria-label="实网三引擎配额账本与余额监控"
+        className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Icon
+              icon={Database}
+              size={16}
+              className="text-[var(--text-secondary)]"
+            />
+            <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+              实网三引擎配额账本与余额监控
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+              当前生效话题 Provider：
+              {formatActiveTopicProviderLabel(
+                phase2Engines?.active_topic_provider,
+              )}{" "}
+              · 账本日期 {phase2Engines?.usage_date ?? "未测"}
+            </p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => probeMutation.mutate()}
+              disabled={probeMutation.isPending}
+            >
+              <Icon
+                icon={RefreshCw}
+                size={14}
+                className={probeMutation.isPending ? "animate-spin" : undefined}
+              />
+              {probeMutation.isPending ? "正在探针余额" : "刷新上游余额探针"}
+            </Button>
+          </div>
+        </div>
+        <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+          每日调用次数与美元消耗来自持久化账本 trend_provider_usage_ledger；余额探针带 5 分钟服务端缓存，不暴露任何密钥与账号隐私。
+        </p>
+
+        {probeMutation.isError ? (
+          <D10StateBoundary
+            state={mapApiErrorToD10State(probeMutation.error)}
+            title="上游余额探针读取失败"
+            description="若当日调用次数或美元预算已达上限，请等待次日自动恢复或申请额度调整。"
+            details={getErrorMessage(probeMutation.error)}
+            onRetry={() => probeMutation.mutate()}
+          />
+        ) : null}
+
+        {probeMutation.isSuccess && probeMutation.data ? (
+          <p
+            role="status"
+            className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+          >
+            已刷新上游余额探针：服务端缓存有效期{" "}
+            {probeMutation.data.cache_ttl_seconds} 秒，检查时间{" "}
+            {probeMutation.data.checked_at}
+          </p>
+        ) : null}
+
+        {liveEngines.length === 0 ? (
+          <p className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
+            尚未读取到 Phase 2 实网引擎账本，请点击「刷新运行态探针」重试。
+          </p>
+        ) : (
+          <div className="grid gap-3 md:grid-cols-3">
+            {liveEngines.map((engine) => {
+              const stateTone = getLiveEngineStateTone(engine.state);
+              const stateLabel = engine.state_label?.trim() || "未测";
+              return (
+                <article
+                  key={engine.provider}
+                  data-testid={`live-engine-card-${engine.provider}`}
+                  className="flex flex-col gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[14px] leading-[20px] font-semibold text-[var(--text-primary)]">
+                      {engine.label || engine.provider}
+                    </h3>
+                    <StatusBadge variant={stateTone}>{stateLabel}</StatusBadge>
+                  </div>
+                  <dl className="grid grid-cols-1 gap-1.5 text-[12px] leading-[18px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[var(--text-muted)]">今日调用</dt>
+                      <dd className="font-mono tabular-nums text-[var(--text-primary)]">
+                        今日调用: {formatQuotaUsage(engine.used_calls, engine.daily_call_limit)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[var(--text-muted)]">今日累计美元消耗</dt>
+                      <dd className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {formatUsdAmount(engine.cost_usd)}
+                      </dd>
+                    </div>
+                    {engine.provider === "monid" ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-[var(--text-muted)]">单次限价 / 日预算上限</dt>
+                        <dd className="font-mono tabular-nums text-[var(--text-primary)]">
+                          {formatUsdAmount(engine.max_cost_per_call_usd)} /{" "}
+                          {formatUsdAmount(engine.daily_budget_usd)}
+                        </dd>
+                      </div>
+                    ) : null}
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[var(--text-muted)]">账户可用余额</dt>
+                      <dd className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {formatEngineBalanceText(engine)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[var(--text-muted)]">密钥状态</dt>
+                      <dd className="text-[var(--text-secondary)]">
+                        {engine.key_configured ? "已配置" : "未配置"}
+                      </dd>
+                    </div>
+                    {engine.balance_checked_at ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-[var(--text-muted)]">余额检查时间</dt>
+                        <dd className="font-mono tabular-nums text-[var(--text-secondary)]">
+                          {engine.balance_checked_at}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <section
         aria-label="数据源注册表核心指标：离线确定性可用采集器、受限可解锁第三方采集器、默认封锁与未建设采集器、实网官方直连流式配额"

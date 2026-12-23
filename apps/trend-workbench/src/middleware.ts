@@ -34,6 +34,12 @@ function clearAuthCookies(response: NextResponse, secure: boolean): void {
   }
 }
 
+const HARD_NOT_FOUND_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>404 页面不存在</title></head>
+<body><main id="main"><p>404</p><h1>页面不存在</h1><p>该路由不存在或尚未开放。可返回今日起势继续查看趋势数据。</p><a href="/overview">返回今日起势</a></main></body>
+</html>`;
+
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
@@ -41,7 +47,11 @@ export async function middleware(request: NextRequest) {
   // 无论是否携带 access_token 一律不进入 verifyAccessToken / 登录跳转。
   const earlyGuard = evaluateEarlyGuard(pathname);
   if (earlyGuard) {
-    return new NextResponse(earlyGuard.body, { status: earlyGuard.status });
+    const fallback = new NextResponse(earlyGuard.body, { status: earlyGuard.status });
+    return new NextResponse(HARD_NOT_FOUND_HTML, {
+      status: fallback.status,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
   }
 
   // 纵深防御：若 /login 意外携带 password/passwd/secret 查询参数，

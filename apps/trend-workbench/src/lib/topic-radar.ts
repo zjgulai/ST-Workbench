@@ -281,6 +281,23 @@ export const SOURCE_TYPE_LABELS: Readonly<Record<string, string>> = {
   import: "底表导入",
 };
 
+export const DATA_ORIGIN_LABELS: Readonly<Record<string, string>> = {
+  offline_fixture: "离线种子",
+  live_hybrid: "实网 · 混合校验",
+  live_tikhub: "实网 · TikHub",
+  live_monid: "实网 · Monid",
+  manual_import: "手工沉淀",
+};
+
+export const DATA_ORIGIN_FILTER_OPTIONS: readonly { value: string; label: string }[] =
+  [
+    { value: "live_hybrid", label: "实网 · 混合校验" },
+    { value: "live_tikhub", label: "实网 · TikHub" },
+    { value: "live_monid", label: "实网 · Monid" },
+    { value: "offline_fixture", label: "离线种子" },
+    { value: "manual_import", label: "手工沉淀" },
+  ];
+
 export const DIMENSION_LABELS: Readonly<Record<string, string>> = {
   product_audience: "产品 × 人群",
   category_audience: "品类 × 人群",
@@ -571,6 +588,34 @@ export function formatStatusLabel(status: string | null | undefined): string {
 export function formatSourceType(sourceType: string | null | undefined): string {
   if (!sourceType) return "未测";
   return SOURCE_TYPE_LABELS[sourceType] ?? sourceType;
+}
+
+export function resolveDataOrigin(
+  item: Pick<TopicRadarItem, "data_origin">,
+): string {
+  const raw = item.data_origin?.trim();
+  if (raw && DATA_ORIGIN_LABELS[raw]) return raw;
+  return "offline_fixture";
+}
+
+export function formatDataOrigin(origin: string | null | undefined): string {
+  const raw = origin?.trim();
+  if (!raw) return DATA_ORIGIN_LABELS.offline_fixture ?? "离线种子";
+  return DATA_ORIGIN_LABELS[raw] ?? raw;
+}
+
+export function dataOriginBadgeVariant(
+  origin: string | null | undefined,
+): "success" | "info" | "neutral" {
+  if (
+    origin === "live_hybrid" ||
+    origin === "live_tikhub" ||
+    origin === "live_monid"
+  ) {
+    return "success";
+  }
+  if (origin === "manual_import") return "neutral";
+  return "info";
 }
 
 export function resolveFreshnessStatus(
@@ -1134,6 +1179,7 @@ export function extractInitialFiltersFromSearch(search: string): {
   const validWordTypes = new Set(Object.keys(WORD_TYPE_LABELS));
   const validStatuses = new Set(Object.keys(TOPIC_STATUS_LABELS));
   const validSourceTypes = new Set(Object.keys(SOURCE_TYPE_LABELS));
+  const validDataOrigins = new Set(Object.keys(DATA_ORIGIN_LABELS));
   const validFreshness = new Set(
     FRESHNESS_FILTER_OPTIONS.map((item) => item.value),
   );
@@ -1159,6 +1205,7 @@ export function extractInitialFiltersFromSearch(search: string): {
     marketing_channel: (value) => validChannels.has(value),
     heat_trend: (value) => validHeatTrends.has(value),
     source_type: (value) => validSourceTypes.has(value),
+    data_origin: (value) => validDataOrigins.has(value),
     freshness_status: (value) => validFreshness.has(value),
     sort: (value) => validSorts.has(value),
   };
@@ -1181,6 +1228,7 @@ export function extractInitialFiltersFromSearch(search: string): {
     "heat_trend",
     "source_type",
     "freshness_status",
+    "data_origin",
     "sort",
   ];
   for (const key of allowedFilterKeys) {

@@ -13,6 +13,8 @@ import {
   MARKETING_CHANNELS,
   RELEVANCE_LEVELS,
   USAGE_PRIORITIES,
+  dataOriginBadgeVariant,
+  formatDataOrigin,
   formatDataUpdatedAt,
   formatHashtag,
   formatMeaning,
@@ -21,6 +23,7 @@ import {
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
+  resolveDataOrigin,
   resolveStatCaliber,
   resolveTagType,
   resolveUsagePriority,
@@ -369,6 +372,12 @@ export function CandidatePool({
                   </td>
                   <td className="px-3 py-2 text-[var(--text-muted)]">
                     {item.source_type}
+                    <StatusBadge
+                      variant={dataOriginBadgeVariant(resolveDataOrigin(item))}
+                      className="mt-1 w-fit"
+                    >
+                      {formatDataOrigin(resolveDataOrigin(item))}
+                    </StatusBadge>
                   </td>
                   <td className="px-3 py-2 tabular-nums text-[var(--text-muted)]">
                     {formatDataUpdatedAt(item)}

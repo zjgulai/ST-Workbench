@@ -1753,3 +1753,21 @@ export function getSourcesPartitionOptions(
   }
   return options;
 }
+
+export function getLiveEngineStateTone(
+  state: string | null | undefined,
+): StatusBadgeVariant {
+  if (state === "ok") return "success";
+  if (state === "quota_reached") return "warning";
+  if (state === "offline_blocked") return "info";
+  return "neutral";
+}
+
+export function formatActiveTopicProviderLabel(
+  provider: string | null | undefined,
+): string {
+  if (provider === "live_hybrid") return "实网 · 混合采集（TikHub + Monid）";
+  if (provider === "tikhub") return "实网 · TikHub";
+  if (provider === "monid") return "实网 · Monid";
+  return "离线夹具（provider=offline）";
+}

@@ -36,6 +36,9 @@ import {
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
+  dataOriginBadgeVariant,
+  formatDataOrigin,
+  resolveDataOrigin,
   resolveHeatTrend,
   resolveRelevance,
   resolveStatCaliber,
@@ -45,6 +48,8 @@ import {
   trendBadgeVariant,
 } from "@/lib/topic-radar";
 import { truncateIdentifier } from "@/lib/format";
+import { sanitizeDisplayText } from "@/lib/text-sanitize";
+import { sanitizeSamplePosts } from "@/lib/topic-radar-phase2";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
@@ -183,10 +188,18 @@ export function HashtagDrawer({
       ),
     [meta, selectedChannels],
   );
+  const samplePosts = useMemo(
+    () => sanitizeSamplePosts(item?.sample_posts ?? [], 5),
+    [item],
+  );
 
   if (!item) return null;
   const isFacebook = item.platform === "facebook";
   const hashtag = formatHashtag(item.hashtag_display ?? item.keyword);
+  const dataOrigin = resolveDataOrigin(item);
+  const caliberNote = item.volume_caliber_note
+    ? sanitizeDisplayText(item.volume_caliber_note)
+    : "未标注统计口径说明";
 
   function handleSave(): void {
     if (!item) return;
@@ -284,6 +297,9 @@ export function HashtagDrawer({
           <StatusBadge variant={freshnessBadgeVariant(item)}>
             {formatFreshnessLabel(item)}
           </StatusBadge>
+          <StatusBadge variant={dataOriginBadgeVariant(dataOrigin)}>
+            数据来源：{formatDataOrigin(dataOrigin)}
+          </StatusBadge>
           {isFacebook ? (
             <StatusBadge variant="warning">
               FB 仅手工维护，不触发自动爬虫
@@ -371,6 +387,104 @@ export function HashtagDrawer({
               {truncateIdentifier(item.last_raw_record_id, 12)}
             </p>
           </div>
+        </section>
+
+        <section
+          aria-label="统计口径溯源说明"
+          className="flex flex-col gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+              统计口径溯源说明
+            </h3>
+            <StatusBadge variant={dataOriginBadgeVariant(dataOrigin)}>
+              {formatDataOrigin(dataOrigin)}
+            </StatusBadge>
+          </div>
+          <p className="text-[var(--text-secondary)]">
+            统计口径备注：{caliberNote}
+          </p>
+          <p className="text-[var(--text-muted)]">
+            实网混合采集会区分全网总量与 Top-N 样本窗口，不把当页样本条数冒充全网总量。
+          </p>
+        </section>
+
+        <section
+          aria-label="实网热门样本与共现标签"
+          className="flex flex-col gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+              实网热门样本与共现标签（Top-5）
+            </h3>
+            <StatusBadge variant="numeric">
+              实网样本 {samplePosts.length} 条
+            </StatusBadge>
+          </div>
+          {samplePosts.length === 0 ? (
+            <p className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              未采集实网样本（点击单条立即刷新获取）
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {samplePosts.map((post, index) => (
+                <li
+                  key={`${post.id || "sample"}-${index}`}
+                  className="flex flex-col gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px]"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    {post.url ? (
+                      <a
+                        href={post.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-w-0 flex-1 break-words font-medium text-[var(--brand-primary)] hover:underline"
+                      >
+                        {post.title}
+                      </a>
+                    ) : (
+                      <span className="min-w-0 flex-1 break-words font-medium text-[var(--text-primary)]">
+                        {post.title}
+                      </span>
+                    )}
+                    {post.url ? (
+                      <span className="whitespace-nowrap text-[12px] text-[var(--text-muted)]">
+                        查看原帖
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[var(--text-muted)]">
+                    作者：{post.author.length > 0 ? `@${post.author}` : "未标注作者"}
+                    {" · "}点赞 {formatCount(post.likeCount) ?? "未测"}
+                    {" · "}评论 {formatCount(post.commentCount) ?? "未测"}
+                    {post.viewCount !== null ? (
+                      <>
+                        {" · "}播放 {formatCount(post.viewCount) ?? "未测"}
+                      </>
+                    ) : null}
+                    {post.publishedAt ? (
+                      <>
+                        {" · "}发布 {post.publishedAt.slice(0, 10)}
+                      </>
+                    ) : null}
+                  </p>
+                  {post.coHashtags.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[var(--text-muted)]">共现标签：</span>
+                      {post.coHashtags.map((tag, tagIndex) => (
+                        <span
+                          key={`${post.id || index}-tag-${tagIndex}`}
+                          className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-1.5 py-0.5 font-mono text-[11px] leading-[16px] text-[var(--text-secondary)]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section className="grid gap-3 sm:grid-cols-2">
