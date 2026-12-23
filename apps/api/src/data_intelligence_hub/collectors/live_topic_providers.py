@@ -784,36 +784,108 @@ def _extract_tiktok_raw_items(data: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
+def _challenge_match_key(value: Any) -> str:
+    """TikTok 挑战名宽容匹配键：NFC + 去重音 + 去空白/前导 # + 小写。"""
+    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    while text.startswith("#"):
+        text = text[1:].strip()
+    decomposed = unicodedata.normalize("NFKD", text)
+    folded = "".join(
+        ch for ch in decomposed if not unicodedata.combining(ch)
+    ).translate(str.maketrans({"ł": "l", "Ł": "l", "ø": "o", "Ø": "o", "đ": "d", "Đ": "d"}))
+    return re.sub(r"\s+", "", folded).lower()
+
+
 def _tiktok_challenge_entries(item: dict[str, Any]) -> list[tuple[str, str]]:
-    challenges = item.get("cha_list") or item.get("challenges") or []
-    if not isinstance(challenges, list):
-        return []
     entries: list[tuple[str, str]] = []
-    for challenge in challenges:
-        if not isinstance(challenge, dict):
-            continue
-        name = (
-            challenge.get("cha_name")
-            or challenge.get("challenge_name")
-            or challenge.get("title")
-            or challenge.get("name")
-        )
-        cid = challenge.get("cid") or challenge.get("id") or challenge.get("ch_id")
-        if isinstance(name, str) and name.strip():
-            entries.append((_display_hashtag(name), str(cid).strip() if cid else ""))
+    seen: set[tuple[str, str]] = set()
+
+    def append_entry(raw_name: Any, raw_cid: Any) -> None:
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            return
+        display = _display_hashtag(raw_name)
+        if not display:
+            return
+        cid = str(raw_cid).strip() if raw_cid not in (None, "") else ""
+        marker = (_challenge_match_key(display), cid)
+        if marker in seen:
+            return
+        seen.add(marker)
+        entries.append((display, cid))
+
+    challenges = item.get("cha_list")
+    if isinstance(challenges, list):
+        for challenge in challenges:
+            if not isinstance(challenge, dict):
+                continue
+            name = (
+                challenge.get("cha_name")
+                or challenge.get("challenge_name")
+                or challenge.get("hashtag_name")
+                or challenge.get("title")
+                or challenge.get("name")
+            )
+            cid = (
+                challenge.get("cid")
+                or challenge.get("ch_id")
+                or challenge.get("hashtag_id")
+                or challenge.get("challenge_id")
+                or challenge.get("id")
+            )
+            append_entry(name, cid)
+
+    # TikTok 搜索结果常只在 text_extra 里携带 hashtag_name / hashtag_id。
+    text_extra = item.get("text_extra")
+    if isinstance(text_extra, list):
+        for extra in text_extra:
+            if not isinstance(extra, dict):
+                continue
+            name = extra.get("hashtag_name")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            cid = (
+                extra.get("hashtag_id")
+                or extra.get("cid")
+                or extra.get("ch_id")
+                or extra.get("challenge_id")
+            )
+            append_entry(name, cid)
+
+    # 兜底进入各版本可能出现的 challenges 字段。
+    fallback_challenges = item.get("challenges")
+    if isinstance(fallback_challenges, list):
+        for challenge in fallback_challenges:
+            if not isinstance(challenge, dict):
+                continue
+            name = (
+                challenge.get("cha_name")
+                or challenge.get("challenge_name")
+                or challenge.get("hashtag_name")
+                or challenge.get("title")
+                or challenge.get("name")
+            )
+            cid = (
+                challenge.get("cid")
+                or challenge.get("ch_id")
+                or challenge.get("hashtag_id")
+                or challenge.get("challenge_id")
+                or challenge.get("id")
+            )
+            append_entry(name, cid)
     return entries
 
 
 def _find_tiktok_challenge_cid(items: list[dict[str, Any]], seed_key: str) -> str | None:
+    target_key = _challenge_match_key(seed_key)
     for item in items:
         for display, cid in _tiktok_challenge_entries(item):
             if not cid:
                 continue
             try:
-                key = normalize_topic_key(display)
+                normalized = normalize_topic_key(display)
             except ValueError:
-                continue
-            if key == seed_key:
+                normalized = ""
+            if normalized == seed_key or _challenge_match_key(display) == target_key:
                 return cid
     return None
 
@@ -1625,7 +1697,7 @@ class _BaseLiveTopicProvider:
         else:
             raw_metrics = {
                 "view_count": sum(sample.views for sample in samples),
-                "publish_count": 0,
+                "publish_count": len(samples),
                 "avg_likes": avg_likes,
                 "avg_shares": avg_shares,
                 "sample_count": len(samples),

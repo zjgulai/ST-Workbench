@@ -34,6 +34,16 @@ description: 起势 · 内容趋势观星台（apps/trend-workbench）的双前�
 | `API_INTERNAL_URL` | 前端（运行时） | 否 | 默认 `http://localhost:8000`；动态代理 `/api/*` 的**运行时**上游地址。容器编排中设为 `http://api:8000`。尾斜杠自动规整。 |
 | `NEXT_PUBLIC_API_URL` | 前端（可选兜底） | 否 | 仅作 `API_INTERNAL_URL` 未设置时的兜底或客户端显式覆盖；本地与默认生产容器保持为空，使浏览器走同源 `/api/*` 以正确透传 HttpOnly Cookie。 |
 | `COLLECTION_NETWORK_MODE` | 后端 / 前端展示 | 否 | 默认 `offline`。只接受 `offline` 或 `restricted`（**不存在** `unrestricted` 模式，未知值导致配置校验失败）。 |
+| `TOPIC_RADAR_PROVIDER` | 后端 | 否 | 默认 `offline`；可选 `offline` / `live_hybrid` / `tikhub` / `monid`。`COLLECTION_NETWORK_MODE=offline` 时强制锁定 `offline`；缺对应密钥时安全回退 `offline`。 |
+| `TIKHUB_API_KEY` | 后端（实网） | 实网必填 | TikHub 社交检索与挑战/标签详情密钥；仅由部署机 `.env` 注入，禁止入库或日志回显。 |
+| `TIKHUB_BASE_URL` | 后端（实网） | 否 | 默认 `https://api.tikhub.io`；通过 Compose 显式透传。 |
+| `EXA_API_KEY` | 后端（实网） | 实网按需 | Exa 母语语境语义拓词密钥；未配置时 `exa-expand` 诚实返回 D10 受限提示。 |
+| `MONID_API_KEY` / `MONID_BASE_URL` | 后端（实网） | 实网按需 | Monid 钱包余额与 `/v1/run` 网关密钥与地址（默认 `https://api.monid.ai`），单次强制注入 `maxCost`。 |
+| `COLLECTION_HTTP_PROXY_URL` | 后端（实网） | 否 | 默认空（生产容器高速直连）；仅本地实网金丝雀按需设为显式代理，禁止硬编码代理凭据。 |
+| `TIKHUB_DAILY_CALL_LIMIT` | 后端（配额熔断） | 否 | 默认 `200`；当日 UTC 调用流水达到上限后阻断外呼并返回 `429 daily_quota_reached`。 |
+| `EXA_DAILY_CALL_LIMIT` | 后端（配额熔断） | 否 | 默认 `100`；同上。 |
+| `MONID_DAILY_CALL_LIMIT` / `MONID_DAILY_BUDGET_USD` | 后端（配额熔断） | 否 | 默认 `50` 次 / `$1.00` 日预算；任一触顶即阻断外呼。 |
+| `MONID_MAX_COST_PER_CALL_USD` | 后端（配额熔断） | 否 | 默认 `0.05`；每次 `POST /v1/run` 强制注入 `maxCost`，防止单次失控扣费。 |
 | `COLLECTION_HTTP_GRANTS` | 后端 | 否 | 默认 `[]`；可控 HTTP 采集器的 JSON 数组白名单（见 §7）。 |
 | `VOC_ARTIFACTS_DIR` | 后端 / 归档路径 | 否 | 默认解析仓库内 `voc_pipeline/artifacts/run-20261029-v2`；容器中指向只读挂载路径 `/app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2`。 |
 | `INSIGHT_VIRAL_DIR` | 后端 / 归档路径 | 否 | 默认解析仓库内 `insight_pipeline/tiktok_viral`；容器中指向 `/app/readonly-snapshots/insight_pipeline/tiktok_viral`。 |
@@ -62,7 +72,7 @@ Alembic 迁移保持**单一线性 head**（每个迁移文件只挂一条父链
 ```bash
 cd apps/api
 uv sync
-uv run alembic heads      # 确认仅输出一条 (head)，当前为 202612220074
+uv run alembic heads      # 确认仅输出一条 (head)，当前为 202612230075
 uv run alembic upgrade head
 ```
 
@@ -213,6 +223,31 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
    - 访问 `/sources` 或 `GET /api/platform-packages/providers/status` 核对最新 `availability`、`evidence_freshness` 与 `policy_block_reason`。
    - 排查 degraded 端点按固定顺序：先读 `400/422` 响应体 → 对照官方 spec 核对路径/方法与参数 → 确认参数透传 → 如返回成功但 `records_count=0`，再取原始响应确认嵌套结构。
 
+### 6.1 Phase 2 三引擎实网混合采集架构（TikHub + Monid + Exa）
+
+1. **Provider 拓扑**：`collectors/topic_providers.py` 注册 `tikhub`、`monid` 与 `live_hybrid` 三个实网 Provider；`topic_radar_service.py` 按 `TOPIC_RADAR_PROVIDER` 与当前网络模式动态选路，离线或密钥缺失时安全回退 `offline`。`COLLECTOR_REGISTRY` 维持 90 个采集器，`TIKHUB_ENDPOINT_MAP` 维持 62 个端点，不修改 `configs/*.lock.json`。
+2. **平台采集口径**：
+   - **Instagram**：`MONID_API_KEY` 就绪时调用 `everyinfra /instagram/hashtag_search` 取精确全网 `post_count`（作为 `primary_volume`），调用 TikHub `/api/v1/instagram/v2/general_search` 提取真实互动样本（`avg_likes`/`avg_comments`，计算 `avg_engagement`）与共现标签；未获取精确全网总帖数时主声量置 `0` 并在 `volume_caliber_note` 标注 `样本窗口口径`，绝不把当页条数伪造成全网总量。TikHub 失败且 Monid 可用时回退 `apify /apify/instagram-hashtag-scraper`（`resultsLimit <= 10`）。
+   - **TikTok**：先用 TikHub `/api/v1/tiktok/app/v3/fetch_video_search_result` 取 Top-N 视频样本，从 `aweme_info.cha_list[].cid`、`aweme_info.text_extra[]`（`hashtag_name -> hashtag_id/cid`）与 `challenges[]` 宽容匹配（NFC + 去重音 + 小写）提取挑战 ID，再用 `fetch_hashtag_detail` 读取全网 `view_count`（`primary_volume`）与 `use_count`（`secondary_volume`）；失败时回退 Monid `mrscraper /tiktok/hashtag`，仍无挑战总量时按样本窗口口径将有效样本条数写入 `publish_count`。
+   - **YouTube**：调用 TikHub `/api/v1/youtube/web_v2/get_general_search` 并传母语 `language_code`/`country_code`，解析多语种 `viewCountText`；失败回退 Monid `litescrape /youtube/search`；汇总 Top-N 样本累计播放量与命中视频数，口径标注 `Top-N 搜索样本累计播放量`。
+3. **实网溯源字段**：`topic_radar_items` 持久化 `data_origin`（`offline_fixture` / `live_hybrid` / `live_tikhub` / `live_monid` / `manual_import`）、`volume_caliber_note` 与去敏后的 `sample_posts`（Top-N 帖子/视频）；实网刷新会覆盖旧离线种子的声量与口径，前端展示前一律经 `src/lib/text-sanitize.ts` 净化。
+4. **Exa 母语语境拓词**：`POST /api/topic-radar/profiles/{profile_id}/exa-expand` 基于档案 `target_locale` / `country_code` 与五维母语词根构造原生语种查询（不翻译成中文），调用 `https://api.exa.ai/search`（`numResults <= 8`，带 `contents.highlights`），解析 `costDollars` 记账并提取带来源 URL/域名的原生 Hashtag 与母语短语；支持预览勾选转批量采集或 `auto_collect=true`。离线或未配 `EXA_API_KEY` 时诚实提示 `当前离线模式未启用实网语义拓词`。
+5. **线上模式与边界**：生产默认离线；受控投产切换为 `COLLECTION_NETWORK_MODE=restricted` + `TOPIC_RADAR_PROVIDER=live_hybrid`，`COLLECTION_HTTP_PROXY_URL` 留空走腾讯云直连，`SCHEDULER_ENABLED=false` 保持自动全刷关闭。`/sources` 展示三引擎今日调用配额、美元消耗、余额探针与 D10 状态胶囊。
+
+### 6.2 配额与美元成本硬熔断 SOP（`trend_provider_usage_ledger`）
+
+1. **单一账本**：迁移 `202612230075_phase2_live_quota_ledger_and_provenance` 新建 `trend_provider_usage_ledger`，记录每次 TikHub / Exa / Monid 外呼的 `provider`、`operation`、`platform`、`endpoint`、UTC `usage_date`、`http_status`、`succeeded`、`cost_usd`、`latency_ms`、`error_code` 与 `created_at`；调用结束无论成功或失败都必须落账。
+2. **外呼前硬熔断**：每次请求先执行 `outbound_policy` 校验（TikHub/Monid 校验 `tikhub_social`，Exa 校验 `exa_search`）并查询当日账本累计调用数与美元消耗：
+   - 调用数达到 `TIKHUB_DAILY_CALL_LIMIT` / `EXA_DAILY_CALL_LIMIT` / `MONID_DAILY_CALL_LIMIT`；
+   - 或 Monid 当日累计成本达到 `MONID_DAILY_BUDGET_USD`，或预估成本触及 `MONID_MAX_COST_PER_CALL_USD`；
+   - 立即阻断外呼并返回结构化 HTTP `429`：`{"detail": {"code": "daily_quota_reached", "provider": "...", "message": "..."}}`，前端按 D10 映射为 `已达今日上限`。
+3. **上游余额探针**：`POST /api/trend-workbench/sources/probe-balances` 在 `restricted` 且密钥就绪时查询 TikHub `get_user_info` 与 Monid `/v1/wallet/balance`，服务端 5 分钟内存缓存防频繁刷新；`/api/trend-workbench/sources/registry` 增量挂载 `phase2_live_engines`，只暴露布尔 `key_configured` 与余额/配额数值，绝不返回任何 API Key 或账号隐私。
+4. **阈值调整与恢复 SOP**：
+   - 阈值修改仅改部署机 `/opt/st-trend-workbench/.env` 中对应 `*_DAILY_CALL_LIMIT` / `MONID_DAILY_BUDGET_USD` / `MONID_MAX_COST_PER_CALL_USD`，经无回显操作注入，随后仅重建/滚动更新 `api` 与 `trend-workbench`；禁止写入 Git 或公开文档；
+   - 达今日上限后系统不会绕过账本自动重试，待 UTC 次日自然重置或由管理员在核对上游余额与账本流水后提高阈值；非瞬时错误（出站策略拒绝）不自动重试；
+   - 生产升级/迁移前必须先对 `st_trend_workbench_db` 执行 `pg_dump -Fc` 备份至 `/opt/st-trend-workbench/backups/`（`0600`），再执行 `alembic upgrade head` 至 `202612230075`；升级后通过 `/api/health` 核对 `schema_head="202612230075"`；
+   - 验收脚本 `scripts/verify-prod-geo.mjs` 自适应 `offline` 与 `restricted` 模式：当线上为 `restricted` 时额外断言 `schema_head === "202612230075"`、`phase2_live_engines` 三引擎就绪且响应零密钥泄漏、存在 `data_origin=live_*` 且 `sample_posts` 非空的实网母婴词条。
+
 ## 7. 运行时代理与容器化说明
 
 ### 7.1 为什么移除静态 rewrites
@@ -235,9 +270,9 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
 - **Dockerfile**：`apps/trend-workbench/Dockerfile` 采用 Node 22 alpine 多阶段构建，`apk add libc6-compat`，启用 `corepack` 并固定 `pnpm@9.15.4`，使用根 `pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile --filter trend-workbench...`，以 monorepo standalone 结构复制产物到 `/app` 与 `/app/apps/trend-workbench/.next/static`，以非 root 用户 `nextjs` 运行 `node apps/trend-workbench/server.js`，监听 `3002`；内置 `HEALTHCHECK` 探测 `http://127.0.0.1:3002/login` 返回 200。
 - **独立生产编排（推荐）**：`configs/deploy/trend-workbench/docker-compose.prod.yml`（compose 项目名 `st_trend_workbench`，独立网络 `st_trend_workbench_internal` 与数据卷 `st_trend_workbench_postgres_data`，与 `data_achieve_scrapy` 完全解耦）：
   - `db`：`postgres:16-alpine`，不映射宿主机端口，`pg_isready` 健康检查；
-  - `migrate`：复用 api 镜像执行 `alembic upgrade head`（当前 head `202612220074`），依赖 db healthy；
-  - `api`：`APP_ENV=production`、`AUTH_COOKIE_SECURE`、`JWT_SECRET`、`DATABASE_URL`、`COLLECTION_NETWORK_MODE` 与四个只读归档目录环境变量（`VOC_SPEC_DIR` / `VOC_ARTIFACTS_DIR` / `INSIGHT_VIRAL_DIR` / `INSIGHT_REPORTS_DIR`），对应 `:ro` 挂载，`/api/health` 健康检查；
-  - `trend-workbench`：注入 `API_INTERNAL_URL=http://api:8000`、`JWT_SECRET`，端口映射 `${TREND_WORKBENCH_BIND_IP:-127.0.0.1}:${TREND_WORKBENCH_PORT:-13302}:3002`（生产 `.env` 设 `172.20.0.1:13302` 仅供网关桥接访问）；
+  - `migrate`：复用 api 镜像执行 `alembic upgrade head`（当前 head `202612230075`），依赖 db healthy；
+  - `api`：`APP_ENV=production`、`AUTH_COOKIE_SECURE`、`JWT_SECRET`、`DATABASE_URL`、`COLLECTION_NETWORK_MODE`、Phase 2 显式透传变量（`TOPIC_RADAR_PROVIDER`、`TIKHUB_API_KEY`、`TIKHUB_BASE_URL`、`EXA_API_KEY`、`MONID_API_KEY`、`MONID_BASE_URL`、`COLLECTION_HTTP_PROXY_URL`、`TIKHUB_DAILY_CALL_LIMIT`、`EXA_DAILY_CALL_LIMIT`、`MONID_DAILY_CALL_LIMIT`、`MONID_MAX_COST_PER_CALL_USD`、`MONID_DAILY_BUDGET_USD`，全部带安全默认值）与四个只读归档目录环境变量（`VOC_SPEC_DIR` / `VOC_ARTIFACTS_DIR` / `INSIGHT_VIRAL_DIR` / `INSIGHT_REPORTS_DIR`），对应 `:ro` 挂载，`/api/health` 健康检查；
+  - `trend-workbench`：注入 `API_INTERNAL_URL=http://api:8000`、`JWT_SECRET`、`COLLECTION_NETWORK_MODE`（与后端模式同步用于前端展示），端口映射 `${TREND_WORKBENCH_BIND_IP:-127.0.0.1}:${TREND_WORKBENCH_PORT:-13302}:3002`（生产 `.env` 设 `172.20.0.1:13302` 仅供网关桥接访问）；
   - 环境变量模板：`configs/deploy/trend-workbench/.env.prod.example`；网关反代片段：`configs/deploy/trend-workbench/nginx-geo.luteos.com.conf`。
 - **历史 Compose 覆盖文件**（腾讯云生产 A/B 的 `data_achieve_scrapy` 栈内挂载，仅供既有栈兼容）：`configs/deploy/scrapy/docker-compose.trend-workbench.yml` 在不修改既有 `docker-compose.yml` 的前提下：
   - 追加 `trend-workbench` 服务（`context: ../../..`, `dockerfile: apps/trend-workbench/Dockerfile`，`scrapy_internal` 网络），显式注入 `JWT_SECRET`（来自 `SCRAPY_JWT_SECRET`）、`API_INTERNAL_URL: http://api:8000`、`COLLECTION_NETWORK_MODE: offline` 与三个归档目录环境变量；
@@ -327,7 +362,7 @@ VERIFY_ADMIN_PASSWORD="<admin-password>" \
 node scripts/verify-prod-geo.mjs
 ```
 
-覆盖项：TLS 证书链与主机名匹配、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、11 个前端视图 `200`、`/api/health` schema、232 条话题雷达数据与 6 国×8 品类矩阵、`.xlsx` 导出 15 列表头与 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）、`voc/summary`（423 条 canonical / `g7_status=BLOCKED` / 12 条 FC）、`virals/summary`（288 条视频）、简报与 Markdown 导出、双身份草稿、`sources/registry`（`network_mode=offline`、4/90 离线采集器、环境变量仅布尔态）以及登出 `204` 清 Cookie。
+覆盖项：TLS 证书链与主机名匹配、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、11 个前端视图 `200`、`/api/health` schema（自适应 offline `202612220074` / restricted `202612230075`）、232+ 条话题雷达数据与 6 国×8 品类矩阵、`.xlsx` 导出 15 列表头与 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）、`voc/summary`（423 条 canonical / `g7_status=BLOCKED` / 12 条 FC）、`virals/summary`（288 条视频）、简报与 Markdown 导出、双身份草稿、`sources/registry`（offline 4/90 离线采集器；restricted 校验 `phase2_live_engines` 三引擎就绪、`schema_head=202612230075` 与零密钥泄漏，并核验存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条）以及登出 `204` 清 Cookie。
 
 ### 8.5 本地开发启动
 

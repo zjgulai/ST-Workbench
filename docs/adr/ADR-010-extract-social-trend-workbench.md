@@ -26,7 +26,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 1. **Monorepo 与前端基线**
    - 根目录 `package.json` 使用 `pnpm@9.15.4`；`pnpm-workspace.yaml` 当前仅声明 `apps/web` 与 `apps/scraper-console`。
    - 现有三个应用：
-     - `apps/api`：FastAPI 后端（端口 `8000`），`main.py` 挂载 46 处 `include_router`，共 43 个路由模块、约 250+ 端点；Alembic 最新迁移为 `202612220074_trend_workbench_briefs_and_drafts`（单 head，历史共 74 个迁移）。
+     - `apps/api`：FastAPI 后端（端口 `8000`），`main.py` 挂载 46 处 `include_router`，共 43 个路由模块、约 250+ 端点；截至 Phase 2 投产最新 Alembic 迁移为 `202612230075_phase2_live_quota_ledger_and_provenance`（基于 `202612220074` 的单 head，历史共 75 个迁移）。
      - `apps/web`：Next.js `^15.0.0` + React `^19.0.0` + Tailwind v4 + **Vitest `^2.1.0`**，端口 `3000`，生产挂 `/insight`（有 `NEXT_PUBLIC_MOCK_API` 开关）。
      - `apps/scraper-console`：Next.js `16.3.0`（App Router，`output: "standalone"`）+ React `19.2.8` + TypeScript `^5` + Tailwind CSS `^4`（`@tailwindcss/postcss`）+ `@tanstack/react-query ^5.101.4` + `zod ^4.4.3` + `lucide-react ^1.31.0`，端口 `3001`；**单测为 `node --test "src/**/*.test.ts"`**，E2E 为 `@playwright/test 1.60.0`（无 Vitest）。
    - **鉴权与 Cookie 真实协议**：
@@ -45,7 +45,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
      - `GUARDED_HTTP_COLLECTORS`（4）：`generic_web`、`public_feed`、`ecommerce_product_page`、`ecommerce_product_discovery`（需服务端 `COLLECTION_HTTP_GRANTS` 单域名白名单 + 非离线网络模式）。
      - `PROVIDER_API_COLLECTORS`（29）：`apify_actor`、`tikhub_social`、`github_*`、`anysearch`、`exa_*`、`hackernews_*`、`npm/pypi/crates/rubygems/go/packagist/nuget/pubdev` 等（需密钥且仅 `restricted` 网络模式放行）。
      - `UNSUPPORTED_COLLECTORS`（53）：含 `twscrape_*`、`firecrawl_*`、`jina_reader`、`mediacrawler`、`playwright_browser`、`browser_use_task`、OSINT 系列等，受控出口禁止执行（`assert_collector_allowed` 直接抛 `CollectionPolicyDenied`）。
-   - **关键事实**：`topic_radar_service.py:_run_collection_query` 当前硬编码 `"provider": "offline"`，且 `topic_providers.py` 仅注册了 `OfflineTopicDataProvider`（确定性离线夹具），未接入实网 Provider。
+   - **关键事实（Phase 1 基线）**：`topic_radar_service.py:_run_collection_query` 在 Phase 1 硬编码 `"provider": "offline"`，且 `topic_providers.py` 仅注册了 `OfflineTopicDataProvider`（确定性离线夹具）；**Phase 2 已在保持 90 采集器与目录锁不变的前提下新增 `tikhub` / `monid` / `live_hybrid` Provider 与动态选路（见 §7）**。
    - **官方 API 边界**：`social_api/youtube/` 与 `social_api/reddit/` 仅有 preflight / quota / fixture 契约；`DisabledYouTubeTransportFactory` 与 `AsyncPrawTransportFactory(live_client_enabled=False)` 结构性禁用 live 执行；工程纪律明确**不新增独立官方 Reddit/YouTube collector**。
    - `platform_packages/status.py` 已实现 6 态 `availability`（`verified / config-gated / degraded / empty / untested / disabled`）与 `evidence_freshness`（`fresh / stale`，TTL 14 天），证据提取自 `label=[test] <endpoint_type>` 的 quick-collect 运行。
 
@@ -84,7 +84,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 
 1. **100% 沿用现有 PostgreSQL 模型与迁移链**：
    - 不新建平行核心业务表取代 `topic_radar_profiles`、`topic_radar_items`、`projects`、`sources`、`collection_tasks`、`task_runs`、`raw_records`、`insight_reports`、`insight_report_contents`。
-   - **禁止修改既有迁移链与并行开 head**（当前 head 为 `202612220074`，遵循 ADR-007 D1 单 head 纪律）。Wave 1 与 Wave 2 零数据库迁移；若后续 Wave 3+ 确需持久化「选题简报 / 多身份草稿 / 产品档案扩展」业务态表，须另立新编号迁移并保持单 head，且不与采集事实表耦合。
+   - **禁止修改既有迁移链与并行开 head**（当前 head 为 `202612230075`，遵循 ADR-007 D1 单 head 纪律）。早期 Wave 1 零数据库迁移；Phase 2 通过单一线性迁移 `202612230075_phase2_live_quota_ledger_and_provenance` 持久化实网账本与溯源字段，不破坏既有表结构与 16 处迁移 head 守卫。
 2. **100% 沿用 Collector 抽象层与 `provider_call=false`**：
    - 所有采集必须经 `BaseCollector` / `COLLECTOR_REGISTRY` / `outbound_policy` / `quick_collect` 链路；前端和聚合路由永不直接请求 TikHub/Apify/YouTube/Reddit。
    - 严守「不新增独立官方 Reddit/YouTube collector」约束。
@@ -230,3 +230,15 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 2. 脚手架锁定 Next.js App Router + React 19 + TypeScript + Tailwind v4 + `@tanstack/react-query` + `lucide-react` + `zod`，默认端口 `3002`；
 3. 移植并自测 HS256 JWT 验签中间件（复用 `access_token` / `JWT_SECRET`），登录默认跳 `/overview`；
 4. 按 `docs/design/DESIGN-social-trend-workbench.md` 落地基础 Tokens、`AppShell`（240px/64px + 唯一 `<h1>` + 页脚铁律）、`<InlineMetricSummary>`（7 要素）、D10 十态与 `A2`/`A6`/`DT-8`/`#129` 校验。
+
+---
+
+## 7. Phase 2 实网投产架构补充（Wave P2-2 / P2-3）
+
+- **数据库迁移与溯源字段**：单一线性迁移 `202612230075_phase2_live_quota_ledger_and_provenance`（基于 `202612220074`）新建 `trend_provider_usage_ledger` 账本表，并为 `topic_radar_items` 增加 `data_origin`（默认 `offline_fixture`）、`volume_caliber_note`、`sample_posts`（默认 `[]`）；全部字段向后兼容，16 处迁移 head pin 守卫统一至 `202612230075`。
+- **三引擎混合采集**：`collectors/topic_providers.py` 注册 `tikhub` / `monid` / `live_hybrid`，`services/topic_radar_service.py` 按 `TOPIC_RADAR_PROVIDER` 与 `COLLECTION_NETWORK_MODE` 动态选路，离线或密钥缺失强制回退 `offline`。IG 合并 Monid `everyinfra /instagram/hashtag_search` 全网帖子量与 TikHub 样本互动；TikTok 从 `cha_list` / `text_extra` / `challenges` 宽容提取挑战 ID 并调 `fetch_hashtag_detail`，失败回退 Monid `mrscraper /tiktok/hashtag`，无挑战总量时按样本窗口把有效样本数写入 `publish_count`；YouTube 解析多语种 `viewCountText` 并汇总 Top-N 样本播放量。所有缺失全网总量场景主声量置 0 并在 `volume_caliber_note` 标注口径，绝不把样本条数伪造为全网总量。
+- **Exa 母语语境语义拓词**：`POST /api/topic-radar/profiles/{profile_id}/exa-expand` 以档案五维母语词根构造原生查询（绝不翻译成中文），调用 Exa `/search`（`numResults <= 8` + `highlights`）并解析 `costDollars` 记账，产出带来源 URL/域名证据的母语 Hashtag 与短语，支持勾选或 `auto_collect` 送入话题雷达。
+- **持久化配额与美元硬熔断**：`services/live_quota_ledger.py` 在每次 TikHub / Exa / Monid 外呼前校验出站策略与当日 UTC 账本累计调用次数/成本；`TIKHUB_DAILY_CALL_LIMIT=200`、`EXA_DAILY_CALL_LIMIT=100`、`MONID_DAILY_CALL_LIMIT=50`、`MONID_MAX_COST_PER_CALL_USD=0.05`、`MONID_DAILY_BUDGET_USD=1.00` 任一触顶即阻断并返回结构化 HTTP `429 daily_quota_reached`，前端映射至 D10 `quota_reached`（`已达今日上限`）；调用无论成败均落账。`POST /api/trend-workbench/sources/probe-balances` 提供 5 分钟缓存的 TikHub / Monid 余额探针，`/sources` 展示三引擎账本、余额与状态胶囊且响应零密钥泄漏。
+- **生产 Compose 显式透传**：`configs/deploy/trend-workbench/docker-compose.prod.yml` 的 `api.environment` 显式映射 `TOPIC_RADAR_PROVIDER`、`TIKHUB_API_KEY`、`TIKHUB_BASE_URL`、`EXA_API_KEY`、`MONID_API_KEY`、`MONID_BASE_URL`、`COLLECTION_HTTP_PROXY_URL`、`TIKHUB_DAILY_CALL_LIMIT`、`EXA_DAILY_CALL_LIMIT`、`MONID_DAILY_CALL_LIMIT`、`MONID_MAX_COST_PER_CALL_USD`、`MONID_DAILY_BUDGET_USD`（安全默认值），`trend-workbench` 同步接收 `COLLECTION_NETWORK_MODE`；`SCHEDULER_ENABLED=false` 保持自动全刷关闭。生产密钥仅由部署机 `.env`（`0600`）注入，不落 Git、日志与签收报告。
+- **投产变更 SOP**：先对 `st_trend_workbench_db` 执行 `pg_dump -Fc` 备份至 `/opt/st-trend-workbench/backups/`（`0600`），按 release SHA 目录切换 `/opt/st-trend-workbench/current` 软链，`docker compose ... build api trend-workbench` → `run --rm --no-deps api alembic upgrade head`（确认 `202612230075`）→ `up -d api trend-workbench` 等待双容器 healthy 与 `http://172.20.0.1:13302/api/health` 返回 `schema_head=202612230075`；严禁触碰 `ai_video_nginx`（`172.20.0.1:13302` 保持不变）及同服其余存量容器。
+- **公网验收**：`scripts/verify-prod-geo.mjs` 自适应 offline / restricted：restricted 下断言 `schema_head === "202612230075"`、`phase2_live_engines` 三引擎就绪且响应零密钥泄漏、存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条；同时用 Playwright 真浏览器验收 `/sources`、`/topic-radar` 15 列抽屉实网样本净化展示与 `/profiles` Exa 入口。

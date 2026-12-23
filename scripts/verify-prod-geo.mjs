@@ -22,7 +22,9 @@ const BASE_URL = (process.env.VERIFY_BASE_URL || "https://geo.luteos.com").repla
 const ADMIN_EMAIL = process.env.VERIFY_ADMIN_EMAIL || "";
 const ADMIN_PASSWORD = process.env.VERIFY_ADMIN_PASSWORD || "";
 
-const EXPECTED_SCHEMA_HEAD = "202612220074";
+const EXPECTED_LEGACY_SCHEMA_HEAD = "202612220074";
+const EXPECTED_PHASE2_SCHEMA_HEAD = "202612230075";
+const EXPECTED_SCHEMA_HEAD = EXPECTED_PHASE2_SCHEMA_HEAD;
 const EXPECTED_TOPIC_COUNT = 232;
 const EXPECTED_VOC_CANONICAL_RECORDS = 423;
 const EXPECTED_VOC_FORBIDDEN_CONCLUSIONS = 12;
@@ -70,6 +72,8 @@ const PROTECTED_ROUTES = [
 ];
 
 const results = [];
+let observedSchemaHead = "";
+let observedNetworkMode = "";
 
 function record(name, pass, detail = "") {
   results.push({ name, pass, detail });
@@ -239,6 +243,62 @@ function verifyEnvHygiene(payload) {
   );
 }
 
+const PHASE2_ENGINE_ALLOWED_FIELDS = new Set([
+  "provider",
+  "label",
+  "key_configured",
+  "used_calls",
+  "daily_call_limit",
+  "cost_usd",
+  "daily_budget_usd",
+  "max_cost_per_call_usd",
+  "state",
+  "state_label",
+  "balance_available",
+  "balance_usd",
+  "balance_held_usd",
+  "balance_checked_at",
+  "probe_state",
+]);
+
+function verifyPhase2Hygiene(payload) {
+  const offenders = [];
+  const forbiddenSecretKey = /^(?:exa_api_key|tikhub_api_key|monid_api_key|api_key|apikey|secret|jwt_secret|postgres_password|authorization|bearer|access_token|refresh_token)$/i;
+  const visit = (node, path) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => visit(item, `${path}[${idx}]`));
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (forbiddenSecretKey.test(key) && typeof value === "string" && value.length > 0) {
+        offenders.push(`${path}.${key}: plaintext secret field`);
+      }
+      if (key === "key_configured" && typeof value !== "boolean") {
+        offenders.push(`${path}.${key}: only boolean key_configured is allowed`);
+      }
+      visit(value, `${path}.${key}`);
+    }
+  };
+  visit(payload, "$");
+
+  const phase2 = payload?.phase2_live_engines;
+  assert(phase2 && typeof phase2 === "object", "phase2_live_engines missing");
+  assert(Array.isArray(phase2.engines), "phase2_live_engines.engines missing");
+  for (const [idx, engine] of phase2.engines.entries()) {
+    assert(engine && typeof engine === "object", `phase2 engine[${idx}] invalid`);
+    for (const field of Object.keys(engine)) {
+      if (!PHASE2_ENGINE_ALLOWED_FIELDS.has(field)) {
+        offenders.push(`$.phase2_live_engines.engines[${idx}].${field}: unexpected field`);
+      }
+    }
+  }
+  assert(
+    offenders.length === 0,
+    `phase2_live_engines must not leak secrets: ${offenders.slice(0, 5).join("; ")}`,
+  );
+}
+
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
     process.stderr.write(
@@ -324,14 +384,15 @@ async function main() {
     });
   }
 
-  await check("GET /api/health -> schema_head 202612220074", async () => {
+  await check("GET /api/health -> schema_head 自适应校验", async () => {
     const res = await fetch(`${BASE_URL}/api/health`, { headers: { Cookie: cookieHeader } });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();
     const schema = data.schema_head ?? data.schema ?? "";
+    observedSchemaHead = schema;
     assert(
-      schema === EXPECTED_SCHEMA_HEAD,
-      `expected schema_head=${EXPECTED_SCHEMA_HEAD}, got ${schema}`,
+      schema === EXPECTED_LEGACY_SCHEMA_HEAD || schema === EXPECTED_PHASE2_SCHEMA_HEAD,
+      `expected schema_head in [${EXPECTED_LEGACY_SCHEMA_HEAD}, ${EXPECTED_PHASE2_SCHEMA_HEAD}], got ${schema}`,
     );
     return `schema_head=${schema}`;
   });
@@ -347,13 +408,16 @@ async function main() {
     return `${items.length} items`;
   });
 
-  await check("GET /api/topic-radar/analytics/summary -> total 232 + EU matrix", async () => {
+  await check("GET /api/topic-radar/analytics/summary -> total 232+ + EU matrix", async () => {
     const res = await fetch(`${BASE_URL}/api/topic-radar/analytics/summary`, {
       headers: { Cookie: cookieHeader },
     });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();
-    assert(data.total === EXPECTED_TOPIC_COUNT, `expected total=${EXPECTED_TOPIC_COUNT}, got ${data.total}`);
+    assert(
+      data.total >= EXPECTED_TOPIC_COUNT,
+      `expected total>=${EXPECTED_TOPIC_COUNT}, got ${data.total}`,
+    );
     const matrix = data.country_category_matrix;
     assert(matrix && typeof matrix === "object", "country_category_matrix missing");
     const countries = Array.isArray(matrix.countries) ? matrix.countries : [];
@@ -481,14 +545,19 @@ async function main() {
     return `drafts=${items.length}`;
   });
 
-  await check("GET /api/trend-workbench/sources/registry -> offline 4/90 + env boolean-only", async () => {
+  await check("GET /api/trend-workbench/sources/registry -> offline/restricted 自适应门禁", async () => {
     const res = await fetch(`${BASE_URL}/api/trend-workbench/sources/registry`, {
       headers: { Cookie: cookieHeader },
     });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();
     const gate = data.runtime_gate || {};
-    assert(gate.network_mode === "offline", `expected network_mode=offline, got ${gate.network_mode}`);
+    const networkMode = gate.network_mode;
+    observedNetworkMode = networkMode;
+    assert(
+      networkMode === "offline" || networkMode === "restricted",
+      `expected network_mode=offline|restricted, got ${networkMode}`,
+    );
     assert(
       gate.total_collectors === EXPECTED_TOTAL_COLLECTORS,
       `expected total_collectors=${EXPECTED_TOTAL_COLLECTORS}, got ${gate.total_collectors}`,
@@ -498,13 +567,9 @@ async function main() {
       `expected offline_collectors_count=${EXPECTED_OFFLINE_COLLECTORS}, got ${gate.offline_collectors_count}`,
     );
     assert(
-      gate.allowed_collectors_count === EXPECTED_OFFLINE_COLLECTORS,
-      `expected allowed_collectors_count=${EXPECTED_OFFLINE_COLLECTORS}, got ${gate.allowed_collectors_count}`,
-    );
-    assert(
       gate.policy_blocked_collectors_count ===
-        EXPECTED_TOTAL_COLLECTORS - EXPECTED_OFFLINE_COLLECTORS,
-      `expected policy_blocked_collectors_count=${EXPECTED_TOTAL_COLLECTORS - EXPECTED_OFFLINE_COLLECTORS}, got ${gate.policy_blocked_collectors_count}`,
+        gate.total_collectors - gate.allowed_collectors_count,
+      `policy_blocked_collectors_count mismatch: allowed=${gate.allowed_collectors_count}, blocked=${gate.policy_blocked_collectors_count}, total=${gate.total_collectors}`,
     );
     assert(
       gate.snapshot_volumes_ready_count === 2 && gate.snapshot_volumes_total_count === 2,
@@ -518,7 +583,82 @@ async function main() {
       `offline_deterministic_collectors metric mismatch: ${JSON.stringify(metric && { n: metric.numerator, d: metric.denominator })}`,
     );
     verifyEnvHygiene(data);
-    return `network_mode=${gate.network_mode}, offline=${gate.offline_collectors_count}/${gate.total_collectors}, snapshots=2/2, env_var_statuses boolean-only`;
+    verifyPhase2Hygiene(data);
+
+    const phase2 = data.phase2_live_engines;
+    const engines = Array.isArray(phase2.engines) ? phase2.engines : [];
+    const engineMap = new Map(engines.map((entry) => [entry.provider, entry]));
+    assert(
+      ["tikhub", "exa", "monid"].every((provider) => engineMap.has(provider)),
+      `phase2_live_engines missing providers: ${engines.map((e) => e.provider).join(",")}`,
+    );
+
+    if (networkMode === "restricted") {
+      assert(
+        observedSchemaHead === EXPECTED_PHASE2_SCHEMA_HEAD,
+        `restricted mode requires schema_head=${EXPECTED_PHASE2_SCHEMA_HEAD}, got ${observedSchemaHead}`,
+      );
+      assert(
+        gate.allowed_collectors_count >= EXPECTED_OFFLINE_COLLECTORS,
+        `restricted allowed_collectors_count too low: ${gate.allowed_collectors_count}`,
+      );
+      assert(
+        phase2.active_topic_provider !== "offline",
+        `restricted mode requires active_topic_provider != offline, got ${phase2.active_topic_provider}`,
+      );
+      for (const provider of ["tikhub", "exa", "monid"]) {
+        const engine = engineMap.get(provider);
+        assert(
+          engine.key_configured === true,
+          `restricted mode requires ${provider} key_configured=true`,
+        );
+        assert(
+          engine.state !== "unconfigured" && engine.state !== "offline_blocked",
+          `restricted mode requires ${provider} ready, got state=${engine.state}`,
+        );
+      }
+      return `network_mode=restricted, schema_head=${observedSchemaHead}, active_provider=${phase2.active_topic_provider}, allowed=${gate.allowed_collectors_count}/${gate.total_collectors}, engines=tikhub/exa/monid ready, env_var_statuses boolean-only, zero secret leak`;
+    }
+
+    assert(
+      observedSchemaHead === EXPECTED_LEGACY_SCHEMA_HEAD ||
+        observedSchemaHead === EXPECTED_PHASE2_SCHEMA_HEAD,
+      `offline mode schema_head mismatch: ${observedSchemaHead}`,
+    );
+    assert(
+      gate.allowed_collectors_count === EXPECTED_OFFLINE_COLLECTORS,
+      `expected allowed_collectors_count=${EXPECTED_OFFLINE_COLLECTORS}, got ${gate.allowed_collectors_count}`,
+    );
+    return `network_mode=${gate.network_mode}, offline=${gate.offline_collectors_count}/${gate.total_collectors}, snapshots=2/2, env_var_statuses boolean-only, phase2_live_engines zero secret leak`;
+  });
+
+  await check("GET /api/topic-radar/items -> restricted 实网母婴词条含非空 sample_posts", async () => {
+    if (observedNetworkMode !== "restricted") {
+      return "offline mode skipped (no live_* items required)";
+    }
+    const res = await fetch(`${BASE_URL}/api/topic-radar/items?limit=500`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const data = await res.json();
+    const items = Array.isArray(data) ? data : data.items || [];
+    const liveMotherBaby = items.filter((item) => {
+      const origin = String(item.data_origin || "");
+      const posts = Array.isArray(item.sample_posts) ? item.sample_posts : [];
+      return (
+        origin.startsWith("live_") &&
+        item.category_line === "mother_baby" &&
+        posts.length > 0 &&
+        posts.some((post) => post && typeof post === "object" && (post.title || post.id))
+      );
+    });
+    assert(
+      liveMotherBaby.length > 0,
+      "restricted mode requires at least one mother_baby item with data_origin=live_* and non-empty sample_posts",
+    );
+    const origins = [...new Set(liveMotherBaby.map((item) => item.data_origin))].join("/");
+    const sampleTotal = liveMotherBaby.reduce((sum, item) => sum + item.sample_posts.length, 0);
+    return `live mother_baby items=${liveMotherBaby.length}, origins=${origins}, sample_posts=${sampleTotal}`;
   });
 
   await check("POST /api/auth/logout -> 204 with Secure Max-Age=0 cookie", async () => {

@@ -857,3 +857,182 @@ async def test_tiktok_monid_mrscraper_fallback_uses_tag_and_summary(
     assert seed.raw_metrics["publish_count"] == 4_321
     assert len(seed.sample_posts) == 2
     assert seed.sample_posts[1]["view_count"] == 500
+
+
+@pytest.mark.asyncio
+async def test_tiktok_text_extra_hashtag_id_with_diacritic_fuzzy_match(
+    db_bundle: tuple[AsyncSession, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, workspace_id = db_bundle
+    _configure_restricted(monkeypatch, monid_key=None)
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/v1/tiktok/app/v3/fetch_video_search_result":
+            assert request.url.params["region"] == "PL"
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "data": {
+                        "search_item_list": [
+                            {
+                                "aweme_info": {
+                                    "aweme_id": "7101",
+                                    "desc": "Karmienie piersią #KarmieniePiersią",
+                                    "create_time": 1735000000,
+                                    "author": {"unique_id": "mama_pl"},
+                                    "statistics": {
+                                        "digg_count": 42,
+                                        "comment_count": 3,
+                                        "play_count": 1200,
+                                        "share_count": 4,
+                                    },
+                                    "text_extra": [
+                                        {
+                                            "hashtag_name": "Karmienie Piersią",
+                                            "hashtag_id": "cid_pl_99",
+                                        }
+                                    ],
+                                }
+                            }
+                        ]
+                    },
+                },
+            )
+        if request.url.path == "/api/v1/tiktok/app/v3/fetch_hashtag_detail":
+            assert request.url.params["ch_id"] == "cid_pl_99"
+            assert request.url.params["region"] == "PL"
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "data": {
+                        "ch_info": {
+                            "cid": "cid_pl_99",
+                            "view_count": 888_888,
+                            "use_count": 777,
+                        }
+                    },
+                },
+            )
+        raise AssertionError(request.url.path)
+
+    query = TopicSearchQuery(
+        platform="tiktok",
+        keyword="#KarmieniePiersia",
+        locale="pl-PL",
+        category_line="mother_baby",
+        word_type="audience",
+        max_results=5,
+        snapshot_version=0,
+        top_n=5,
+    )
+    with (
+        override_live_http_transport(httpx.MockTransport(handler)),
+        live_ledger_context(session, workspace_id),
+    ):
+        candidates = await TikHubTopicDataProvider().search(query)
+
+    assert seen_paths == [
+        "/api/v1/tiktok/app/v3/fetch_video_search_result",
+        "/api/v1/tiktok/app/v3/fetch_hashtag_detail",
+    ]
+    seed = candidates[0]
+    assert seed.data_origin == "live_tikhub"
+    assert seed.volume_caliber_note == "全网挑战总量 (TikHub hashtag_detail)"
+    assert seed.raw_metrics["view_count"] == 888_888
+    assert seed.raw_metrics["publish_count"] == 777
+    assert len(seed.sample_posts) == 1
+
+
+@pytest.mark.asyncio
+async def test_tiktok_challenges_fallback_and_sample_window_publish_count(
+    db_bundle: tuple[AsyncSession, uuid.UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session, workspace_id = db_bundle
+    _configure_restricted(monkeypatch, monid_key=None)
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/v1/tiktok/app/v3/fetch_video_search_result":
+            assert request.url.params["region"] == "DE"
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "data": {
+                        "search_item_list": [
+                            {
+                                "aweme_info": {
+                                    "aweme_id": "7201",
+                                    "desc": "#stillenmama #Milchpumpe",
+                                    "author": {"unique_id": "mama_de"},
+                                    "statistics": {
+                                        "digg_count": 30,
+                                        "comment_count": 2,
+                                        "play_count": 2100,
+                                        "share_count": 1,
+                                    },
+                                    "challenges": [
+                                        {
+                                            "challenge_name": "Stillen Mama",
+                                            "id": "cid_de_1",
+                                        }
+                                    ],
+                                }
+                            },
+                            {
+                                "aweme_info": {
+                                    "aweme_id": "7202",
+                                    "desc": "#stillenmama Alltag",
+                                    "author": {"unique_id": "papa_de"},
+                                    "statistics": {
+                                        "digg_count": 20,
+                                        "comment_count": 1,
+                                        "play_count": 900,
+                                        "share_count": 2,
+                                    },
+                                }
+                            },
+                        ]
+                    },
+                },
+            )
+        if request.url.path == "/api/v1/tiktok/app/v3/fetch_hashtag_detail":
+            assert request.url.params["ch_id"] == "cid_de_1"
+            assert request.url.params["region"] == "DE"
+            return httpx.Response(503, json={"code": 503})
+        raise AssertionError(request.url.path)
+
+    query = TopicSearchQuery(
+        platform="tiktok",
+        keyword="#StillenMama",
+        locale="de-DE",
+        category_line="mother_baby",
+        word_type="audience",
+        max_results=5,
+        snapshot_version=0,
+        top_n=5,
+    )
+    with (
+        override_live_http_transport(httpx.MockTransport(handler)),
+        live_ledger_context(session, workspace_id),
+    ):
+        candidates = await TikHubTopicDataProvider().search(query)
+
+    assert seen_paths == [
+        "/api/v1/tiktok/app/v3/fetch_video_search_result",
+        "/api/v1/tiktok/app/v3/fetch_hashtag_detail",
+    ]
+    seed = candidates[0]
+    assert seed.raw_metrics["view_count"] == 3_000
+    assert seed.raw_metrics["publish_count"] == 2
+    assert seed.volume_caliber_note is not None
+    assert "样本窗口口径" in seed.volume_caliber_note
+    assert len(seed.sample_posts) == 2
+    assert seed.sample_posts[0]["view_count"] == 2_100
