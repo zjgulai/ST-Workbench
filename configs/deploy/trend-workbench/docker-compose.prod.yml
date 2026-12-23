@@ -1,0 +1,118 @@
+name: st_trend_workbench
+
+services:
+  db:
+    container_name: st_trend_workbench_db
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-data_intel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-data_intel}
+    volumes:
+      - st_trend_workbench_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-data_intel} -d ${POSTGRES_DB:-data_intel}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - st_trend_workbench_internal
+
+  migrate:
+    container_name: st_trend_workbench_migrate
+    image: trend_workbench_api:latest
+    build:
+      context: ../../../apps/api
+      args:
+        INSTALL_PLAYWRIGHT: "false"
+        INSTALL_OSINT: "false"
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-data_intel}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-data_intel}
+    command: ["alembic", "upgrade", "head"]
+    networks:
+      - st_trend_workbench_internal
+
+  api:
+    container_name: st_trend_workbench_api
+    image: trend_workbench_api:latest
+    build:
+      context: ../../../apps/api
+      args:
+        INSTALL_PLAYWRIGHT: "false"
+        INSTALL_OSINT: "false"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["https://geo.luteos.com"]}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-data_intel}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-data_intel}
+      COLLECTION_NETWORK_MODE: ${COLLECTION_NETWORK_MODE:-offline}
+      DATASET_EXPORT_DIR: /tmp/dataset-exports
+      RUN_WORKER_ENABLED: "true"
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-false}
+      SEED_DEMO_EMAIL: ${SEED_DEMO_EMAIL:-topic-radar-demo@example.com}
+      SEED_DEMO_PASSWORD: ${SEED_DEMO_PASSWORD:-}
+      SEED_FORCE_RESET_PASSWORD: ${SEED_FORCE_RESET_PASSWORD:-false}
+      VOC_SPEC_DIR: /app/readonly-snapshots/voc_pipeline/spec
+      VOC_ARTIFACTS_DIR: /app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2
+      INSIGHT_VIRAL_DIR: /app/readonly-snapshots/insight_pipeline/tiktok_viral
+      INSIGHT_REPORTS_DIR: /app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31
+    volumes:
+      - ../../../voc_pipeline/spec:/app/readonly-snapshots/voc_pipeline/spec:ro
+      - ../../../voc_pipeline/artifacts/run-20261029-v2:/app/readonly-snapshots/voc_pipeline/artifacts/run-20261029-v2:ro
+      - ../../../insight_pipeline/tiktok_viral:/app/readonly-snapshots/insight_pipeline/tiktok_viral:ro
+      - ../../../tools/insight-reports/tiktok-viral-topic/2026-10-31:/app/readonly-snapshots/insight-reports/tiktok-viral-topic/2026-10-31:ro
+    healthcheck:
+      # 镜像内无 curl；用 Python 标准库探活 /api/health。
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - st_trend_workbench_internal
+
+  trend-workbench:
+    container_name: st_trend_workbench_web
+    image: trend_workbench_web:latest
+    build:
+      context: ../../..
+      dockerfile: apps/trend-workbench/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      COLLECTION_NETWORK_MODE: ${COLLECTION_NETWORK_MODE:-offline}
+    ports:
+      - "${TREND_WORKBENCH_BIND_IP:-127.0.0.1}:${TREND_WORKBENCH_PORT:-13302}:3002"
+    networks:
+      - st_trend_workbench_internal
+
+volumes:
+  st_trend_workbench_postgres_data:
+    name: st_trend_workbench_postgres_data
+
+networks:
+  st_trend_workbench_internal:
+    name: st_trend_workbench_internal
+    driver: bridge
