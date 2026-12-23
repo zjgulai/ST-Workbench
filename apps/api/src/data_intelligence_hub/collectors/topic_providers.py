@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from data_intelligence_hub.services.topic_radar_metrics import (
@@ -52,6 +52,7 @@ class TopicSearchQuery:
     word_type: str
     max_results: int = 8
     snapshot_version: int = 0
+    top_n: int = 20
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,9 @@ class TopicCandidate:
     raw_metrics: dict[str, Any]
     rank: int
     is_seed_keyword: bool
+    data_origin: str = "offline_fixture"
+    volume_caliber_note: str | None = None
+    sample_posts: list[dict[str, Any]] = field(default_factory=list)
 
 
 class TopicDataProvider(Protocol):
@@ -576,3 +580,48 @@ def get_topic_provider(name: str) -> TopicDataProvider:
     if factory is None:
         raise TopicProviderNotFoundError(f"unknown topic provider: {name}")
     return factory()
+
+
+def _build_tikhub_provider() -> TopicDataProvider:
+    from data_intelligence_hub.collectors.live_topic_providers import (
+        TikHubTopicDataProvider,
+    )
+
+    return TikHubTopicDataProvider()
+
+
+def _build_monid_provider() -> TopicDataProvider:
+    from data_intelligence_hub.collectors.live_topic_providers import (
+        MonidTopicDataProvider,
+    )
+
+    return MonidTopicDataProvider()
+
+
+def _build_live_hybrid_provider() -> TopicDataProvider:
+    from data_intelligence_hub.collectors.live_topic_providers import (
+        LiveHybridTopicDataProvider,
+    )
+
+    return LiveHybridTopicDataProvider()
+
+
+_PROVIDER_FACTORIES.setdefault("tikhub", _build_tikhub_provider)
+_PROVIDER_FACTORIES.setdefault("monid", _build_monid_provider)
+_PROVIDER_FACTORIES.setdefault("live_hybrid", _build_live_hybrid_provider)
+
+_LIVE_PROVIDER_CLASSES = frozenset(
+    {
+        "LiveHybridTopicDataProvider",
+        "MonidTopicDataProvider",
+        "TikHubTopicDataProvider",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LIVE_PROVIDER_CLASSES:
+        from data_intelligence_hub.collectors import live_topic_providers
+
+        return getattr(live_topic_providers, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

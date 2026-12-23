@@ -435,6 +435,25 @@ SOURCE_TYPE_PROFILE_EXPLORATION: Final[str] = "profile_exploration"
 SOURCE_TYPE_DIRECT_INPUT: Final[str] = "direct_input"
 SOURCE_TYPE_MANUAL: Final[str] = "manual"
 SOURCE_TYPE_IMPORT: Final[str] = "import"
+DATA_ORIGIN_OFFLINE_FIXTURE: Final[str] = "offline_fixture"
+DATA_ORIGIN_LIVE_HYBRID: Final[str] = "live_hybrid"
+DATA_ORIGIN_LIVE_TIKHUB: Final[str] = "live_tikhub"
+DATA_ORIGIN_LIVE_MONID: Final[str] = "live_monid"
+DATA_ORIGIN_MANUAL_IMPORT: Final[str] = "manual_import"
+DATA_ORIGINS: Final[tuple[str, ...]] = (
+    DATA_ORIGIN_OFFLINE_FIXTURE,
+    DATA_ORIGIN_LIVE_HYBRID,
+    DATA_ORIGIN_LIVE_TIKHUB,
+    DATA_ORIGIN_LIVE_MONID,
+    DATA_ORIGIN_MANUAL_IMPORT,
+)
+DATA_ORIGIN_LABELS: Final[dict[str, str]] = {
+    DATA_ORIGIN_OFFLINE_FIXTURE: "离线种子",
+    DATA_ORIGIN_LIVE_HYBRID: "实网 · 混合校验",
+    DATA_ORIGIN_LIVE_TIKHUB: "实网 · TikHub",
+    DATA_ORIGIN_LIVE_MONID: "实网 · Monid",
+    DATA_ORIGIN_MANUAL_IMPORT: "手工沉淀",
+}
 SOURCE_TYPES: Final[tuple[str, ...]] = (
     SOURCE_TYPE_PROFILE_EXPLORATION,
     SOURCE_TYPE_DIRECT_INPUT,

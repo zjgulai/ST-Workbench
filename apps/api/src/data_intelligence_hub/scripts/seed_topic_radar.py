@@ -44,6 +44,7 @@ from data_intelligence_hub.services.topic_radar_service import (
     submit_profile_exploration,
 )
 from data_intelligence_hub.topic_radar_constants import (
+    DATA_ORIGIN_OFFLINE_FIXTURE,
     SOURCE_TYPE_MANUAL,
     platform_default_stat_caliber,
     tag_type_to_word_type,
@@ -1760,6 +1761,9 @@ async def _upsert_curated_hashtag(
             marketing_channels=list(spec.get("marketing_channels", [])),
             owner_name=spec.get("owner_name"),
             previous_primary_volume=None,
+            data_origin=DATA_ORIGIN_OFFLINE_FIXTURE,
+            volume_caliber_note=None,
+            sample_posts=[],
         )
         session.add(item)
         await session.flush()
@@ -1795,6 +1799,9 @@ async def _upsert_curated_hashtag(
         if platform == "facebook"
         else ("success" if last_collected is not None else "imported")
     )
+    existing.data_origin = DATA_ORIGIN_OFFLINE_FIXTURE
+    existing.volume_caliber_note = None
+    existing.sample_posts = []
     await session.flush()
     return existing, False
 

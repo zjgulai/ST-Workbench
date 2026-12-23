@@ -9,6 +9,7 @@ from typing import Annotated, Any, NoReturn
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from data_intelligence_hub.api.deps import AuthContextDep, SessionDep
+from data_intelligence_hub.core.config import get_settings
 from data_intelligence_hub.schemas.trend_workbench import (
     BriefApproveRequest,
     BriefCreateRequest,
@@ -17,6 +18,13 @@ from data_intelligence_hub.schemas.trend_workbench import (
     DraftLockRequest,
     DraftRegenerateRequest,
     DraftUpdateRequest,
+)
+from data_intelligence_hub.services.live_quota_ledger import (
+    build_phase2_live_engines,
+)
+from data_intelligence_hub.services.source_balance_probe import (
+    cached_balances,
+    probe_source_balances,
 )
 from data_intelligence_hub.services.trend_workbench_service import (
     TrendWorkbenchConflictError,
@@ -458,15 +466,38 @@ async def get_trend_workbench_overview(
 
 @router.get("/sources/registry")
 async def get_trend_workbench_sources_registry(
+    session: SessionDep,
     context: AuthContextDep,
 ) -> dict[str, Any]:
-    return ensure_evidence_boundary(build_sources_registry())
+    del context
+    settings = get_settings()
+    phase2 = await build_phase2_live_engines(
+        session,
+        settings=settings,
+        balances=cached_balances(settings),
+    )
+    return ensure_evidence_boundary(
+        build_sources_registry(settings, phase2_live_engines=phase2)
+    )
+
+
+@router.post("/sources/probe-balances")
+async def probe_trend_workbench_source_balances(
+    session: SessionDep,
+    context: AuthContextDep,
+) -> dict[str, Any]:
+    return await probe_source_balances(
+        session,
+        context.workspace,
+        settings=get_settings(),
+    )
 
 
 @router.get("/sources/export")
 async def export_trend_workbench_sources_registry(
     context: AuthContextDep,
 ) -> Response:
+    del context
     payload = build_sources_export()
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),

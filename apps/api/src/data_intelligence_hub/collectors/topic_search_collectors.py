@@ -99,6 +99,14 @@ class _BaseTopicSearchCollector(BaseCollector):
         if not isinstance(provider_name, str) or not provider_name.strip():
             raise CollectorError("provider must be a non-empty string")
 
+        top_n = self.config.get("top_n", 20)
+        if (
+            isinstance(top_n, bool)
+            or not isinstance(top_n, int)
+            or not 1 <= top_n <= 200
+        ):
+            raise CollectorError("top_n must be an integer between 1 and 200")
+
         return {
             "platform": self.platform,
             "keyword": keyword,
@@ -108,6 +116,7 @@ class _BaseTopicSearchCollector(BaseCollector):
             "max_results": max_results,
             "snapshot_version": snapshot_version,
             "provider": provider_name.strip(),
+            "top_n": top_n,
         }
 
     async def test(self) -> CollectorTestResult:
@@ -141,6 +150,7 @@ class _BaseTopicSearchCollector(BaseCollector):
             word_type=config["word_type"],
             max_results=config["max_results"],
             snapshot_version=config["snapshot_version"],
+            top_n=config["top_n"],
         )
         try:
             candidates = await provider.search(query)
@@ -165,6 +175,9 @@ class _BaseTopicSearchCollector(BaseCollector):
                 "rank": candidate.rank,
                 "snapshot_version": config["snapshot_version"],
                 "max_results": config["max_results"],
+                "data_origin": candidate.data_origin,
+                "volume_caliber_note": candidate.volume_caliber_note,
+                "sample_posts": list(candidate.sample_posts),
                 "primary_metric": {
                     "field": spec["primary"]["field"],
                     "value": metrics.primary_volume,

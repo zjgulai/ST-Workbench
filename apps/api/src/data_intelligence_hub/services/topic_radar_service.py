@@ -33,6 +33,15 @@ from data_intelligence_hub.repositories.projects import get_project
 from data_intelligence_hub.repositories.raw_records import list_raw_records
 from data_intelligence_hub.services.collector_catalog import validate_collector_config
 from data_intelligence_hub.services.exceptions import CollectorConfigError
+from data_intelligence_hub.services.live_quota_ledger import (
+    PROVIDER_MONID,
+    PROVIDER_TIKHUB,
+    ProviderQuotaExceededError,
+    check_provider_quota,
+    live_ledger_context,
+    provider_key_configured,
+    resolve_active_topic_provider,
+)
 from data_intelligence_hub.services.quick_collect_service import (
     QuickCollectOutcome,
     QuickCollectRequest,
@@ -65,6 +74,12 @@ from data_intelligence_hub.topic_radar_constants import (
     CATEGORY_LINES,
     COUNTRY_CODES,
     COUNTRY_LOCALE_MAP,
+    DATA_ORIGIN_LIVE_HYBRID,
+    DATA_ORIGIN_LIVE_MONID,
+    DATA_ORIGIN_LIVE_TIKHUB,
+    DATA_ORIGIN_MANUAL_IMPORT,
+    DATA_ORIGIN_OFFLINE_FIXTURE,
+    DATA_ORIGINS,
     DEFAULT_TOP_N,
     HEAT_TRENDS,
     LOCALE_TO_COUNTRY_MAP,
@@ -122,6 +137,29 @@ class TopicRadarValidationError(TopicRadarError):
 
 class TopicRadarNotFoundError(TopicRadarError):
     """资源不存在或不属于当前工作区。"""
+
+
+class TopicRadarQuotaExceededError(TopicRadarError):
+    """实网引擎当日调用次数或美元预算达到硬熔断上限。"""
+
+    def __init__(
+        self,
+        provider: str,
+        message: str,
+        *,
+        code: str = "daily_quota_reached",
+    ) -> None:
+        self.provider = provider
+        self.message = message
+        self.code = code
+        super().__init__(message)
+
+    def to_detail(self) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "provider": self.provider,
+            "message": self.message,
+        }
 
 
 def _aware(value: datetime) -> datetime:
@@ -233,6 +271,70 @@ def _validate_status(status: str) -> str:
             f"status must be one of {', '.join(TOPIC_STATUSES)}"
         )
     return status
+
+
+def _validate_data_origin(data_origin: str) -> str:
+    if data_origin not in DATA_ORIGINS:
+        raise TopicRadarValidationError(
+            f"data_origin must be one of {', '.join(DATA_ORIGINS)}"
+        )
+    return data_origin
+
+
+def _sanitize_sample_posts(raw: Any) -> list[dict[str, Any]]:
+    """后端二次去敏并收窄实网样本结构，最多保留 20 条。"""
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+
+    def text(value: Any, limit: int) -> str:
+        if value is None:
+            return ""
+        normalized = unicodedata.normalize("NFC", str(value))
+        normalized = " ".join(normalized.split())
+        return normalized[:limit]
+
+    def count(value: Any) -> int:
+        if isinstance(value, bool) or value is None:
+            return 0
+        if isinstance(value, (int, float)):
+            return max(0, int(round(float(value))))
+        try:
+            return max(0, int(float(str(value).strip().replace(",", ""))))
+        except ValueError:
+            return 0
+
+    for entry in raw[:20]:
+        if not isinstance(entry, dict):
+            continue
+        co_raw = entry.get("co_hashtags")
+        co_hashtags: list[str] = []
+        if isinstance(co_raw, list):
+            for tag in co_raw:
+                cleaned_tag = text(tag, 80)
+                if cleaned_tag and cleaned_tag not in co_hashtags:
+                    co_hashtags.append(cleaned_tag)
+                if len(co_hashtags) >= 12:
+                    break
+        url = text(entry.get("url"), 500)
+        if url and not url.startswith(("http://", "https://")):
+            url = ""
+        published_raw = entry.get("published_at")
+        published_at = text(published_raw, 64) if published_raw else None
+        cleaned.append(
+            {
+                "id": text(entry.get("id"), 120),
+                "title": text(entry.get("title"), 400),
+                "author": text(entry.get("author"), 120),
+                "url": url,
+                "like_count": count(entry.get("like_count")),
+                "comment_count": count(entry.get("comment_count")),
+                "view_count": count(entry.get("view_count")),
+                "published_at": published_at or None,
+                "co_hashtags": co_hashtags,
+            }
+        )
+    return cleaned
 
 
 def _clean_term(value: str, field_name: str = "term") -> str:
@@ -401,6 +503,7 @@ class TopicItemFilters:
     heat_trend: str | None = None
     source_type: str | None = None
     freshness_status: str | None = None
+    data_origin: str | None = None
     sort: str = "heat_desc"
     limit: int = DEFAULT_PAGE_LIMIT
     offset: int = 0
@@ -718,8 +821,11 @@ async def _run_collection_query(
     word_type: str,
     max_results: int,
     snapshot_version: int,
+    top_n: int = DEFAULT_TOP_N,
 ) -> tuple[QuickCollectOutcome, list[RawRecord]]:
     endpoint_type = PLATFORM_ENDPOINT_TYPES[platform]
+    settings = get_settings()
+    active_provider = resolve_active_topic_provider(settings)
     config: dict[str, Any] = {
         "keyword": keyword,
         "locale": locale,
@@ -727,7 +833,8 @@ async def _run_collection_query(
         "word_type": word_type,
         "max_results": max_results,
         "snapshot_version": snapshot_version,
-        "provider": "offline",
+        "top_n": max(1, min(200, int(top_n))),
+        "provider": active_provider,
     }
     try:
         validate_collector_config(endpoint_type, {**config, "endpoint_type": endpoint_type})
@@ -741,7 +848,42 @@ async def _run_collection_query(
         label=f"[topic-radar] {platform}:{keyword}"[:200],
     )
     try:
-        outcome = await run_quick_collect(session, request, workspace=workspace)
+        with live_ledger_context(session, workspace.id, operation="topic_search"):
+            if active_provider != "offline":
+                live_providers: list[str] = []
+                if active_provider in {"tikhub", "live_hybrid"} and (
+                    provider_key_configured(PROVIDER_TIKHUB, settings)
+                ):
+                    live_providers.append(PROVIDER_TIKHUB)
+                if active_provider in {"monid", "live_hybrid"} and (
+                    provider_key_configured(PROVIDER_MONID, settings)
+                ):
+                    live_providers.append(PROVIDER_MONID)
+                for provider in live_providers:
+                    await check_provider_quota(
+                        provider,
+                        session=session,
+                        settings=settings,
+                    )
+            outcome = await run_quick_collect(session, request, workspace=workspace)
+            if outcome.run.status == "failed":
+                quota_failure = next(
+                    (
+                        log
+                        for log in (outcome.run.logs or [])
+                        if log.get("error_code") == "daily_quota_reached"
+                    ),
+                    None,
+                )
+                if quota_failure is not None:
+                    raise TopicRadarQuotaExceededError(
+                        str(quota_failure.get("provider") or active_provider),
+                        outcome.run.error_message or "daily_quota_reached",
+                    )
+    except ProviderQuotaExceededError as exc:
+        raise TopicRadarQuotaExceededError(
+            exc.provider, exc.message, code=exc.code
+        ) from exc
     except Exception as exc:  # noqa: BLE001 - 统一映射为领域异常
         raise TopicRadarError(f"collection_failed: {exc}") from exc
 
@@ -754,13 +896,30 @@ async def _run_collection_query(
     return outcome, records
 
 
+@dataclass(frozen=True)
+class _ParsedTopicRecord:
+    keyword: str
+    normalized_key: str
+    category_line: str
+    word_type: str
+    platform: str
+    locale: str
+    snapshot_version: int
+    raw_metrics: dict[str, Any]
+    primary_volume: int
+    query_max_results: int
+    data_origin: str
+    volume_caliber_note: str | None
+    sample_posts: list[dict[str, Any]]
+
+
 def _record_content_to_item_fields(
     record: RawRecord,
     *,
     platform: str,
     locale: str,
-) -> tuple[str, str, str, str, str, str, int, dict[str, Any], int, int] | None:
-    """从 RawRecord 提取聚合话题所需字段。"""
+) -> _ParsedTopicRecord | None:
+    """从 RawRecord 提取聚合话题所需字段与实网溯源信息。"""
     if record.record_type != topic_record_type(platform):
         return None
     content = record.content
@@ -799,17 +958,33 @@ def _record_content_to_item_fields(
     ):
         max_results = 8
     metric_values = extract_platform_metrics(platform, raw_metrics)
-    return (
-        cleaned_keyword,
-        normalized_key,
-        category_line,
-        word_type,
-        platform,
-        content_locale,
-        snapshot_version,
-        metric_values.raw_metrics,
-        int(metric_values.primary_volume),
-        max_results,
+    raw_origin = content.get("data_origin")
+    data_origin = (
+        raw_origin
+        if isinstance(raw_origin, str) and raw_origin in DATA_ORIGINS
+        else DATA_ORIGIN_OFFLINE_FIXTURE
+    )
+    raw_note = content.get("volume_caliber_note")
+    volume_caliber_note = (
+        _clean_term(raw_note, "volume_caliber_note")[:500]
+        if isinstance(raw_note, str) and raw_note.strip()
+        else None
+    )
+    sample_posts = _sanitize_sample_posts(content.get("sample_posts"))
+    return _ParsedTopicRecord(
+        keyword=cleaned_keyword,
+        normalized_key=normalized_key,
+        category_line=category_line,
+        word_type=word_type,
+        platform=platform,
+        locale=content_locale,
+        snapshot_version=snapshot_version,
+        raw_metrics=metric_values.raw_metrics,
+        primary_volume=int(metric_values.primary_volume),
+        query_max_results=max_results,
+        data_origin=data_origin,
+        volume_caliber_note=volume_caliber_note,
+        sample_posts=sample_posts,
     )
 
 
@@ -931,18 +1106,15 @@ async def _upsert_item_from_record(
     if parsed is None:
         stats.skipped = 1
         return stats
-    (
-        keyword,
-        normalized_key,
-        category_line,
-        word_type,
-        platform,
-        locale,
-        snapshot_version,
-        raw_metrics,
-        _primary_volume,
-        query_max_results,
-    ) = parsed
+    keyword = parsed.keyword
+    normalized_key = parsed.normalized_key
+    category_line = parsed.category_line
+    word_type = parsed.word_type
+    platform = parsed.platform
+    locale = parsed.locale
+    snapshot_version = parsed.snapshot_version
+    raw_metrics = parsed.raw_metrics
+    query_max_results = parsed.query_max_results
     try:
         metrics = extract_platform_metrics(platform, raw_metrics)
     except TopicMetricError:
@@ -1009,6 +1181,9 @@ async def _upsert_item_from_record(
             marketing_channels=[],
             heat_trend="待观察",
             previous_primary_volume=None,
+            data_origin=parsed.data_origin,
+            volume_caliber_note=parsed.volume_caliber_note,
+            sample_posts=parsed.sample_posts,
         )
         _apply_business_meta(
             item,
@@ -1029,7 +1204,10 @@ async def _upsert_item_from_record(
     old_primary_volume = int(existing.primary_volume or 0)
     new_heat = float(metrics.heat_score)
     existing.heat_delta = round(new_heat - old_heat, 2)
-    if new_heat >= old_heat:
+    is_live_provenance = parsed.data_origin != DATA_ORIGIN_OFFLINE_FIXTURE
+    # 实网采集拥有真实样本/口径证据，必须覆盖旧离线种子的声量与口径，
+    # 避免旧离线主声量在 data_origin=live_* 后被误当成实网测量值展示。
+    if new_heat >= old_heat or is_live_provenance:
         existing.keyword = keyword
         existing.category_line = category_line
         existing.word_type = word_type
@@ -1041,6 +1219,8 @@ async def _upsert_item_from_record(
         existing.raw_metrics = metrics.raw_metrics
         existing.last_task_run_id = context.run_id
         existing.last_raw_record_id = record.id
+        if is_live_provenance:
+            existing.stat_caliber = platform_default_stat_caliber(platform)
         if existing.profile_id is None and context.profile_id is not None:
             existing.profile_id = context.profile_id
         if (
@@ -1058,6 +1238,9 @@ async def _upsert_item_from_record(
     )
     existing.query_max_results = max(1, min(30, query_max_results))
     existing.top_n = max(1, min(200, int(context.top_n)))
+    existing.data_origin = parsed.data_origin
+    existing.volume_caliber_note = parsed.volume_caliber_note
+    existing.sample_posts = parsed.sample_posts
     # 已存在词条重提时也必须回写 auto_update 配置（吸收 Quarry 缺陷修复）。
     existing.auto_update_enabled = auto_update_enabled
     if existing.auto_update_enabled and existing.status != "archived":
@@ -1184,6 +1367,9 @@ async def _upsert_manual_items(
                     else [],
                     owner_name=business.owner_name if business else None,
                     previous_primary_volume=None,
+                    data_origin=DATA_ORIGIN_MANUAL_IMPORT,
+                    volume_caliber_note=None,
+                    sample_posts=[],
                 )
                 session.add(item)
                 await session.flush()
@@ -1192,6 +1378,9 @@ async def _upsert_manual_items(
                 existing.auto_update_enabled = False
                 existing.next_scheduled_at = None
                 existing.top_n = max(1, min(200, int(top_n)))
+                existing.data_origin = DATA_ORIGIN_MANUAL_IMPORT
+                existing.volume_caliber_note = None
+                existing.sample_posts = []
                 _apply_business_meta(
                     existing,
                     business,
@@ -1342,6 +1531,7 @@ async def _submit_queries(
                 word_type=query.word_type,
                 max_results=max_results,
                 snapshot_version=0,
+                top_n=top_n,
             )
             context = _UpsertContext(
                 workspace_id=workspace.id,
@@ -1777,6 +1967,11 @@ def _build_item_statement(
     if filters.source_type is not None:
         statement = statement.where(
             TopicRadarItem.source_type == filters.source_type.strip()
+        )
+    if filters.data_origin is not None:
+        statement = statement.where(
+            TopicRadarItem.data_origin
+            == _validate_data_origin(filters.data_origin.strip())
         )
     if filters.freshness_status is not None:
         freshness = filters.freshness_status.strip().lower()
@@ -2234,6 +2429,7 @@ async def refresh_item(
         word_type=old_word_type,
         max_results=max(1, min(30, int(item.query_max_results))),
         snapshot_version=snapshot_version,
+        top_n=old_top_n,
     )
     context = _UpsertContext(
         workspace_id=workspace.id,
@@ -2704,6 +2900,9 @@ async def import_items(
                 marketing_channels=channels,
                 owner_name=owner_name,
                 previous_primary_volume=None,
+                data_origin=DATA_ORIGIN_MANUAL_IMPORT,
+                volume_caliber_note=None,
+                sample_posts=[],
             )
             session.add(item)
             await session.flush()
@@ -2737,6 +2936,12 @@ async def import_items(
                 )
             if owner_name:
                 existing.owner_name = owner_name
+            if existing.data_origin not in {
+                DATA_ORIGIN_LIVE_HYBRID,
+                DATA_ORIGIN_LIVE_TIKHUB,
+                DATA_ORIGIN_LIVE_MONID,
+            }:
+                existing.data_origin = DATA_ORIGIN_MANUAL_IMPORT
             if volume is not None:
                 if int(existing.primary_volume or 0) > 0 and volume != int(
                     existing.primary_volume
@@ -2789,6 +2994,9 @@ def _item_export_row(item: TopicRadarItem) -> dict[str, Any]:
         "normalized_key": item.normalized_key,
         "seed_keyword": item.seed_keyword,
         "source_type": item.source_type,
+        "data_origin": item.data_origin or DATA_ORIGIN_OFFLINE_FIXTURE,
+        "volume_caliber_note": item.volume_caliber_note,
+        "sample_posts": list(item.sample_posts or []),
         "status": item.status,
         "auto_update_enabled": bool(item.auto_update_enabled),
         "top_n": int(item.top_n),
@@ -2859,6 +3067,7 @@ async def export_items(
         heat_trend=filters.heat_trend,
         source_type=filters.source_type,
         freshness_status=filters.freshness_status,
+        data_origin=filters.data_origin,
         sort=filters.sort,
         limit=EXPORT_MAX_ROWS,
         offset=0,
@@ -2911,6 +3120,9 @@ async def export_items(
             "usage_priority": applied.usage_priority,
             "marketing_channel": applied.marketing_channel,
             "heat_trend": applied.heat_trend,
+            "source_type": applied.source_type,
+            "data_origin": applied.data_origin,
+            "freshness_status": applied.freshness_status,
         },
         "items": rows,
     }

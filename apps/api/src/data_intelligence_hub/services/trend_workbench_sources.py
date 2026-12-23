@@ -26,6 +26,9 @@ from data_intelligence_hub.collectors.registry import COLLECTOR_REGISTRY
 from data_intelligence_hub.collectors.tikhub_social import TIKHUB_ENDPOINT_MAP
 from data_intelligence_hub.core.config import Settings, get_settings
 from data_intelligence_hub.platform_packages.status import GROUP_REQUIREMENTS
+from data_intelligence_hub.services.live_quota_ledger import (
+    build_phase2_live_engines_sync,
+)
 from data_intelligence_hub.services.trend_workbench_boundary import (
     DataMode,
     build_evidence_boundary,
@@ -1171,10 +1174,16 @@ def _introspect_sources(
     *,
     now: datetime,
     env: Mapping[str, str] | None,
+    phase2_live_engines: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     env_map: Mapping[str, str] = os.environ if env is None else env
     generated_at = now.isoformat()
     network_mode: NetworkMode = settings.effective_collection_network_mode
+    resolved_phase2 = (
+        phase2_live_engines
+        if phase2_live_engines is not None
+        else build_phase2_live_engines_sync(settings, env=env_map)
+    )
 
     registered_ids = sorted(COLLECTOR_REGISTRY)
     kinds_by_id: dict[str, ExecutionKind] = {
@@ -1334,6 +1343,7 @@ def _introspect_sources(
         "evidence_boundary": evidence_boundary,
         "capability_groups": capability_groups,
         "decision_contract": _build_decision_contract(),
+        "phase2_live_engines": resolved_phase2,
     }
     return {
         "registry": registry,
@@ -1347,11 +1357,17 @@ def build_sources_registry(
     *,
     now: datetime | None = None,
     env: Mapping[str, str] | None = None,
+    phase2_live_engines: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """构建 GET /sources/registry 只读内省响应，支持注入设置与环境变量映射。"""
     resolved_settings = settings or get_settings()
     resolved_now = _normalize_now(now)
-    data = _introspect_sources(resolved_settings, now=resolved_now, env=env)
+    data = _introspect_sources(
+        resolved_settings,
+        now=resolved_now,
+        env=env,
+        phase2_live_engines=phase2_live_engines,
+    )
     registry: dict[str, Any] = data["registry"]
     return registry
 
@@ -1361,11 +1377,17 @@ def build_sources_export(
     *,
     now: datetime | None = None,
     env: Mapping[str, str] | None = None,
+    phase2_live_engines: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """构建 GET /sources/export 完整导出 JSON，不包含任何密钥或环境变量原值。"""
     resolved_settings = settings or get_settings()
     resolved_now = _normalize_now(now)
-    data = _introspect_sources(resolved_settings, now=resolved_now, env=env)
+    data = _introspect_sources(
+        resolved_settings,
+        now=resolved_now,
+        env=env,
+        phase2_live_engines=phase2_live_engines,
+    )
     registry = data["registry"]
     collectors = data["collectors"]
     snapshot_packages = data["snapshot_packages"]
@@ -1381,6 +1403,7 @@ def build_sources_export(
         "collectors": collectors,
         "snapshot_packages": snapshot_packages,
         "decision_contract": registry["decision_contract"],
+        "phase2_live_engines": registry["phase2_live_engines"],
         "summary_counts": {
             "registered_collectors": len(collectors),
             "snapshot_packages": len(snapshot_packages),

@@ -538,6 +538,9 @@ class TopicRadarItemResponse(BaseModel):
     freshness_status: str | None = None
     stale_hours: float | None = None
     manual_maintenance: bool = False
+    data_origin: str = "offline_fixture"
+    volume_caliber_note: str | None = None
+    sample_posts: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -547,6 +550,80 @@ class TopicRadarItemListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ExaExpandRequest(BaseModel):
+    num_results: int = Field(default=5, ge=1, le=8)
+    auto_collect: bool = False
+    selected_keywords: list[str] | None = None
+    platforms: list[str] | None = None
+    top_n: int = Field(default=20, ge=1, le=200)
+    max_results: int = Field(default=8, ge=1, le=30)
+    word_type: str = "product"
+
+    @field_validator("selected_keywords")
+    @classmethod
+    def _check_selected_keywords(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("selected_keywords must contain strings")
+            term = _clean_native_term(item)
+            if term.strip("#").strip() == "":
+                raise ValueError("keyword must not contain only '#' characters")
+            key = term.lower()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(term)
+        if not cleaned:
+            raise ValueError("selected_keywords must not be empty when provided")
+        return cleaned
+
+    @field_validator("platforms")
+    @classmethod
+    def _check_platforms(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _validate_platforms(value, allowed=AUTO_COLLECT_PLATFORMS)
+
+    @field_validator("word_type")
+    @classmethod
+    def _check_word_type(cls, value: str) -> str:
+        return _validate_word_type(value)
+
+
+class ExaExpandEvidence(BaseModel):
+    title: str
+    url: str
+    domain: str
+    snippet: str
+
+
+class ExaExpandCandidate(BaseModel):
+    keyword: str
+    kind: str
+    normalized_key: str
+    occurrences: int = 1
+    word_type: str = "product"
+    evidence: list[ExaExpandEvidence] = Field(default_factory=list)
+
+
+class ExaExpandResponse(BaseModel):
+    profile_id: uuid.UUID
+    locale: str
+    country_code: str
+    query: str
+    num_results_requested: int
+    results_count: int
+    cost_usd: float = 0.0
+    candidates: list[ExaExpandCandidate] = Field(default_factory=list)
+    sources: list[ExaExpandEvidence] = Field(default_factory=list)
+    auto_collect: bool = False
+    submitted_keywords: list[str] = Field(default_factory=list)
+    submission: SubmissionResponse | None = None
 
 
 class ItemUpdateRequest(BaseModel):

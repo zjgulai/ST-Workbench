@@ -169,6 +169,16 @@ class Settings(BaseSettings):
     demo_mode: bool | None = None
     collection_network_mode: Literal["offline", "restricted"] | None = None
     collection_http_grants: list[dict[str, Any]] = Field(default_factory=list)
+    # Phase 2 实网混合采集配置：默认 offline 安全关闭实网。
+    topic_radar_provider: Literal["offline", "live_hybrid", "tikhub", "monid"] = "offline"
+    monid_api_key: str | None = None
+    monid_base_url: str = "https://api.monid.ai"
+    collection_http_proxy_url: str | None = None
+    tikhub_daily_call_limit: int = Field(default=200, ge=1)
+    exa_daily_call_limit: int = Field(default=100, ge=1)
+    monid_daily_call_limit: int = Field(default=50, ge=1)
+    monid_max_cost_per_call_usd: float = Field(default=0.05, gt=0)
+    monid_daily_budget_usd: float = Field(default=1.00, gt=0)
     cors_origins: list[str] = [
         "http://localhost:3000",
         "http://localhost:3001",
@@ -180,6 +190,16 @@ class Settings(BaseSettings):
         if self.collection_network_mode is not None:
             return self.collection_network_mode
         return "restricted" if self.app_env == "production" else "offline"
+
+    @property
+    def effective_topic_radar_provider(self) -> str:
+        """网络模式为 offline 时强制锁定 offline，避免误触实网。"""
+        if self.effective_collection_network_mode == "offline":
+            return "offline"
+        configured = (self.topic_radar_provider or "offline").strip().lower()
+        if configured not in {"offline", "live_hybrid", "tikhub", "monid"}:
+            return "offline"
+        return configured
 
     @property
     def effective_demo_mode(self) -> bool:
@@ -242,6 +262,18 @@ class Settings(BaseSettings):
         """
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator(
+        "monid_api_key",
+        "collection_http_proxy_url",
+        mode="before",
+    )
+    @classmethod
+    def _blank_optional_string_is_unset(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
         return value
 
     @property

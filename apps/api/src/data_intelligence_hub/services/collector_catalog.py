@@ -1486,6 +1486,13 @@ def _validate_topic_search_config(config: dict[str, Any]) -> dict[str, Any]:
     provider = config.get("provider", "offline")
     if not isinstance(provider, str) or not provider.strip():
         raise CollectorConfigError
+    top_n = config.get("top_n", 20)
+    if (
+        isinstance(top_n, bool)
+        or not isinstance(top_n, int)
+        or not 1 <= top_n <= 200
+    ):
+        raise CollectorConfigError
     out: dict[str, Any] = {
         "keyword": keyword,
         "locale": locale,
@@ -1494,6 +1501,7 @@ def _validate_topic_search_config(config: dict[str, Any]) -> dict[str, Any]:
         "max_results": max_results,
         "snapshot_version": snapshot_version,
         "provider": provider.strip(),
+        "top_n": top_n,
     }
     _carry_timeout(config, out)
     return out

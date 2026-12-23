@@ -10,13 +10,14 @@ RawRecord、TaskRun、Source 等采集链路继续复用现有表，不复制。
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -24,6 +25,8 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -160,3 +163,59 @@ class TopicRadarItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     owner_name: Mapped[str | None] = mapped_column(String(100))
     previous_primary_volume: Mapped[int | None] = mapped_column(BigInteger)
+    # Phase 2 实网溯源字段：离线种子 / 实网混合 / 单引擎实网 / 手工沉淀。
+    data_origin: Mapped[str] = mapped_column(
+        String(30),
+        default="offline_fixture",
+        server_default="offline_fixture",
+        nullable=False,
+    )
+    volume_caliber_note: Mapped[str | None] = mapped_column(String(500))
+    sample_posts: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=text("'[]'"),
+        nullable=False,
+    )
+
+
+class TrendProviderUsageLedger(UUIDPrimaryKeyMixin, Base):
+    """实网外部调用配额与美元成本审计账本。"""
+
+    __tablename__ = "trend_provider_usage_ledger"
+    __table_args__ = (
+        Index(
+            "ix_trend_provider_usage_ledger_date_provider",
+            "usage_date",
+            "provider",
+        ),
+        Index(
+            "ix_trend_provider_usage_ledger_workspace_provider_date",
+            "workspace_id",
+            "provider",
+            "usage_date",
+        ),
+    )
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    operation: Mapped[str] = mapped_column(String(80), nullable=False)
+    platform: Mapped[str | None] = mapped_column(String(30))
+    endpoint: Mapped[str] = mapped_column(String(300), nullable=False)
+    usage_date: Mapped[date] = mapped_column(Date, nullable=False)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    succeeded: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    cost_usd: Mapped[float] = mapped_column(
+        Float, default=0.0, server_default=text("0"), nullable=False
+    )
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    error_code: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )

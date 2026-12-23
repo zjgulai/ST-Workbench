@@ -211,6 +211,11 @@ async def execute_collection_task(
         error_traceback = traceback.format_exc()
         failed_log = collector_log("collector_failed", error_message, level="error")
         failed_log["failure_reason"] = _collection_failure_reason(error_message)
+        quota_code = getattr(exc, "code", None)
+        quota_provider = getattr(exc, "provider", None)
+        if quota_code == "daily_quota_reached" and isinstance(quota_provider, str):
+            failed_log["error_code"] = quota_code
+            failed_log["provider"] = quota_provider
         if isinstance(exc, CollectionPolicyDenied):
             failed_log.update(
                 {

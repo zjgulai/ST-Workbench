@@ -26,6 +26,8 @@ from data_intelligence_hub.schemas.topic_radar import (
     BatchClassifyResponse,
     BatchStatusRequest,
     CollectionRunResponse,
+    ExaExpandRequest,
+    ExaExpandResponse,
     ExplorationThemesResponse,
     ImportResponse,
     ImportRowError,
@@ -42,6 +44,16 @@ from data_intelligence_hub.schemas.topic_radar import (
     TopicRadarItemListResponse,
     TopicRadarItemResponse,
 )
+from data_intelligence_hub.services.exa_topic_expand import (
+    ExaExpandUnavailableError,
+    ExaExpandUpstreamError,
+    exa_expand_disabled_message,
+    expand_profile_with_exa,
+)
+from data_intelligence_hub.services.live_quota_ledger import (
+    ProviderQuotaExceededError,
+    resolve_active_topic_provider,
+)
 from data_intelligence_hub.services.topic_radar_metrics import (
     format_hashtag_display,
 )
@@ -51,6 +63,7 @@ from data_intelligence_hub.services.topic_radar_service import (
     TopicItemFilters,
     TopicRadarError,
     TopicRadarNotFoundError,
+    TopicRadarQuotaExceededError,
     TopicRadarValidationError,
     batch_classify_items,
     batch_update_auto_update,
@@ -80,6 +93,8 @@ from data_intelligence_hub.topic_radar_constants import (
     COUNTRY_CODES,
     COUNTRY_LABELS,
     COUNTRY_LOCALE_MAP,
+    DATA_ORIGIN_LABELS,
+    DATA_ORIGINS,
     DEFAULT_TOP_N,
     HEAT_TRENDS,
     LOCALE_LABELS,
@@ -113,6 +128,21 @@ router = APIRouter(prefix="/api/topic-radar", tags=["topic-radar"])
 
 
 def _raise_domain_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, (TopicRadarQuotaExceededError, ProviderQuotaExceededError)):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=exc.to_detail(),
+        ) from exc
+    if isinstance(exc, ExaExpandUnavailableError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+    if isinstance(exc, ExaExpandUpstreamError):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
     if isinstance(exc, TopicRadarValidationError):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
@@ -200,6 +230,7 @@ def _parse_filters(
     heat_trend: str | None = None,
     source_type: str | None = None,
     freshness_status: str | None = None,
+    data_origin: str | None = None,
 ) -> TopicItemFilters:
     return TopicItemFilters(
         locale=locale or None,
@@ -220,6 +251,7 @@ def _parse_filters(
         heat_trend=heat_trend or None,
         source_type=source_type or None,
         freshness_status=freshness_status or None,
+        data_origin=data_origin or None,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -230,6 +262,7 @@ def _parse_filters(
 async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
     del context
     settings = get_settings()
+    exa_enabled, exa_hint = exa_expand_disabled_message(settings)
     return {
         "locales": [
             {"value": locale, "label": LOCALE_LABELS[locale]}
@@ -286,6 +319,15 @@ async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
         "standard_excel_columns": list(STANDARD_EXCEL_COLUMNS),
         "excel_sheet_name": STANDARD_EXCEL_SHEET_NAME,
         "network_mode": settings.collection_network_mode,
+        "effective_network_mode": settings.effective_collection_network_mode,
+        "active_topic_provider": resolve_active_topic_provider(settings),
+        "configured_topic_provider": settings.effective_topic_radar_provider,
+        "exa_expand_enabled": exa_enabled,
+        "exa_expand_hint": exa_hint,
+        "data_origins": [
+            {"value": origin, "label": DATA_ORIGIN_LABELS[origin]}
+            for origin in DATA_ORIGINS
+        ],
         "default_top_n": DEFAULT_TOP_N,
         "auto_update_interval_hours": AUTO_UPDATE_INTERVAL_HOURS,
     }
@@ -344,6 +386,65 @@ async def get_topic_radar_profile(
             status_code=status.HTTP_404_NOT_FOUND, detail="profile_not_found"
         )
     return ProfileResponse.model_validate(profile)
+
+
+@router.post(
+    "/profiles/{profile_id}/exa-expand",
+    response_model=ExaExpandResponse,
+)
+async def expand_topic_radar_profile_with_exa(
+    profile_id: uuid.UUID,
+    payload: ExaExpandRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> ExaExpandResponse:
+    profile = await get_profile(session, context.workspace.id, profile_id)
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="profile_not_found"
+        )
+    try:
+        outcome = await expand_profile_with_exa(
+            session,
+            context.workspace,
+            profile,
+            num_results=payload.num_results,
+            auto_collect=payload.auto_collect,
+            selected_keywords=payload.selected_keywords,
+            platforms=payload.platforms,
+            top_n=payload.top_n,
+            max_results=payload.max_results,
+            word_type=payload.word_type,
+        )
+    except (
+        TopicRadarError,
+        ProviderQuotaExceededError,
+        ExaExpandUnavailableError,
+        ExaExpandUpstreamError,
+    ) as exc:
+        _raise_domain_error(exc)
+    await session.commit()
+    submission_payload = (
+        _submission_response(outcome.submission).model_dump()
+        if outcome.submission is not None
+        else None
+    )
+    return ExaExpandResponse.model_validate(
+        {
+            "profile_id": outcome.profile_id,
+            "locale": outcome.locale,
+            "country_code": outcome.country_code,
+            "query": outcome.query,
+            "num_results_requested": outcome.num_results_requested,
+            "results_count": outcome.results_count,
+            "cost_usd": outcome.cost_usd,
+            "candidates": outcome.candidates,
+            "sources": outcome.sources,
+            "auto_collect": outcome.auto_collect,
+            "submitted_keywords": outcome.submitted_keywords,
+            "submission": submission_payload,
+        }
+    )
 
 
 @router.get(
@@ -507,6 +608,7 @@ async def list_topic_radar_items(
     heat_trend: Annotated[str | None, Query()] = None,
     source_type: Annotated[str | None, Query()] = None,
     freshness_status: Annotated[str | None, Query()] = None,
+    data_origin: Annotated[str | None, Query()] = None,
     sort: Annotated[str, Query()] = "heat_desc",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -530,6 +632,7 @@ async def list_topic_radar_items(
         heat_trend=heat_trend,
         source_type=source_type,
         freshness_status=freshness_status,
+        data_origin=data_origin,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -569,6 +672,7 @@ async def export_topic_radar_items(
     heat_trend: Annotated[str | None, Query()] = None,
     source_type: Annotated[str | None, Query()] = None,
     freshness_status: Annotated[str | None, Query()] = None,
+    data_origin: Annotated[str | None, Query()] = None,
     sort: Annotated[str, Query()] = "heat_desc",
 ) -> Response:
     filters = _parse_filters(
@@ -590,6 +694,7 @@ async def export_topic_radar_items(
         heat_trend=heat_trend,
         source_type=source_type,
         freshness_status=freshness_status,
+        data_origin=data_origin,
         sort=sort,
         limit=50,
         offset=0,

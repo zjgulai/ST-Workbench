@@ -157,6 +157,7 @@ from data_intelligence_hub.models.tool_catalog import ToolCatalogEntry
 from data_intelligence_hub.models.topic_radar import (
     TopicRadarItem,
     TopicRadarProfile,
+    TrendProviderUsageLedger,
 )
 from data_intelligence_hub.models.trend_workbench import (
     TrendContentBrief,
@@ -320,6 +321,7 @@ __all__ = [
     "ToolCatalogEntry",
     "TopicRadarItem",
     "TopicRadarProfile",
+    "TrendProviderUsageLedger",
     "TrendContentBrief",
     "TrendIdentityDraft",
     "User",
