@@ -15,7 +15,10 @@ description: 飞书项目 #7200328801《欧洲多平台多国家原生语言关�
 | **业务审批 / 产品 BP 评估** | 业务负责人（业务审批通过） / 产品 BP（BP 指派） / 价值评估方（价值评估通过：建议复用社媒 Agent 能力进行数据洞察） |
 | **方案负责人** | 项目方案负责人 |
 | **落地系统与工程载体** | `ST-Workbench` 数据底座（`apps/api`）+ 独立业务工作台 **起势 · 内容趋势观星台**（`apps/trend-workbench`） |
+| **文档真源状态** | ST-Workbench 仓库唯一真源正式版 v1.1（供直接导入/回填飞书项目 #7200328801「需求方案」节点） |
 | **文档版本与日期** | v1.1（2026-12-23，公开脱敏版；基于 v1.0 2026-12-22 更新 Phase 1 收官验收基线） |
+
+> 文档真源状态：ST-Workbench 仓库唯一真源正式版 v1.1（供直接导入/回填飞书项目 #7200328801「需求方案」节点）
 
 ---
 
@@ -111,7 +114,7 @@ description: 飞书项目 #7200328801《欧洲多平台多国家原生语言关�
 | **14** | **数据更新时间** | `last_collected_at` | Datetime | `YYYY-MM-DD HH:mm`（记录最近一次成功采集时间戳） | 采集器落库自动更新；从未采集过的导入词显示 `待首次刷新` |
 | **15** | **负责人** | `owner_name` | String | 国家/品类词表维护责任人姓名（如 `业务负责人`） | 支持批量认领指派；为空时显式展示 `未指派` |
 
-> **Excel 下拉数据验证核准（v1.1）**：后端 `topic_radar_constants.py` 的 `EXCEL_DROPDOWN_ENUMS` 真实定义 **7 条** `DataValidation` 规则，分别作用于 `D / E / F / G / H / K / L` 列（范围为 `<列>2:<列>500`，对应 15 列中的近期热度趋势、适用国家、社媒平台、话题量统计口径、标签类型、品牌/品类相关性、使用优先级）；导出 `.xlsx` 的 `sheet1.xml` 中为 `<dataValidations count="7">` 与 7 个 `<dataValidation>` 元素。此前误计为 8 条系将 `<dataValidations ...>` 容器标签也纳入子串计数所致，v1.1 以真实代码与导出 XML 为准修正为 7 条。
+> **Excel 下拉数据验证核准（v1.1）**：后端 `topic_radar_constants.py` 的 `EXCEL_DROPDOWN_ENUMS` 与实导文件精确对齐为 **7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）**（范围为 `<列>2:<列>500`，对应 15 列中的近期热度趋势、适用国家、社媒平台、话题量统计口径、标签类型、品牌/品类相关性、使用优先级）；导出 `.xlsx` 的 `sheet1.xml` 中为 `<dataValidations count="7">` 与 7 个 `<dataValidation>` 元素。此前误计为 8 条系将 `<dataValidations ...>` 容器标签也纳入子串计数所致，v1.1 以真实代码与实导文件 XML 为准修正为 7 条。
 
 ---
 
@@ -136,7 +139,7 @@ description: 飞书项目 #7200328801《欧洲多平台多国家原生语言关�
 
 | 阶段 | 核心交付物 | 验收通过标准（Definition of Done） |
 | :--- | :--- | :--- |
-| **Phase 1：数据底座与 15 列底表闭环** | PostgreSQL 15 列扩展迁移、6 国多语种 NFC 去重、`.xlsx` 标准导入与带下拉验证导出、动态直录与每日调度 API | 1. 导入业务《EU SNS Hashtag Mapping.xlsx》零报错，导出的 `.xlsx` 15 列顺序与 7 条 Excel 下拉列表（`D/E/F/G/H/K/L`）100% 一致；<br>2. 德语 `ß`、法语重音、波兰语特殊字符录入与去重零乱码、零误合并；<br>3. `P0/P1` 词条开启每日更新后，执行调度可准确刷新时间并推算 5 态热度趋势。 |
+| **Phase 1：数据底座与 15 列底表闭环** | PostgreSQL 15 列扩展迁移、6 国多语种 NFC 去重、`.xlsx` 标准导入与带下拉验证导出、动态直录与每日调度 API | 1. 导入业务《EU SNS Hashtag Mapping.xlsx》零报错，导出的 `.xlsx` 15 列顺序与 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）100% 一致；<br>2. 德语 `ß`、法语重音、波兰语特殊字符录入与去重零乱码、零误合并；<br>3. `P0/P1` 词条开启每日更新后，执行调度可准确刷新时间并推算 5 态热度趋势。 |
 | **Phase 2：起势工作台与多维分析台上线** | `apps/trend-workbench` 独立前端（话题雷达主底表、6 国×品类缺口矩阵、平台口径分位表、渠道选词包一键复制、母婴产品档案页） | 1. 支持按国家、平台、品类、11 类标签类型、P0-P3 优先级、6 大营销渠道毫秒级组合筛选；<br>2. 缺口矩阵准确标出空白国家×品类并可一键跳转档案挖掘；<br>3. 统计口径分位表严格按口径隔离，零跨口径错误加总。 |
 | **Phase 3：实网 Provider 接入与洞察联动** | 注册实网社媒采集 Provider（`IG / YT / TT` 配额账本治理）+ 串联选题简报与多身份草稿工作流 | 1. 数据源能力边界页真实反映实网配额、鲜度与异常告警；<br>2. 高热 `P0` 母婴标签可一键带入选题简报与双身份草稿，实现「选词 -> 洞察 -> 策源」全链路闭环。 |
 
@@ -147,7 +150,7 @@ description: 飞书项目 #7200328801《欧洲多平台多国家原生语言关�
 截至 2026-12-23，Phase 1 已通过独立隔离栈上线至公网 `https://geo.luteos.com` 并通过公网 HTTPS 全量验收：
 
 1. **数据与迁移**：Alembic 单链 head 升至 `202612220074`；幂等种子入库 **9 个欧洲母婴档案**、**232 条 15 列 Hashtag 词条**、**4 份选题简报**、**3 份双身份草稿**；VOC 归档含 **423 条 canonical records**、`g7_status=BLOCKED`（fail-closed）与 **12 条 forbidden conclusions**；爆款归档含 **288 条母婴视频**。
-2. **15 列标准底表与 7 条 `DataValidation`**：导出 `GET /api/topic-radar/items/export?format=xlsx` 返回 15 列表头完全对齐标准模板，`sheet1.xml` 恰含 7 条 `<dataValidation>`（`D/E/F/G/H/K/L`）。
+2. **15 列标准底表与 7 条下拉规则**：导出 `GET /api/topic-radar/items/export?format=xlsx` 返回 15 列表头完全对齐标准模板，`sheet1.xml` 恰含 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列），对应 7 个 `<dataValidation>` 元素。
 3. **`#129` 门禁彻底收口**：`apps/trend-workbench/src/middleware.ts` 对 `/dashboard` 与 `/dashboard/*` 在鉴权判断之前直接硬返回 `404 Not Found`（未登录与已登录一致），不再出现 `307 -> /login` 跳转。
 4. **数据源能力边界**：`/api/trend-workbench/sources/registry` 返回 `runtime_gate.network_mode=offline`、`offline_collectors_count=4`、`total_collectors=90`、`allowed_collectors_count=4`、`policy_blocked_collectors_count=86`、只读快照卷 `2/2` 就绪；环境变量状态仅输出 `{name, is_configured}` 布尔态，零明文密钥泄漏。
 5. **公网验收脚本**：仓库固化 `scripts/verify-prod-geo.mjs`，全部凭据仅从临时环境变量 `VERIFY_ADMIN_EMAIL` / `VERIFY_ADMIN_PASSWORD` 读取，零硬编码密码；覆盖 TLS、鉴权守卫、11 个前端视图、核心 API、`.xlsx` 与 `.md` 导出及登出会话销毁。

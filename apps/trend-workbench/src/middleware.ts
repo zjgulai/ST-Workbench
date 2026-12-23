@@ -3,6 +3,7 @@ import { verifyAccessToken } from "./lib/jwt";
 import {
   evaluateEarlyGuard,
   resolveAuthRedirect,
+  resolveLoginSanitizeRedirect,
 } from "./lib/auth-route";
 
 /**
@@ -41,6 +42,20 @@ export async function middleware(request: NextRequest) {
   const earlyGuard = evaluateEarlyGuard(pathname);
   if (earlyGuard) {
     return new NextResponse(earlyGuard.body, { status: earlyGuard.status });
+  }
+
+  // 纵深防御：若 /login 意外携带 password/passwd/secret 查询参数，
+  // 立即以 303 重定向至干净的 /login?next=...，防止敏感凭据驻留 URL/日志。
+  const sanitizeDecision = resolveLoginSanitizeRedirect(
+    pathname,
+    request.nextUrl.searchParams,
+    request.nextUrl.origin,
+  );
+  if (sanitizeDecision) {
+    return NextResponse.redirect(
+      new URL(sanitizeDecision.location, request.url),
+      sanitizeDecision.status,
+    );
   }
 
   const token = request.cookies.get("access_token")?.value;

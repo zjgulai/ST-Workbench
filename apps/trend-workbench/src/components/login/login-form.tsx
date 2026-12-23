@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert, Loader2, LogIn } from "lucide-react";
 import { login } from "@/lib/api/auth";
@@ -20,9 +20,17 @@ export function LoginForm({ nextParam }: LoginFormProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (!hydrated) {
+      return;
+    }
     setError(null);
 
     if (!email.trim() || !password) {
@@ -53,6 +61,10 @@ export function LoginForm({ nextParam }: LoginFormProps) {
 
   return (
     <form
+      method="post"
+      action="/login"
+      autoComplete="on"
+      data-hydrated={hydrated ? "true" : "false"}
       onSubmit={handleSubmit}
       noValidate
       className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-6 shadow-[var(--shadow-panel)]"
@@ -97,11 +109,15 @@ export function LoginForm({ nextParam }: LoginFormProps) {
         type="submit"
         variant="primary"
         size="md"
-        disabled={submitting}
+        disabled={submitting || !hydrated}
         className="mt-5 w-full"
       >
-        <Icon icon={submitting ? Loader2 : LogIn} size={15} className={submitting ? "animate-spin" : undefined} />
-        {submitting ? "登录中" : "登录"}
+        <Icon
+          icon={submitting || !hydrated ? Loader2 : LogIn}
+          size={15}
+          className={submitting || !hydrated ? "animate-spin" : undefined}
+        />
+        {submitting ? "登录中" : !hydrated ? "界面就绪中..." : "登录"}
       </Button>
     </form>
   );

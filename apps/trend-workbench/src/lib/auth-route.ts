@@ -3,6 +3,13 @@
  */
 const DEFAULT_AUTHENTICATED_ROUTE = "/overview";
 const LOGIN_ROUTE = "/login";
+const SENSITIVE_LOGIN_QUERY_KEYS = new Set(["password", "passwd", "secret"]);
+
+export type LoginSanitizeDecision = {
+  action: "redirect";
+  status: 303;
+  location: string;
+};
 
 export type AuthRedirectDecision =
   | { action: "next" }
@@ -31,6 +38,37 @@ export function evaluateEarlyGuard(pathname: string): HardNotFoundDecision | nul
     return null;
   }
   return { action: "not_found", status: 404, body: "Not Found" };
+}
+
+export function hasSensitiveLoginQuery(searchParams: URLSearchParams): boolean {
+  for (const key of searchParams.keys()) {
+    if (SENSITIVE_LOGIN_QUERY_KEYS.has(key.trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 纵深防御：/login 若意外携带 password / passwd / secret 查询参数，
+ * 立即剥离所有非白名单参数，仅保留经安全校验的 next（缺省回退 /overview），
+ * 由 middleware 以 303 重定向至干净登录 URL，防止脏 URL 驻留或经 Referer/日志泄漏。
+ */
+export function resolveLoginSanitizeRedirect(
+  pathname: string,
+  searchParams: URLSearchParams,
+  origin = "http://localhost:3002",
+): LoginSanitizeDecision | null {
+  const isLoginPage = pathname === LOGIN_ROUTE || pathname === `${LOGIN_ROUTE}/`;
+  if (!isLoginPage || !hasSensitiveLoginQuery(searchParams)) {
+    return null;
+  }
+  const safeNext = resolveSafeNextPath(searchParams.get("next"), origin);
+  return {
+    action: "redirect",
+    status: 303,
+    location: `${LOGIN_ROUTE}?next=${encodeURIComponent(safeNext)}`,
+  };
 }
 
 export function resolveAuthRedirect(

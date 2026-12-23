@@ -50,8 +50,8 @@ const EXPECTED_XLSX_COLUMNS = [
   "负责人",
 ];
 
-// topic_radar_excel.py 的 EXCEL_DROPDOWN_ENUMS 真实定义：
-// D/E/F/G/H/K/L 共 7 条 DataValidation 下拉规则。
+// topic_radar_excel.py 的 EXCEL_DROPDOWN_ENUMS 与实导文件核验：
+// 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）。
 const EXPECTED_DATA_VALIDATION_COLUMNS = ["D", "E", "F", "G", "H", "K", "L"];
 const EXPECTED_DATA_VALIDATION_COUNT = EXPECTED_DATA_VALIDATION_COLUMNS.length;
 
@@ -361,7 +361,7 @@ async function main() {
     return `total=${data.total}, countries=${countries.join("/")}`;
   });
 
-  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 DataValidation", async () => {
+  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）", async () => {
     const res = await fetch(`${BASE_URL}/api/topic-radar/items/export?format=xlsx`, {
       headers: { Cookie: cookieHeader },
     });
