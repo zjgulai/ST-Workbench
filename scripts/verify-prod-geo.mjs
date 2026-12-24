@@ -22,9 +22,7 @@ const BASE_URL = (process.env.VERIFY_BASE_URL || "https://geo.luteos.com").repla
 const ADMIN_EMAIL = process.env.VERIFY_ADMIN_EMAIL || "";
 const ADMIN_PASSWORD = process.env.VERIFY_ADMIN_PASSWORD || "";
 
-const EXPECTED_LEGACY_SCHEMA_HEAD = "202612220074";
-const EXPECTED_PHASE2_SCHEMA_HEAD = "202612230075";
-const EXPECTED_SCHEMA_HEAD = EXPECTED_PHASE2_SCHEMA_HEAD;
+const EXPECTED_SCHEMA_HEAD = "202612240076";
 const EXPECTED_TOPIC_COUNT = 232;
 const EXPECTED_VOC_CANONICAL_RECORDS = 423;
 const EXPECTED_VOC_FORBIDDEN_CONCLUSIONS = 12;
@@ -52,6 +50,50 @@ const EXPECTED_XLSX_COLUMNS = [
   "负责人",
 ];
 
+const EXPECTED_XLSX_COLUMNS_19 = [
+  ...EXPECTED_XLSX_COLUMNS,
+  "所属品线",
+  "功能/场景细分",
+  "英语翻译参考",
+  "来源SEO关键词",
+];
+
+const EXPECTED_PRODUCT_LINES = [
+  "吸奶器(P0)",
+  "喂养(P0)",
+  "婴幼儿(P0)",
+  "服纺(P1)",
+  "家纺与出行(P1)",
+];
+
+const EXPECTED_SUB_CATEGORIES = [
+  "吸奶器",
+  "乳房按摩仪",
+  "奶瓶清洗机",
+  "奶瓶消毒机",
+  "暖奶器",
+  "婴儿监视器",
+  "白噪音机",
+  "吸鼻器",
+  "哺乳内衣",
+  "吸奶器内衣",
+  "托腹带",
+  "瑜伽球",
+  "婴儿背带",
+  "孕妇枕",
+  "婴儿推车",
+];
+const EXPECTED_PRODUCT_LINE_MATRIX_CELLS = 35;
+
+const SEO_PARSE_SAMPLE_TSV = [
+  "国家\t品线\t细分品类\t功能/场景细分\t核心SEO词\t英语翻译参考",
+  "DE\t服纺(P1)\t服纺-托腹带\t孕期托腹\tpregnancy belly band\tSchwangerschaftsgürtel",
+  "UK\t服纺(P1)\t服纺-哺乳内衣\t无痕哺乳\tseamless nursing bra\tnursing bra",
+  "DE\t喂养(P0)\t喂养-奶瓶消毒机\t蒸汽消毒\tbaby bottle sterilizer\tFlaschensterilisator",
+  "UK\t吸奶器(P0)\t吸奶器-乳房按摩\t疏通按摩\tlactation massager\tlactation massager",
+  "FR\t婴幼儿(P0)\t婴幼儿-吸鼻器\t电动吸鼻\tbaby nasal aspirator\tmouche bébé",
+].join("\n");
+
 // topic_radar_excel.py 的 EXCEL_DROPDOWN_ENUMS 与实导文件核验：
 // 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）。
 const EXPECTED_DATA_VALIDATION_COLUMNS = ["D", "E", "F", "G", "H", "K", "L"];
@@ -70,13 +112,33 @@ const EXPECTED_ROUTE_H1 = {
 };
 const BANNED_OLD_UI_COPY = [
   "G7 定量情绪占比锁定为未测",
+  "G7",
   "离线夹具",
+  "冻结快照",
   "abi_migtest",
   "snapshot_only",
   "7 要素",
+  "7要素",
   "FC-01",
   "多身份草稿",
+  "多身份",
+  "双身份",
   "话题雷达",
+  "实网",
+  "离线",
+  "trend_content_briefs",
+  "trend_identity_drafts",
+  "topic_radar_items",
+  "canonical_records",
+  "forbidden_conclusions",
+  "metric_rows",
+  "normalized_key",
+  "last_collected_at",
+  "runtime_gate",
+  "provider=offline",
+  "COLLECTION_NETWORK_MODE",
+  "GET /api/",
+  "POST /api/",
 ];
 const VOC_TEMPLATE_BANNED_PHRASES = [
   "用户自述孕期腰腹重力承载压力",
@@ -239,6 +301,16 @@ function extractH1Text(html) {
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractVisibleText(html) {
+  return decodeXmlEntities(
+    html
+      .replace(/<[^>]*>/g, " ")
+      .replace(/<!--[\s\S]*?-->/g, " "),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -461,6 +533,48 @@ function verifyPhase2Hygiene(payload) {
   );
 }
 
+function assertXlsxColumnsAndValidations(buf, expectedColumns, expectedDvColumns) {
+  assert(buf.length > 1000, `xlsx payload too small: ${buf.length}`);
+  assert(buf[0] === 0x50 && buf[1] === 0x4b, "missing PK zip header");
+  const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
+  const decoded = decodeXmlEntities(sheet);
+
+  const headerCells = [
+    ...decoded.matchAll(/<c r="([A-Z]+)1"[^>]*>.*?<t[^>]*>(.*?)<\/t>/g),
+  ].map((m) => m[2]);
+  assert(
+    headerCells.length === expectedColumns.length,
+    `expected ${expectedColumns.length} header columns, got ${headerCells.length}`,
+  );
+  expectedColumns.forEach((column, idx) => {
+    assert(
+      headerCells[idx] === column,
+      `column ${idx + 1} expected ${column}, got ${headerCells[idx]}`,
+    );
+  });
+
+  const dvElements = sheet.match(/<dataValidation\b/g) || [];
+  const dvCountAttr = sheet.match(/<dataValidations\s+count="(\d+)"/);
+  assert(dvCountAttr, "dataValidations count attribute missing");
+  assert(
+    Number(dvCountAttr[1]) === expectedDvColumns.length,
+    `dataValidations count="${dvCountAttr[1]}" expected ${expectedDvColumns.length}`,
+  );
+  assert(
+    dvElements.length === expectedDvColumns.length,
+    `expected ${expectedDvColumns.length} <dataValidation> elements, got ${dvElements.length}`,
+  );
+  const sqrefs = [...sheet.matchAll(/<dataValidation\b[^>]*sqref="([^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  const columns = sqrefs.map((sqref) => sqref.replace(/2:.*$/, ""));
+  assert(
+    JSON.stringify(columns) === JSON.stringify(expectedDvColumns),
+    `expected DataValidation columns ${expectedDvColumns.join(",")}, got ${columns.join(",")}`,
+  );
+  return { columnCount: headerCells.length, dvCount: dvElements.length, columns };
+}
+
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
     process.stderr.write(
@@ -546,17 +660,60 @@ async function main() {
     });
   }
 
-  await check("GET /api/health -> schema_head 自适应校验", async () => {
+  await check("GET /api/health -> schema_head === 202612240076", async () => {
     const res = await fetch(`${BASE_URL}/api/health`, { headers: { Cookie: cookieHeader } });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();
     const schema = data.schema_head ?? data.schema ?? "";
     observedSchemaHead = schema;
     assert(
-      schema === EXPECTED_LEGACY_SCHEMA_HEAD || schema === EXPECTED_PHASE2_SCHEMA_HEAD,
-      `expected schema_head in [${EXPECTED_LEGACY_SCHEMA_HEAD}, ${EXPECTED_PHASE2_SCHEMA_HEAD}], got ${schema}`,
+      schema === EXPECTED_SCHEMA_HEAD,
+      `expected schema_head=${EXPECTED_SCHEMA_HEAD}, got ${schema}`,
     );
     return `schema_head=${schema}`;
+  });
+
+  await check("GET /api/topic-radar/meta -> 5 大品线 + 15 细分品类", async () => {
+    const res = await fetch(`${BASE_URL}/api/topic-radar/meta`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const meta = await res.json();
+    const productLines = Array.isArray(meta.product_lines) ? meta.product_lines : [];
+    const lineValues = productLines.map((entry) => String(entry?.value || ""));
+    assert(
+      JSON.stringify(lineValues) === JSON.stringify(EXPECTED_PRODUCT_LINES),
+      `expected product_lines ${EXPECTED_PRODUCT_LINES.join("/")}, got ${lineValues.join("/")}`,
+    );
+    const flattened = [];
+    for (const [idx, line] of productLines.entries()) {
+      const rawSubs = Array.isArray(line?.sub_categories)
+        ? line.sub_categories
+        : Array.isArray(line?.categories)
+          ? line.categories.map((cat) => (typeof cat === "string" ? cat : cat?.value))
+          : [];
+      const subs = rawSubs.map((sub) => String(sub || "")).filter(Boolean);
+      assert(subs.length > 0, `product_line[${idx}] missing sub_categories`);
+      flattened.push(...subs);
+    }
+    assert(
+      flattened.length === EXPECTED_SUB_CATEGORIES.length,
+      `expected ${EXPECTED_SUB_CATEGORIES.length} sub_categories, got ${flattened.length}`,
+    );
+    const sortedFlattened = [...flattened].sort();
+    const sortedExpected = [...EXPECTED_SUB_CATEGORIES].sort();
+    assert(
+      JSON.stringify(sortedFlattened) === JSON.stringify(sortedExpected),
+      `sub_categories mismatch: ${flattened.join("/")}`,
+    );
+    const explicitSubs = Array.isArray(meta.sub_categories)
+      ? meta.sub_categories.map((item) => String(item || "")).filter(Boolean)
+      : [];
+    assert(
+      explicitSubs.length === EXPECTED_SUB_CATEGORIES.length,
+      `meta.sub_categories expected ${EXPECTED_SUB_CATEGORIES.length}, got ${explicitSubs.length}`,
+    );
+    return `product_lines=${lineValues.length}, sub_categories=${flattened.length}`;
   });
 
   await check(
@@ -574,8 +731,9 @@ async function main() {
         assert(res.status === 200, `GET ${route} expected 200, got ${res.status}`);
         const html = await res.text();
         const visibleHtml = stripScriptsAndCollapsedDetails(html);
+        const visibleText = extractVisibleText(visibleHtml);
         for (const banned of BANNED_OLD_UI_COPY) {
-          if (visibleHtml.includes(banned)) {
+          if (visibleText.includes(banned)) {
             bannedHits.push(`${route}:${banned}`);
           }
         }
@@ -613,7 +771,7 @@ async function main() {
     return `${items.length} items`;
   });
 
-  await check("GET /api/topic-radar/analytics/summary -> total 232+ + EU matrix", async () => {
+  await check("GET /api/topic-radar/analytics/summary -> total 232+ + 35 格品线矩阵 + MC 分拣进度", async () => {
     const res = await fetch(`${BASE_URL}/api/topic-radar/analytics/summary`, {
       headers: { Cookie: cookieHeader },
     });
@@ -627,7 +785,113 @@ async function main() {
     assert(matrix && typeof matrix === "object", "country_category_matrix missing");
     const countries = Array.isArray(matrix.countries) ? matrix.countries : [];
     assert(countries.length >= 7, `expected >=7 matrix countries, got ${countries.length}`);
-    return `total=${data.total}, countries=${countries.join("/")}`;
+    const plMatrix = data.product_line_country_matrix;
+    assert(plMatrix && typeof plMatrix === "object", "product_line_country_matrix missing");
+    const plRows = Array.isArray(plMatrix.rows) ? plMatrix.rows : [];
+    const plCountries = Array.isArray(plMatrix.countries) ? plMatrix.countries : [];
+    const plCellCount = plRows.reduce(
+      (sum, row) => sum + (Array.isArray(row.cells) ? row.cells.length : 0),
+      0,
+    );
+    assert(
+      plMatrix.total_cells === EXPECTED_PRODUCT_LINE_MATRIX_CELLS,
+      `expected product_line_country_matrix.total_cells=${EXPECTED_PRODUCT_LINE_MATRIX_CELLS}, got ${plMatrix.total_cells}`,
+    );
+    assert(
+      plRows.length === plCountries.length && plRows.length >= 7,
+      `expected >=7 product-line matrix rows, got rows=${plRows.length}, countries=${plCountries.length}`,
+    );
+    assert(
+      plCellCount === EXPECTED_PRODUCT_LINE_MATRIX_CELLS,
+      `expected ${EXPECTED_PRODUCT_LINE_MATRIX_CELLS} product-line matrix cells, got ${plCellCount}`,
+    );
+    assert(
+      plRows.every((row) => Array.isArray(row.cells) && row.cells.length === EXPECTED_PRODUCT_LINES.length),
+      `each product-line matrix row must have ${EXPECTED_PRODUCT_LINES.length} cells`,
+    );
+    const matrixLines = Array.isArray(plMatrix.product_lines)
+      ? plMatrix.product_lines.map((line) => String(line?.value || ""))
+      : [];
+    assert(
+      JSON.stringify(matrixLines) === JSON.stringify(EXPECTED_PRODUCT_LINES),
+      `product_line_country_matrix.product_lines mismatch: ${matrixLines.join("/")}`,
+    );
+    const matrixSubCount = Array.isArray(plMatrix.product_lines)
+      ? plMatrix.product_lines.reduce(
+          (sum, line) => sum + (Array.isArray(line?.sub_categories) ? line.sub_categories.length : 0),
+          0,
+        )
+      : 0;
+    assert(
+      matrixSubCount === EXPECTED_SUB_CATEGORIES.length,
+      `product_line_country_matrix total sub_categories expected ${EXPECTED_SUB_CATEGORIES.length}, got ${matrixSubCount}`,
+    );
+    const mcProgress = data.mc_triage_progress;
+    assert(mcProgress && typeof mcProgress === "object", "mc_triage_progress missing");
+    const mcLines = Array.isArray(mcProgress.lines) ? mcProgress.lines : [];
+    const mcLineValues = mcLines.map((line) => String(line?.product_line || ""));
+    assert(
+      JSON.stringify(mcLineValues) === JSON.stringify(EXPECTED_PRODUCT_LINES),
+      `mc_triage_progress lines mismatch: ${mcLineValues.join("/")}`,
+    );
+    return `total=${data.total}, countries=${countries.join("/")}, pl_matrix=${plCellCount} cells (${plRows.length}x${EXPECTED_PRODUCT_LINES.length}), mc_triage=${mcLines.length} lines`;
+  });
+
+  await check("POST /api/topic-radar/seo-keywords/parse -> 200 飞书 TSV + 零配额消耗", async () => {
+    const readEngineUsage = async () => {
+      const res = await fetch(`${BASE_URL}/api/trend-workbench/sources/registry`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(res.status === 200, `sources/registry expected 200, got ${res.status}`);
+      const data = await res.json();
+      const engines = Array.isArray(data?.phase2_live_engines?.engines)
+        ? data.phase2_live_engines.engines
+        : [];
+      return Object.fromEntries(
+        engines.map((engine) => [
+          String(engine.provider || ""),
+          {
+            calls: Number(engine.used_calls || 0),
+            cost: Number(engine.cost_usd || 0),
+          },
+        ]),
+      );
+    };
+    const usageBefore = await readEngineUsage();
+    const res = await fetch(`${BASE_URL}/api/topic-radar/seo-keywords/parse`, {
+      method: "POST",
+      headers: {
+        Cookie: cookieHeader,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ raw_text: SEO_PARSE_SAMPLE_TSV }),
+    });
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(
+      data.parsed_count === 5,
+      `expected parsed_count=5, got ${data.parsed_count}`,
+    );
+    const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+    assert(candidates.length === 5, `expected 5 candidates, got ${candidates.length}`);
+    assert(
+      candidates.some((candidate) => candidate.product_line === "服纺(P1)"),
+      "parsed candidates missing 服纺(P1)",
+    );
+    const usageAfter = await readEngineUsage();
+    for (const provider of Object.keys(usageBefore)) {
+      const before = usageBefore[provider];
+      const after = usageAfter[provider] || { calls: 0, cost: 0 };
+      assert(
+        before.calls === after.calls,
+        `seo parse consumed ${provider} calls: ${before.calls} -> ${after.calls}`,
+      );
+      assert(
+        Math.abs(before.cost - after.cost) < 1e-9,
+        `seo parse consumed ${provider} cost: ${before.cost} -> ${after.cost}`,
+      );
+    }
+    return `parsed_count=${data.parsed_count}, warnings=${(data.warnings || []).length}, quota_delta=0 calls/$0`;
   });
 
   await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）", async () => {
@@ -636,45 +900,27 @@ async function main() {
     });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const buf = Buffer.from(await res.arrayBuffer());
-    assert(buf.length > 1000, `xlsx payload too small: ${buf.length}`);
-    assert(buf[0] === 0x50 && buf[1] === 0x4b, "missing PK zip header");
-    const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
-    const decoded = decodeXmlEntities(sheet);
+    const summary = assertXlsxColumnsAndValidations(
+      buf,
+      EXPECTED_XLSX_COLUMNS,
+      EXPECTED_DATA_VALIDATION_COLUMNS,
+    );
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")})`;
+  });
 
-    const headerCells = [...decoded.matchAll(/<c r="([A-O])1"[^>]*>.*?<t[^>]*>(.*?)<\/t>/g)].map(
-      (m) => m[2],
+  await check("GET /api/topic-radar/items/export?format=xlsx&include_seo_cols=true -> 19 cols + 7 条 DataValidation", async () => {
+    const res = await fetch(
+      `${BASE_URL}/api/topic-radar/items/export?format=xlsx&include_seo_cols=true`,
+      { headers: { Cookie: cookieHeader } },
     );
-    assert(
-      headerCells.length === EXPECTED_XLSX_COLUMNS.length,
-      `expected 15 header columns, got ${headerCells.length}`,
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const summary = assertXlsxColumnsAndValidations(
+      buf,
+      EXPECTED_XLSX_COLUMNS_19,
+      EXPECTED_DATA_VALIDATION_COLUMNS,
     );
-    EXPECTED_XLSX_COLUMNS.forEach((column, idx) => {
-      assert(
-        headerCells[idx] === column,
-        `column ${idx + 1} expected ${column}, got ${headerCells[idx]}`,
-      );
-    });
-
-    const dvElements = sheet.match(/<dataValidation\b/g) || [];
-    const dvCountAttr = sheet.match(/<dataValidations\s+count="(\d+)"/);
-    assert(dvCountAttr, "dataValidations count attribute missing");
-    assert(
-      Number(dvCountAttr[1]) === EXPECTED_DATA_VALIDATION_COUNT,
-      `dataValidations count="${dvCountAttr[1]}" expected ${EXPECTED_DATA_VALIDATION_COUNT}`,
-    );
-    assert(
-      dvElements.length === EXPECTED_DATA_VALIDATION_COUNT,
-      `expected ${EXPECTED_DATA_VALIDATION_COUNT} <dataValidation> elements, got ${dvElements.length}`,
-    );
-    const sqrefs = [...sheet.matchAll(/<dataValidation\b[^>]*sqref="([^"]+)"/g)].map(
-      (m) => m[1],
-    );
-    const columns = sqrefs.map((sqref) => sqref.replace(/2:.*$/, ""));
-    assert(
-      JSON.stringify(columns) === JSON.stringify(EXPECTED_DATA_VALIDATION_COLUMNS),
-      `expected DataValidation columns ${EXPECTED_DATA_VALIDATION_COLUMNS.join(",")}, got ${columns.join(",")}`,
-    );
-    return `PK ok, ${headerCells.length} cols, ${dvElements.length} DataValidation (${columns.join("/")})`;
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")})`;
   });
 
   await check("GET /api/trend-workbench/voc/summary -> 423 records / g7 BLOCKED / 12 FC", async () => {
@@ -1000,8 +1246,8 @@ async function main() {
 
     if (networkMode === "restricted") {
       assert(
-        observedSchemaHead === EXPECTED_PHASE2_SCHEMA_HEAD,
-        `restricted mode requires schema_head=${EXPECTED_PHASE2_SCHEMA_HEAD}, got ${observedSchemaHead}`,
+        observedSchemaHead === EXPECTED_SCHEMA_HEAD,
+        `restricted mode requires schema_head=${EXPECTED_SCHEMA_HEAD}, got ${observedSchemaHead}`,
       );
       assert(
         gate.allowed_collectors_count >= EXPECTED_OFFLINE_COLLECTORS,
@@ -1026,8 +1272,7 @@ async function main() {
     }
 
     assert(
-      observedSchemaHead === EXPECTED_LEGACY_SCHEMA_HEAD ||
-        observedSchemaHead === EXPECTED_PHASE2_SCHEMA_HEAD,
+      observedSchemaHead === EXPECTED_SCHEMA_HEAD,
       `offline mode schema_head mismatch: ${observedSchemaHead}`,
     );
     assert(
