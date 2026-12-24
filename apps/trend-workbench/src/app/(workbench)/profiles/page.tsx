@@ -26,7 +26,6 @@ import {
 import {
   COUNTRY_LOCALE_MAP,
   DIMENSION_LABELS,
-  MOTHER_BABY_CATEGORIES,
   WORD_TYPE_LABELS,
   buildProfileMetricTiles,
   countryDisplay,
@@ -54,6 +53,116 @@ import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Icon } from "@/components/ui/icon";
 
 const EMPTY_PROFILES: TopicRadarProfile[] = [];
+
+type ProductLineOption = Readonly<{
+  value: string;
+  base: string;
+  priority: "P0" | "P1";
+  subCategories: readonly string[];
+}>;
+
+const PRODUCT_LINE_OPTIONS: readonly ProductLineOption[] = [
+  {
+    value: "吸奶器(P0)",
+    base: "吸奶器",
+    priority: "P0",
+    subCategories: ["吸奶器", "乳房按摩仪"],
+  },
+  {
+    value: "喂养(P0)",
+    base: "喂养",
+    priority: "P0",
+    subCategories: ["奶瓶清洗机", "奶瓶消毒机", "暖奶器"],
+  },
+  {
+    value: "婴幼儿(P0)",
+    base: "婴幼儿",
+    priority: "P0",
+    subCategories: ["婴儿监视器", "白噪音机", "吸鼻器"],
+  },
+  {
+    value: "服纺(P1)",
+    base: "服纺",
+    priority: "P1",
+    subCategories: ["哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球"],
+  },
+  {
+    value: "家纺与出行(P1)",
+    base: "家纺与出行",
+    priority: "P1",
+    subCategories: ["婴儿背带", "孕妇枕", "婴儿推车"],
+  },
+];
+
+const ALL_SUB_CATEGORIES: readonly string[] = PRODUCT_LINE_OPTIONS.flatMap(
+  (line) => line.subCategories,
+);
+
+const SUB_CATEGORY_ALIASES: Readonly<Record<string, string>> = {
+  电动吸奶器: "吸奶器",
+  乳房按摩: "乳房按摩仪",
+  乳房按摩仪: "乳房按摩仪",
+  奶瓶清洗机: "奶瓶清洗机",
+  清洗机: "奶瓶清洗机",
+  餐具清洗机: "奶瓶清洗机",
+  消毒清洗机: "奶瓶清洗机",
+  消毒机: "奶瓶消毒机",
+  温奶器: "暖奶器",
+  监视器: "婴儿监视器",
+  白噪音: "白噪音机",
+  安抚白噪音机: "白噪音机",
+  哺乳枕: "孕妇枕",
+  背带: "婴儿背带",
+  推车: "婴儿推车",
+};
+
+function normalizeSubCategoryName(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim();
+  if (trimmed.length === 0) return "";
+  const direct = SUB_CATEGORY_ALIASES[trimmed] ?? trimmed;
+  if (ALL_SUB_CATEGORIES.includes(direct)) return direct;
+  if (trimmed.includes("-")) {
+    const tail = trimmed.split("-").pop()?.trim() ?? "";
+    const resolvedTail = SUB_CATEGORY_ALIASES[tail] ?? tail;
+    if (ALL_SUB_CATEGORIES.includes(resolvedTail)) return resolvedTail;
+  }
+  return "";
+}
+
+function resolveProductLineOption(
+  value: string | null | undefined,
+): ProductLineOption | null {
+  const trimmed = (value ?? "").trim();
+  if (trimmed.length === 0) return null;
+  const stripped = trimmed.replace(/\((?:P0|P1|P2|P3)\)$/, "").trim();
+  const direct = PRODUCT_LINE_OPTIONS.find(
+    (line) => line.value === trimmed || line.base === stripped,
+  );
+  if (direct) return direct;
+  const canonical = normalizeSubCategoryName(trimmed);
+  if (canonical.length === 0) return null;
+  return (
+    PRODUCT_LINE_OPTIONS.find((line) =>
+      line.subCategories.includes(canonical),
+    ) ?? null
+  );
+}
+
+function resolveProfileProductLine(
+  profile: TopicRadarProfile,
+): ProductLineOption | null {
+  const explicit = (profile as TopicRadarProfile & { product_line?: string | null })
+    .product_line;
+  const fromExplicit = resolveProductLineOption(explicit);
+  if (fromExplicit) return fromExplicit;
+  return resolveProductLineOption(profile.sub_category);
+}
+
+function resolveProfileSubCategory(profile: TopicRadarProfile): string {
+  const canonical = normalizeSubCategoryName(profile.sub_category);
+  return canonical.length > 0 ? canonical : (profile.sub_category?.trim() ?? "");
+}
+
 
 const EXPLORE_PLATFORM_CHOICES = [
   { value: "instagram", label: "IG · Instagram（帖子量）" },
@@ -135,6 +244,7 @@ export default function ProfilesPage() {
   const queryClient = useQueryClient();
 
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
+  const [productLineFilter, setProductLineFilter] = useState<string>("");
   const [countryFilter, setCountryFilter] = useState<string>("");
   const [categoryFilter, setCategoryFilter] = useState<string>("");
   const [searchInput, setSearchInput] = useState<string>("");
@@ -144,7 +254,9 @@ export default function ProfilesPage() {
   const [createName, setCreateName] = useState("");
   const [createProductName, setCreateProductName] = useState("");
   const [createCountry, setCreateCountry] = useState("DE");
-  const [createCategoryLine, setCreateCategoryLine] = useState("mother_baby");
+  const [createProductLine, setCreateProductLine] = useState(
+    PRODUCT_LINE_OPTIONS[0].value,
+  );
   const [createSubCategory, setCreateSubCategory] = useState("吸奶器");
   const [createAudience, setCreateAudience] = useState("");
   const [createPainPoints, setCreatePainPoints] = useState("");
@@ -207,9 +319,33 @@ export default function ProfilesPage() {
     };
   }, [categoryLineOptions]);
 
+  const productLineFilterCounts = useMemo(
+    () =>
+      PRODUCT_LINE_OPTIONS.map((line) => ({
+        ...line,
+        count: profiles.filter(
+          (profile) => resolveProfileProductLine(profile)?.value === line.value,
+        ).length,
+      })),
+    [profiles],
+  );
+
+  const createSubCategoryOptions = useMemo(() => {
+    const line =
+      PRODUCT_LINE_OPTIONS.find((entry) => entry.value === createProductLine) ??
+      PRODUCT_LINE_OPTIONS[0];
+    return line.subCategories;
+  }, [createProductLine]);
+
   const filteredProfiles = useMemo(() => {
     const keyword = searchInput.trim().toLowerCase();
     return profiles.filter((profile) => {
+      if (productLineFilter) {
+        const line = resolveProfileProductLine(profile);
+        if (!line || line.value !== productLineFilter) {
+          return false;
+        }
+      }
       const country = profileCountry(profile).toUpperCase();
       if (countryFilter && country !== countryFilter.toUpperCase()) {
         return false;
@@ -218,10 +354,15 @@ export default function ProfilesPage() {
         return false;
       }
       if (keyword.length > 0) {
+        const line = resolveProfileProductLine(profile);
         const haystack = [
           profile.name,
           profile.product_name,
           profile.sub_category ?? "",
+          (profile as TopicRadarProfile & { product_line?: string | null })
+            .product_line ?? "",
+          line?.value ?? "",
+          line?.base ?? "",
           profile.target_locale,
           ...(profile.audience ?? []),
           ...(profile.pain_points ?? []),
@@ -235,21 +376,27 @@ export default function ProfilesPage() {
       }
       return true;
     });
-  }, [profiles, countryFilter, categoryFilter, searchInput]);
+  }, [
+    profiles,
+    productLineFilter,
+    countryFilter,
+    categoryFilter,
+    searchInput,
+  ]);
 
   useEffect(() => {
-    if (profiles.length === 0) {
+    if (filteredProfiles.length === 0) {
       setSelectedProfileId("");
       return;
     }
     if (
       selectedProfileId &&
-      profiles.some((profile) => profile.id === selectedProfileId)
+      filteredProfiles.some((profile) => profile.id === selectedProfileId)
     ) {
       return;
     }
     setSelectedProfileId(filteredProfiles[0]?.id ?? "");
-  }, [profiles, filteredProfiles, selectedProfileId]);
+  }, [filteredProfiles, selectedProfileId]);
 
   const activeProfile = useMemo(
     () =>
@@ -347,6 +494,7 @@ export default function ProfilesPage() {
     onSuccess: (created) => {
       setCreateError(null);
       setShowCreate(false);
+      setProductLineFilter("");
       setCountryFilter("");
       setCategoryFilter("");
       setSearchInput("");
@@ -360,8 +508,10 @@ export default function ProfilesPage() {
             : [created, ...list];
         },
       );
+      const createdLine = resolveProfileProductLine(created);
+      const createdSubCategory = resolveProfileSubCategory(created);
       setFeedback(
-        `已保存产品档案「${created.name}」（${countryDisplay(profileCountry(created))} · ${categoryLabelOf(created.category_line)}）`,
+        `已保存品线档案「${created.name}」（${countryDisplay(profileCountry(created))} · ${createdLine ? createdLine.value : "品线未归类"}${createdSubCategory ? ` · ${createdSubCategory}` : ""}）`,
       );
       setCreateName("");
       setCreateProductName("");
@@ -469,8 +619,8 @@ export default function ProfilesPage() {
     setCreateName("");
     setCreateProductName("");
     setCreateCountry("DE");
-    setCreateCategoryLine("mother_baby");
-    setCreateSubCategory("吸奶器");
+    setCreateProductLine(PRODUCT_LINE_OPTIONS[0].value);
+    setCreateSubCategory(PRODUCT_LINE_OPTIONS[0].subCategories[0]);
     setCreateAudience("");
     setCreatePainPoints("");
     setCreateScenarios("");
@@ -506,8 +656,8 @@ export default function ProfilesPage() {
       name: trimmedName,
       country_code: createCountry,
       target_locale: derivedLocale,
-      category_line: createCategoryLine,
-      sub_category: createSubCategory.trim() || undefined,
+      category_line: "mother_baby",
+      sub_category: createSubCategory,
       product_name: trimmedProduct,
       audience: parseTermList(createAudience),
       pain_points: parseTermList(createPainPoints),
@@ -553,12 +703,18 @@ export default function ProfilesPage() {
     parseTermList(createScenarios).length +
     parseTermList(createSellingPoints).length +
     parseTermList(createAttributes).length;
+  const activeProfileLine = activeProfile
+    ? resolveProfileProductLine(activeProfile)
+    : null;
+  const activeProfileSubCategory = activeProfile
+    ? resolveProfileSubCategory(activeProfile)
+    : "";
 
   return (
     <>
       <PageHeader
-        title="产品档案"
-        subtitle="维护目标市场的产品信息与当地常用说法"
+        title="品线词根档案"
+        subtitle="按 5 大品线与 15 细分品类维护各目标市场的母语词根与当地表达习惯"
         actions={
           <>
             <Button
@@ -587,6 +743,44 @@ export default function ProfilesPage() {
           </>
         }
       />
+
+      <section aria-label="按品线筛选" className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+          按品线筛选
+        </span>
+        <button
+          type="button"
+          aria-pressed={productLineFilter === ""}
+          onClick={() => setProductLineFilter("")}
+          className={
+            productLineFilter === ""
+              ? "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
+              : "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)]"
+          }
+        >
+          <span>全部品线</span>
+          <span className="tabular-nums">{profiles.length}</span>
+        </button>
+        {productLineFilterCounts.map((line) => {
+          const active = productLineFilter === line.value;
+          return (
+            <button
+              key={line.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setProductLineFilter(line.value)}
+              className={
+                active
+                  ? "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
+                  : "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)]"
+              }
+            >
+              <span>{line.value}</span>
+              <span className="tabular-nums">{line.count}</span>
+            </button>
+          );
+        })}
+      </section>
 
       {feedback ? (
         <p
@@ -664,6 +858,7 @@ export default function ProfilesPage() {
                 description="可调整国家、品类或搜索词，或重置筛选查看全部档案。"
                 actionLabel="重置筛选"
                 onAction={() => {
+                  setProductLineFilter("");
                   setCountryFilter("");
                   setCategoryFilter("");
                   setSearchInput("");
@@ -675,6 +870,8 @@ export default function ProfilesPage() {
                   const selected = profile.id === selectedProfileId;
                   const country = profileCountry(profile);
                   const terms = profileTermCount(profile);
+                  const line = resolveProfileProductLine(profile);
+                  const subCategory = resolveProfileSubCategory(profile);
                   return (
                     <li key={profile.id}>
                       <button
@@ -703,12 +900,10 @@ export default function ProfilesPage() {
                         </div>
                         <p className="mt-1 truncate text-[12px] leading-[18px] text-[var(--text-secondary)]">
                           产品：{profile.product_name}
-                          {profile.sub_category
-                            ? ` · ${profile.sub_category}`
-                            : ""}
+                          {subCategory ? ` · ${subCategory}` : ""}
                         </p>
                         <p className="mt-1 truncate text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                          {categoryLabelOf(profile.category_line)} · 常用词{" "}
+                          {line ? line.value : "品线未归类"} · 常用词{" "}
                           {terms} 条
                         </p>
                       </button>
@@ -744,14 +939,24 @@ export default function ProfilesPage() {
                       </h2>
                       <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
                         产品：{activeProfile.product_name}
-                        {activeProfile.sub_category
-                          ? ` · ${activeProfile.sub_category}`
+                        {activeProfileSubCategory
+                          ? ` · ${activeProfileSubCategory}`
                           : ""}
                       </p>
                       <div className="mt-2 flex flex-wrap items-center gap-2">
                         <StatusBadge variant="info">
                           {countryDisplay(profileCountry(activeProfile))}
                         </StatusBadge>
+                        <StatusBadge variant="neutral">
+                          {activeProfileLine
+                            ? activeProfileLine.value
+                            : "品线未归类"}
+                        </StatusBadge>
+                        {activeProfileSubCategory ? (
+                          <StatusBadge variant="neutral">
+                            {activeProfileSubCategory}
+                          </StatusBadge>
+                        ) : null}
                         <StatusBadge variant="neutral">
                           {categoryLabelOf(activeProfile.category_line)}
                         </StatusBadge>
@@ -825,7 +1030,20 @@ export default function ProfilesPage() {
                     </p>
                   ) : null}
 
-                  <div className="border-t border-[var(--border-hairline)] pt-3">
+                  <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                        五维母语词根
+                      </h2>
+                      <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                        {activeProfileLine
+                          ? activeProfileLine.value
+                          : "品线未归类"}
+                        {activeProfileSubCategory
+                          ? ` · ${activeProfileSubCategory}`
+                          : ""}
+                      </span>
+                    </div>
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {rootGroups.map((group) => (
                         <div
@@ -1463,20 +1681,37 @@ export default function ProfilesPage() {
               hint={`将自动匹配当地语言：${COUNTRY_LANGUAGE_LABELS[createCountry] ?? "当地语言"}`}
             />
             <SelectField
-              label="品类线"
-              value={createCategoryLine}
-              onChange={setCreateCategoryLine}
-              options={categoryLineOptions}
+              label="所属品线（P0/P1）"
+              value={createProductLine}
+              onChange={(value) => {
+                setCreateProductLine(value);
+                const nextLine = PRODUCT_LINE_OPTIONS.find(
+                  (line) => line.value === value,
+                );
+                if (
+                  nextLine &&
+                  !(nextLine.subCategories as readonly string[]).includes(
+                    createSubCategory,
+                  )
+                ) {
+                  setCreateSubCategory(nextLine.subCategories[0] ?? "");
+                }
+              }}
+              options={PRODUCT_LINE_OPTIONS.map((line) => ({
+                value: line.value,
+                label: line.value,
+              }))}
+              hint="选择品线后自动过滤对应细分品类"
             />
             <SelectField
               label="细分品类"
               value={createSubCategory}
               onChange={setCreateSubCategory}
-              options={MOTHER_BABY_CATEGORIES.map((category) => ({
+              options={createSubCategoryOptions.map((category) => ({
                 value: category,
                 label: category,
               }))}
-              placeholder="全部细分品类"
+              placeholder="请选择细分品类"
               containerClassName="sm:col-span-2"
             />
           </section>

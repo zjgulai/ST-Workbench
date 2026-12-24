@@ -2,16 +2,22 @@ import type {
   AnalyticsSummary,
   ChannelCoverage,
   ChannelCoverageItem,
+  McTriageAction,
   PlatformCaliberGroup,
+  PlatformCaliberPlatformSummary,
   PlatformCaliberSpec,
   TopicRadarMeta,
 } from "./api/topic-radar";
 import {
   PLATFORM_SHORT_CODES,
+  PRODUCT_LINES,
+  PRODUCT_LINES_MAP,
   STAT_CALIBERS,
   TAG_TYPES,
   formatCount,
+  formatProductLineLabel,
   normalizePlatformValue,
+  normalizeProductLine,
 } from "./topic-radar.ts";
 
 export type MatrixCellBadge = Readonly<{
@@ -185,12 +191,12 @@ const FALLBACK_SPECS: PlatformCaliberSpec[] = [
   {
     short_code: "YT",
     display_name: "YouTube",
-    primary_caliber: "浏览量",
-    secondary_caliber: "视频量",
-    primary_field: "view_count",
-    secondary_field: "video_count",
+    primary_caliber: "视频量",
+    secondary_caliber: "浏览量",
+    primary_field: "video_count",
+    secondary_field: "view_count",
     collection_mode: "auto_offline",
-    boundary_note: "YouTube 自动采集以关联视频播放量为主，发布视频量为辅",
+    boundary_note: "YouTube 自动采集以关联视频发布总量（视频量）为主，样本累计播放量作参考",
   },
   {
     short_code: "FB",
@@ -283,4 +289,326 @@ export function findCountryRow(
 export function platformCodeFor(platform: string): string {
   const canonical = normalizePlatformValue(platform);
   return PLATFORM_SHORT_CODES[canonical] ?? platform.toUpperCase();
+}
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function cleanText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function normalizePriorityText(priority: unknown, value: string): string {
+  const raw = cleanText(priority);
+  if (raw.includes("P0")) return "P0";
+  if (raw.includes("P1")) return "P1";
+  const formatted = formatProductLineLabel(value);
+  if (formatted.includes("(P0)")) return "P0";
+  if (formatted.includes("(P1)")) return "P1";
+  return raw;
+}
+
+export type ProductLineMatrixLineView = Readonly<{
+  value: string;
+  base: string;
+  label: string;
+  priority: string;
+  subCategories: readonly string[];
+}>;
+
+export type ProductLineMatrixCellView = Readonly<{
+  productLine: string;
+  productLineBase: string;
+  hasCell: boolean;
+  retainedCount: number | null;
+  monitoredCount: number | null;
+  pendingCount: number | null;
+  status: string;
+  isGap: boolean;
+}>;
+
+export type ProductLineMatrixRowView = Readonly<{
+  countryCode: string;
+  cells: readonly ProductLineMatrixCellView[];
+}>;
+
+export type ProductLineMatrixView = Readonly<{
+  productLines: readonly ProductLineMatrixLineView[];
+  countries: readonly string[];
+  rows: readonly ProductLineMatrixRowView[];
+}>;
+
+export function buildProductLineMatrixView(
+  summary: AnalyticsSummary | null | undefined,
+): ProductLineMatrixView | null {
+  const rawMatrix = summary?.product_line_country_matrix;
+  if (
+    !rawMatrix ||
+    !Array.isArray(rawMatrix.product_lines) ||
+    rawMatrix.product_lines.length === 0 ||
+    !Array.isArray(rawMatrix.rows) ||
+    rawMatrix.rows.length === 0
+  ) {
+    return null;
+  }
+
+  const productLines: ProductLineMatrixLineView[] = [];
+  for (const line of rawMatrix.product_lines) {
+    const value = cleanText(line.value);
+    if (!value) continue;
+    const base = normalizeProductLine(value) || value;
+    const rawSubs = Array.isArray(line.sub_categories)
+      ? line.sub_categories.map((entry) => cleanText(entry)).filter(Boolean)
+      : [];
+    const fallbackSubs = PRODUCT_LINES_MAP[base] ?? [];
+    productLines.push({
+      value,
+      base,
+      label: formatProductLineLabel(value),
+      priority: normalizePriorityText(line.priority, value),
+      subCategories: rawSubs.length > 0 ? rawSubs : fallbackSubs,
+    });
+  }
+
+  if (productLines.length === 0) return null;
+
+  const rawCountries = Array.isArray(rawMatrix.countries)
+    ? rawMatrix.countries.map((code) => cleanText(code)).filter(Boolean)
+    : [];
+  const countries =
+    rawCountries.length > 0
+      ? rawCountries
+      : rawMatrix.rows
+          .map((row) => cleanText(row.country_code))
+          .filter(Boolean)
+          .filter((code, index, all) => all.indexOf(code) === index);
+
+  const rows: ProductLineMatrixRowView[] = rawMatrix.rows
+    .filter((row) => cleanText(row.country_code).length > 0)
+    .map((row) => {
+      const rawCells = Array.isArray(row.cells) ? row.cells : [];
+      const cells: ProductLineMatrixCellView[] = productLines.map((line) => {
+        const matched = rawCells.find((cell) => {
+          const cellValue = cleanText(cell.product_line);
+          if (!cellValue) return false;
+          return (
+            cellValue === line.value ||
+            normalizeProductLine(cellValue) === line.base
+          );
+        });
+        if (!matched) {
+          return {
+            productLine: line.value,
+            productLineBase: line.base,
+            hasCell: false,
+            retainedCount: null,
+            monitoredCount: null,
+            pendingCount: null,
+            status: "",
+            isGap: false,
+          };
+        }
+        const retainedCount = finiteOrNull(matched.retained_count);
+        const monitoredCount = finiteOrNull(matched.monitored_count);
+        const pendingCount = finiteOrNull(matched.pending_count);
+        const status = cleanText(matched.status);
+        const isGap =
+          status === "gap" ||
+          (retainedCount !== null &&
+            pendingCount !== null &&
+            retainedCount + pendingCount === 0);
+        return {
+          productLine: cleanText(matched.product_line) || line.value,
+          productLineBase: line.base,
+          hasCell: true,
+          retainedCount,
+          monitoredCount,
+          pendingCount,
+          status,
+          isGap,
+        };
+      });
+      return {
+        countryCode: cleanText(row.country_code),
+        cells,
+      };
+    });
+
+  return { productLines, countries, rows };
+}
+
+export type McTriageProgressRow = Readonly<{
+  productLine: string;
+  productLineBase: string;
+  label: string;
+  priority: string;
+  totalCount: number | null;
+  retainedCount: number | null;
+  monitoredCount: number | null;
+  pendingCount: number | null;
+  retainedRatio: number | null;
+}>;
+
+export type McTriageProgressView = Readonly<{
+  rows: readonly McTriageProgressRow[];
+  hasData: boolean;
+}>;
+
+export function buildMcTriageProgressView(
+  summary: AnalyticsSummary | null | undefined,
+): McTriageProgressView {
+  const raw = summary?.mc_triage_progress;
+  const lines = raw && Array.isArray(raw.lines) ? raw.lines : [];
+  const hasData = Boolean(raw && Array.isArray(raw.lines) && raw.lines.length > 0);
+  const rows: McTriageProgressRow[] = PRODUCT_LINES.map((base) => {
+    const matched = lines.find((line) => {
+      const lineValue = cleanText(line.product_line);
+      return (
+        lineValue === base ||
+        normalizeProductLine(lineValue) === base
+      );
+    });
+    if (!matched) {
+      return {
+        productLine: base,
+        productLineBase: base,
+        label: formatProductLineLabel(base),
+        priority: normalizePriorityText("", base),
+        totalCount: null,
+        retainedCount: null,
+        monitoredCount: null,
+        pendingCount: null,
+        retainedRatio: null,
+      };
+    }
+    const totalCount = finiteOrNull(matched.total_count);
+    const retainedCount = finiteOrNull(matched.retained_count);
+    const monitoredCount = finiteOrNull(matched.monitored_count);
+    const pendingCount = finiteOrNull(matched.pending_count);
+    const retainedRatio =
+      retainedCount !== null && totalCount !== null
+        ? totalCount > 0
+          ? retainedCount / totalCount
+          : 0
+        : null;
+    const productLine = cleanText(matched.product_line) || base;
+    return {
+      productLine,
+      productLineBase: base,
+      label: formatProductLineLabel(productLine),
+      priority: normalizePriorityText(matched.priority, base),
+      totalCount,
+      retainedCount,
+      monitoredCount,
+      pendingCount,
+      retainedRatio,
+    };
+  });
+  return { rows, hasData };
+}
+
+export type PlatformNativeSummaryRow = Readonly<{
+  platformCode: string;
+  platform: string;
+  displayName: string;
+  primaryCaliber: string;
+  collectionMode: string;
+  boundaryNote: string;
+  count: number | null;
+  measuredCount: number | null;
+  median: number | null;
+  risingTrendCount: number | null;
+  p0p1Count: number | null;
+  manualCount: number | null;
+  sampleViewsMedian: number | null;
+  hasData: boolean;
+}>;
+
+const PLATFORM_NATIVE_TITLES: Readonly<Record<string, string>> = {
+  IG: "IG（帖子量）",
+  TT: "TT（视频浏览量）",
+  YT: "YT（视频量 + 播放量参考）",
+  FB: "FB（存量手工维护）",
+};
+
+export function platformNativeTitle(platformCode: string): string {
+  const code = platformCode.trim().toUpperCase();
+  return PLATFORM_NATIVE_TITLES[code] ?? code;
+}
+
+function summaryPlatformCode(
+  entry: PlatformCaliberPlatformSummary,
+): string {
+  const code = cleanText(entry.platform_code);
+  if (code) return platformCodeFor(code);
+  const platform = cleanText(entry.platform);
+  return platform ? platformCodeFor(platform) : "未测";
+}
+
+export function buildPlatformNativeSummaryRows(
+  summary: AnalyticsSummary | null | undefined,
+  meta: TopicRadarMeta | undefined,
+): PlatformNativeSummaryRow[] {
+  const specs = buildPlatformSpecRows(meta);
+  const rawPlatforms = summary?.platform_caliber_breakdown?.platforms;
+  const backendPlatforms = Array.isArray(rawPlatforms) ? rawPlatforms : [];
+
+  return specs.map((spec) => {
+    const matched =
+      backendPlatforms.find(
+        (entry) => summaryPlatformCode(entry) === spec.platformCode,
+      ) ?? null;
+    if (!matched) {
+      return {
+        ...spec,
+        count: null,
+        measuredCount: null,
+        median: null,
+        risingTrendCount: null,
+        p0p1Count: null,
+        manualCount: null,
+        sampleViewsMedian: null,
+        hasData: false,
+      };
+    }
+    return {
+      platformCode: spec.platformCode,
+      platform: cleanText(matched.platform) || spec.platform,
+      displayName: cleanText(matched.display_name) || spec.displayName,
+      primaryCaliber:
+        cleanText(matched.primary_caliber) || spec.primaryCaliber,
+      collectionMode:
+        cleanText(matched.collection_mode) || spec.collectionMode,
+      boundaryNote: cleanText(matched.boundary_note) || spec.boundaryNote,
+      count: finiteOrNull(matched.count),
+      measuredCount: finiteOrNull(matched.measured_count),
+      median: finiteOrNull(matched.median),
+      risingTrendCount: finiteOrNull(matched.rising_trend_count),
+      p0p1Count: finiteOrNull(matched.p0_p1_count),
+      manualCount: finiteOrNull(matched.manual_count),
+      sampleViewsMedian: finiteOrNull(matched.sample_views_median),
+      hasData: true,
+    };
+  });
+}
+
+export function formatMcTriageFeedback(
+  action: McTriageAction,
+  updatedCount: number,
+): string {
+  const count =
+    Number.isFinite(updatedCount) && updatedCount >= 0
+      ? Math.floor(updatedCount)
+      : 0;
+  if (count === 0) {
+    return "未更新任何词条，请核对当前筛选条件或词条状态。";
+  }
+  if (action === "retain_monitor") {
+    return `已将 ${count} 条词条保留并开启重点监测`;
+  }
+  if (action === "retain_only") {
+    return `已将 ${count} 条词条仅保留（不开启每日更新）`;
+  }
+  return `已将 ${count} 条词条剔除并归档`;
 }

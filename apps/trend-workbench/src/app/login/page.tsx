@@ -39,7 +39,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         <div className="mb-5">
           <h1>登录工作区</h1>
           <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
-            使用已授权的工作区邮箱与密码进入{APP_NAME}，登录后默认进入今日待办。
+            使用已授权的工作区邮箱与密码进入{APP_NAME}，登录后默认进入词库统计总览。
           </p>
         </div>
 

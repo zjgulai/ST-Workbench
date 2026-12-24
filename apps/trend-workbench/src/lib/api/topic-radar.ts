@@ -3,7 +3,7 @@ import {
   apiFetch,
   classifyApiStatus,
   resolveApiUrl,
-} from "@/lib/api-client";
+} from "../api-client.ts";
 
 export type TopicMetaOption = Readonly<{
   value: string;
@@ -32,6 +32,13 @@ export type PlatformCaliberSpec = Readonly<{
   boundary_note: string;
 }>;
 
+export type ProductLineMetaEntry = Readonly<{
+  value: string;
+  label: string;
+  priority: string;
+  sub_categories: string[];
+}>;
+
 export type TopicRadarMeta = Readonly<{
   locales: TopicMetaOption[];
   platforms: TopicMetaOption[];
@@ -55,6 +62,10 @@ export type TopicRadarMeta = Readonly<{
   target_audiences?: TopicMetaOption[];
   standard_excel_columns?: string[];
   excel_sheet_name?: string;
+  product_lines?: ProductLineMetaEntry[];
+  product_line_values?: string[];
+  sub_categories?: string[];
+  seo_extension_columns?: string[];
   network_mode?: string;
   effective_network_mode?: string;
   active_topic_provider?: string;
@@ -125,6 +136,10 @@ export type TopicRadarItem = Readonly<{
   data_origin?: string | null;
   volume_caliber_note?: string | null;
   sample_posts?: TopicRadarSamplePost[];
+  product_line?: string | null;
+  sub_scenario?: string | null;
+  english_ref?: string | null;
+  seo_seed_keyword?: string | null;
   created_at: string;
   updated_at: string;
 }>;
@@ -159,6 +174,8 @@ export type TopicRadarItemFilters = Readonly<{
   sort?: string;
   limit?: number;
   offset?: number;
+  product_line?: string;
+  include_seo_cols?: boolean;
 }>;
 
 export type TopicRadarProfile = Readonly<{
@@ -169,6 +186,7 @@ export type TopicRadarProfile = Readonly<{
   target_locale: string;
   country_code?: string | null;
   category_line: string;
+  product_line?: string | null;
   sub_category?: string | null;
   product_name: string;
   product_attributes?: string[];
@@ -275,7 +293,13 @@ export type KeywordBatchPayload = Readonly<{
   top_n?: number;
   auto_update_enabled?: boolean;
   max_results?: number;
+  product_line?: string;
+  sub_scenario?: string;
+  english_ref?: string;
+  seo_seed_keyword?: string;
 }>;
+
+export type McTriageAction = "retain_monitor" | "retain_only" | "exclude";
 
 export type ItemUpdatePayload = Readonly<{
   status?: string;
@@ -293,6 +317,11 @@ export type ItemUpdatePayload = Readonly<{
   usage_priority?: string | null;
   marketing_channels?: string[] | null;
   owner_name?: string | null;
+  product_line?: string | null;
+  sub_scenario?: string | null;
+  english_ref?: string | null;
+  seo_seed_keyword?: string | null;
+  mc_action?: McTriageAction;
 }>;
 
 export type BatchClassifyPayload = Readonly<{
@@ -307,6 +336,7 @@ export type BatchClassifyPayload = Readonly<{
   target_audiences?: string[];
   auto_update_enabled?: boolean;
   promote_to_monitored?: boolean;
+  mc_action?: McTriageAction;
 }>;
 
 export type BatchClassifyResponse = Readonly<{
@@ -456,12 +486,29 @@ export type PlatformCaliberGroup = Readonly<{
   p0_p1_count: number;
 }>;
 
+export type PlatformCaliberPlatformSummary = Readonly<{
+  platform_code: string;
+  platform: string;
+  display_name: string;
+  primary_caliber: string;
+  collection_mode: string;
+  boundary_note: string;
+  count: number;
+  measured_count: number;
+  median: number | null;
+  rising_trend_count: number;
+  p0_p1_count: number;
+  manual_count: number;
+  sample_views_median: number | null;
+}>;
+
 export type PlatformCaliberBreakdown = Readonly<{
   dataset: "platform_caliber_breakdown" | string;
   total: number;
   min_n: number;
   network_mode: string;
   groups: PlatformCaliberGroup[];
+  platforms?: PlatformCaliberPlatformSummary[] | null;
   caliber_boundary_note: string;
 }>;
 
@@ -505,12 +552,56 @@ export type ChannelCoverage = Readonly<{
   core_tag_types: string[];
 }>;
 
+export type ProductLineCountryMatrixLine = Readonly<{
+  value: string;
+  priority: string;
+  sub_categories: string[];
+}>;
+
+export type ProductLineCountryMatrixCell = Readonly<{
+  product_line: string;
+  retained_count: number;
+  monitored_count: number;
+  pending_count: number;
+  status: string;
+}>;
+
+export type ProductLineCountryMatrixRow = Readonly<{
+  country_code: string;
+  cells: ProductLineCountryMatrixCell[];
+}>;
+
+export type ProductLineCountryMatrix = Readonly<{
+  product_lines: ProductLineCountryMatrixLine[];
+  countries: string[];
+  rows: ProductLineCountryMatrixRow[];
+}>;
+
+export type McTriageProgressLine = Readonly<{
+  product_line: string;
+  priority: string;
+  total_count: number;
+  retained_count: number;
+  monitored_count: number;
+  pending_count: number;
+}>;
+
+export type McTriageProgress = Readonly<{
+  lines: McTriageProgressLine[];
+  total_count: number;
+  retained_count: number;
+  monitored_count: number;
+  pending_count: number;
+}>;
+
 export type AnalyticsSummary = Readonly<{
   generated_at: string;
   total: number;
   min_n: number;
   network_mode: string;
   country_category_matrix: CountryCategoryMatrix;
+  product_line_country_matrix?: ProductLineCountryMatrix | null;
+  mc_triage_progress?: McTriageProgress | null;
   platform_caliber_breakdown: PlatformCaliberBreakdown;
   tag_type_priority_matrix: TagTypePriorityMatrix;
   channel_coverage: ChannelCoverage;
@@ -536,6 +627,7 @@ const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [
   "source_type",
   "freshness_status",
   "data_origin",
+  "product_line",
   "sort",
 ];
 
@@ -555,15 +647,24 @@ export function buildTopicRadarItemQuery(
   return params;
 }
 
+export type TopicRadarExportOptions = Readonly<{
+  include_seo_cols?: boolean;
+}>;
+
 export function buildTopicRadarExportPath(
   filters: TopicRadarItemFilters,
   format: "xlsx" | "csv" | "json",
+  options: TopicRadarExportOptions = {},
 ): string {
   const params = buildTopicRadarItemQuery({
     ...filters,
     limit: undefined,
     offset: undefined,
   });
+  const includeSeoCols = options.include_seo_cols ?? filters.include_seo_cols;
+  if (includeSeoCols !== undefined) {
+    params.set("include_seo_cols", includeSeoCols ? "true" : "false");
+  }
   params.set("format", format);
   return `/api/topic-radar/items/export?${params.toString()}`;
 }
@@ -656,16 +757,40 @@ export function updateTopicRadarItem(
   });
 }
 
-export function batchClassifyTopicRadarItems(
+export function parseBatchClassifyResponse(
+  payload: unknown,
+): BatchClassifyResponse {
+  if (
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload) ||
+    typeof (payload as Record<string, unknown>).updated_count !== "number" ||
+    !Number.isFinite(
+      (payload as Record<string, unknown>).updated_count as number,
+    ) ||
+    ((payload as Record<string, unknown>).updated_count as number) < 0 ||
+    !Array.isArray((payload as Record<string, unknown>).items)
+  ) {
+    throw new ApiError(
+      200,
+      "批量操作结果字段不完整，未能确认处理结果",
+      "invalid_response",
+    );
+  }
+  return payload as unknown as BatchClassifyResponse;
+}
+
+export async function batchClassifyTopicRadarItems(
   payload: BatchClassifyPayload,
 ): Promise<BatchClassifyResponse> {
-  return apiFetch<BatchClassifyResponse>(
+  const raw = await apiFetch<unknown>(
     "/api/topic-radar/items/batch-classify",
     {
       method: "POST",
       body: JSON.stringify(payload),
     },
   );
+  return parseBatchClassifyResponse(raw);
 }
 
 export function batchUpdateTopicRadarStatus(
@@ -722,6 +847,25 @@ export function runTopicRadarImport(
   });
 }
 
+export type {
+  SeoKeywordCandidate,
+  SeoKeywordCandidateDefaults,
+  SeoKeywordCommitCandidate,
+  SeoKeywordCommitPayload,
+  SeoKeywordCommitRequest,
+  SeoKeywordCommitResponse,
+  SeoKeywordCommitRun,
+  SeoKeywordParsePayload,
+  SeoKeywordParseResponse,
+} from "../topic-radar-seo.ts";
+export {
+  commitSeoKeywords,
+  normalizeSeoKeywordCandidate,
+  parseSeoKeywordCommitResponse,
+  parseSeoKeywordParseResponse,
+  parseSeoKeywords,
+} from "../topic-radar-seo.ts";
+
 export type DownloadOutcome = Readonly<{
   filename: string;
   byteLength: number;
@@ -743,8 +887,9 @@ function parseFilenameFromDisposition(
 export async function downloadTopicRadarExport(
   filters: TopicRadarItemFilters,
   format: "xlsx" | "csv" | "json",
+  options: TopicRadarExportOptions = {},
 ): Promise<DownloadOutcome> {
-  const path = buildTopicRadarExportPath(filters, format);
+  const path = buildTopicRadarExportPath(filters, format, options);
   let response: Response;
   try {
     response = await fetch(resolveApiUrl(path), {

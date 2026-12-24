@@ -12,12 +12,20 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
+  Globe,
+  Layers,
+  ListFilter,
   Plus,
   RefreshCw,
   RotateCcw,
+  TrendingUp,
   Upload,
+  type LucideIcon,
 } from "lucide-react";
 import {
   buildTopicRadarItemQuery,
@@ -50,10 +58,15 @@ import {
   TAG_TYPES,
   TARGET_AUDIENCE_OPTIONS,
   USAGE_PRIORITIES,
+  applyPresetViewFilter,
   buildHashtagClipboardText,
+  buildHashtagGuideClipboardText,
   buildTopicRadarMetricTiles,
   buildTopicRadarViewSearch,
   countryDisplay,
+  extractPresetFromSearch,
+  groupItemsForPreset,
+  withPresetInSearch,
   dataOriginBadgeVariant,
   extractInitialFiltersFromSearch,
   formatAudienceList,
@@ -82,6 +95,8 @@ import {
   selectHashtagPackageItems,
   toPlatformShortCode,
   trendBadgeVariant,
+  TOPIC_RADAR_PRESET_VIEWS,
+  COUNTRY_PRESET_VIEWS,
   type HashtagColumnKey,
   type TopicRadarTab,
 } from "@/lib/topic-radar";
@@ -92,7 +107,7 @@ import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
-import { SelectField } from "@/components/ui/form-controls";
+import { CheckboxChip, SelectField } from "@/components/ui/form-controls";
 import { Icon } from "@/components/ui/icon";
 import { AnalyticsPanel } from "@/components/topic-radar/analytics-panel";
 import { CandidatePool } from "@/components/topic-radar/candidate-pool";
@@ -103,6 +118,7 @@ import {
   ImportModal,
 } from "@/components/topic-radar/import-export-modals";
 import { KeywordBatchModal } from "@/components/topic-radar/keyword-batch-modal";
+import { SeoImportModal } from "@/components/topic-radar/seo-import-modal";
 
 const DEFAULT_FILTERS: TopicRadarItemFilters = {
   sort: "priority_desc",
@@ -130,10 +146,28 @@ const SOURCE_TYPE_OPTIONS = [
   { value: "import", label: "底表导入" },
 ];
 
+const PRESET_VIEW_META: Readonly<
+  Record<string, { label: string; icon: LucideIcon }>
+> = {
+  all: { label: "欧洲总地图", icon: Globe },
+  must_use: { label: "必带与重点推荐", icon: Layers },
+  trending: { label: "高热与上升趋势", icon: TrendingUp },
+  by_country: { label: "按国家分组", icon: ListFilter },
+  by_category: { label: "按品类分组", icon: ChevronDown },
+  UK: { label: "英国", icon: ChevronRight },
+  FR: { label: "法国", icon: ChevronRight },
+  DE: { label: "德国", icon: ChevronRight },
+  IT: { label: "意大利", icon: ChevronRight },
+  ES: { label: "西班牙", icon: ChevronRight },
+  PL: { label: "波兰", icon: ChevronRight },
+  Global: { label: "全球", icon: Globe },
+};
+
 function stripViewTabSearchParams(search: string): string {
   const params = new URLSearchParams(search);
   params.delete("view");
   params.delete("tab");
+  params.delete("preset");
   return params.toString();
 }
 
@@ -266,6 +300,219 @@ function renderFullCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode 
   }
 }
 
+function PresetViewCapsuleButton({
+  presetKey,
+  activePreset,
+  onPick,
+}: {
+  presetKey: string;
+  activePreset: string;
+  onPick: (next: string) => void;
+}): ReactNode {
+  const meta = PRESET_VIEW_META[presetKey] ?? { label: presetKey, icon: Globe };
+  const isActive = activePreset === presetKey;
+  return (
+    <button
+      type="button"
+      aria-pressed={isActive}
+      onClick={() => onPick(presetKey)}
+      className={
+        isActive
+          ? "inline-flex items-center gap-1 rounded-full border border-[var(--brand-primary)] bg-[var(--brand-primary)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-inverse)]"
+          : "inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-control)] hover:text-[var(--text-primary)]"
+      }
+    >
+      <Icon icon={meta.icon} size={12} />
+      {meta.label}
+    </button>
+  );
+}
+
+function PresetViewBar({
+  activePreset,
+  onPick,
+}: {
+  activePreset: string;
+  onPick: (next: string) => void;
+}): ReactNode {
+  return (
+    <div
+      role="group"
+      aria-label="预设业务视图"
+      className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-2"
+    >
+      <span className="mr-1 text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+        快捷视图
+      </span>
+      {TOPIC_RADAR_PRESET_VIEWS.map((key) => (
+        <PresetViewCapsuleButton
+          key={key}
+          presetKey={key}
+          activePreset={activePreset}
+          onPick={onPick}
+        />
+      ))}
+      <span
+        aria-hidden="true"
+        className="mx-1 h-4 w-px bg-[var(--border-hairline)]"
+      />
+      {COUNTRY_PRESET_VIEWS.map((key) => (
+        <PresetViewCapsuleButton
+          key={key}
+          presetKey={key}
+          activePreset={activePreset}
+          onPick={onPick}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PresetItemRows({
+  items,
+  openDrawer,
+}: {
+  items: readonly TopicRadarItem[];
+  openDrawer: (item: TopicRadarItem) => void;
+}): ReactNode {
+  return (
+    <ul className="flex flex-col divide-y divide-[var(--border-hairline)]">
+      {items.map((item) => (
+        <li key={item.id}>
+          <button
+            type="button"
+            onClick={() => openDrawer(item)}
+            className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left text-[13px] leading-[20px] hover:bg-[var(--surface-secondary)]"
+          >
+            <span className="font-mono text-[13px] font-semibold text-[var(--text-primary)]">
+              {formatHashtag(item.hashtag_display ?? item.keyword)}
+            </span>
+            {isLiveItem(item) ? (
+              <StatusBadge
+                variant={dataOriginBadgeVariant(resolveDataOrigin(item))}
+              >
+                实时
+              </StatusBadge>
+            ) : null}
+            <span className="min-w-[12rem] flex-1 text-[var(--text-secondary)]">
+              {formatMeaning(item.meaning_zh)}
+            </span>
+            <span className="text-[var(--text-muted)]">
+              {countryDisplay(resolveCountry(item))} · {toPlatformShortCode(item.platform)}
+            </span>
+            <span className="tabular-nums font-medium text-[var(--text-primary)]">
+              {formatVolumeWithUnit(item)}
+            </span>
+            <span className={trendTextClass(resolveHeatTrend(item))}>
+              {resolveHeatTrend(item)}
+            </span>
+            <StatusBadge variant={priorityBadgeVariant(resolveUsagePriority(item))}>
+              {resolveUsagePriority(item)}
+            </StatusBadge>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PresetGroupSection({
+  title,
+  priorityLabel,
+  totalCount,
+  mustUseCount,
+  mustUseHashtags,
+  items,
+  groupKey,
+  copyBusy,
+  copyFeedback,
+  onCopy,
+  openDrawer,
+}: {
+  title: string;
+  priorityLabel: string | null;
+  totalCount: number;
+  mustUseCount: number;
+  mustUseHashtags: readonly string[];
+  items: readonly TopicRadarItem[];
+  groupKey: string;
+  copyBusy: boolean;
+  copyFeedback: string | null;
+  onCopy: () => void;
+  openDrawer: (item: TopicRadarItem) => void;
+}): ReactNode {
+  const [expanded, setExpanded] = useState(true);
+  return (
+    <section
+      aria-label={`分组 ${title}`}
+      className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)]"
+    >
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((previous) => !previous)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <Icon icon={expanded ? ChevronDown : ChevronRight} size={14} />
+          <span className="text-[13px] leading-[20px] font-semibold text-[var(--text-primary)]">
+            {title}
+          </span>
+          {priorityLabel ? (
+            <StatusBadge variant={priorityBadgeVariant(priorityLabel)}>
+              {priorityLabel}
+            </StatusBadge>
+          ) : null}
+          <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+            共 {totalCount} 条 · 必带词 {mustUseCount} 条
+          </span>
+        </button>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={copyBusy}
+          onClick={onCopy}
+        >
+          <Icon icon={copyBusy ? RefreshCw : Copy} size={12} />
+          {copyBusy ? "正在复制" : "复制本组必带词"}
+        </Button>
+      </div>
+      {copyFeedback ? (
+        <p
+          role="status"
+          className="px-3 pb-1 text-[12px] leading-[18px] text-[var(--success-fg)]"
+        >
+          {copyFeedback}
+        </p>
+      ) : null}
+      {expanded ? (
+        <div className="px-3 pb-3">
+          {mustUseHashtags.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hairline)] pb-2">
+              {mustUseHashtags.map((tag, index) => (
+                <span
+                  key={`${groupKey}-${index}`}
+                  className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] px-1.5 py-0.5 font-mono text-[12px] leading-[18px] text-[var(--text-primary)]"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {items.length > 0 ? (
+            <PresetItemRows items={items} openDrawer={openDrawer} />
+          ) : (
+            <p className="py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              本分组暂无词条。
+            </p>
+          )}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function TopicRadarPageContent() {
   const router = useRouter();
   const pathname = usePathname();
@@ -319,6 +566,7 @@ function TopicRadarPageContent() {
   >(null);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportIncludeSeoCols, setExportIncludeSeoCols] = useState(false);
 
   const [exploreState, setExploreState] = useState<{
     open: boolean;
@@ -326,6 +574,24 @@ function TopicRadarPageContent() {
     category?: string;
     profileId?: string;
   }>({ open: false });
+
+  const [showSeoImport, setShowSeoImport] = useState(false);
+  const [seoImportPrefill, setSeoImportPrefill] = useState<{
+    country?: string;
+    productLine?: string;
+  }>({});
+  const [activePreset, setActivePreset] = useState<string>(() =>
+    extractPresetFromSearch(searchKey),
+  );
+  const [groupCopyBusyKey, setGroupCopyBusyKey] = useState<string | null>(null);
+  const [groupCopyFeedback, setGroupCopyFeedback] = useState<string | null>(
+    null,
+  );
+  const [guideCopyBusy, setGuideCopyBusy] = useState(false);
+  const [guideCopyFeedback, setGuideCopyFeedback] = useState<string | null>(
+    null,
+  );
+  const [guideCopyError, setGuideCopyError] = useState<string | null>(null);
 
   const invalidateAll = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["topic-radar"] });
@@ -355,6 +621,7 @@ function TopicRadarPageContent() {
     appliedSearchKeyRef.current = searchKey;
     const parsed = extractInitialFiltersFromSearch(searchKey);
     setActiveTab(parsed.tab ?? "table");
+    setActivePreset(extractPresetFromSearch(searchKey));
     const filterKey = stripViewTabSearchParams(searchKey);
     if (appliedFilterKeyRef.current !== filterKey) {
       appliedFilterKeyRef.current = filterKey;
@@ -387,6 +654,27 @@ function TopicRadarPageContent() {
     if (!nextTab) return;
     setActiveTab(nextTab);
     syncTabToUrl(nextTab);
+  }
+
+  const replaceSearch = useCallback(
+    (nextSearch: string) => {
+      const nextQuery = nextSearch.startsWith("?")
+        ? nextSearch.slice(1)
+        : nextSearch;
+      if (nextQuery === searchKey) return;
+      const basePath =
+        pathname && pathname.length > 0 ? pathname : "/topic-radar";
+      router.replace(
+        nextQuery.length > 0 ? `${basePath}?${nextQuery}` : basePath,
+        { scroll: false },
+      );
+    },
+    [pathname, router, searchKey],
+  );
+
+  function handlePresetChange(nextPreset: string): void {
+    setActivePreset(nextPreset);
+    replaceSearch(withPresetInSearch(searchKey, nextPreset));
   }
 
   useEffect(() => {
@@ -422,6 +710,18 @@ function TopicRadarPageContent() {
   const workspaceItemsQuery = useQuery({
     queryKey: ["topic-radar", "workspace-items"],
     queryFn: () => fetchTopicRadarItems({ limit: 500, sort: "priority_desc" }),
+  });
+
+  const presetSearchParams = useMemo(
+    () => buildTopicRadarItemQuery({ ...filters, limit: 500, offset: 0 }),
+    [filters],
+  );
+  const presetQueryEnabled = activePreset !== "all";
+  const presetItemsQuery = useQuery({
+    queryKey: ["topic-radar", "preset-items", presetSearchParams.toString()],
+    queryFn: () =>
+      fetchTopicRadarItems({ ...filters, limit: 500, offset: 0 }),
+    enabled: presetQueryEnabled,
   });
 
   const analyticsQuery = useQuery({
@@ -622,6 +922,7 @@ function TopicRadarPageContent() {
     setFilters(DEFAULT_FILTERS);
     setCopyFeedback(null);
     setCopyError(null);
+    handlePresetChange("all");
   }
 
   function openBatchModal(): void {
@@ -635,6 +936,21 @@ function TopicRadarPageContent() {
   function openExploreModal(): void {
     setChooserOpen(false);
     setExploreState({ open: true, countryCode: undefined });
+  }
+
+  function openSeoImportModal(): void {
+    setChooserOpen(false);
+    setSeoImportPrefill({});
+    setShowSeoImport(true);
+  }
+
+  function openSeoImportForCell(
+    countryCode: string,
+    productLine: string,
+  ): void {
+    setChooserOpen(false);
+    setSeoImportPrefill({ country: countryCode, productLine });
+    setShowSeoImport(true);
   }
 
   async function handleCopyPackage(): Promise<void> {
@@ -680,12 +996,15 @@ function TopicRadarPageContent() {
 
   async function handleExport(
     format: "xlsx" | "csv" | "json",
+    includeSeoCols: boolean = exportIncludeSeoCols,
   ): Promise<void> {
     setExportingFormat(format);
     setExportError(null);
     setExportFeedback(null);
     try {
-      const outcome = await downloadTopicRadarExport(filters, format);
+      const outcome = await downloadTopicRadarExport(filters, format, {
+        include_seo_cols: includeSeoCols,
+      });
       setExportFeedback(
         `已导出 ${outcome.filename}（${outcome.byteLength} 字节）`,
       );
@@ -702,6 +1021,83 @@ function TopicRadarPageContent() {
     setDrawerError(null);
   }
 
+  async function handleCopyGuidePackage(): Promise<void> {
+    setGuideCopyBusy(true);
+    setGuideCopyError(null);
+    setGuideCopyFeedback(null);
+    try {
+      const result = await fetchTopicRadarItems({
+        ...filters,
+        limit: 500,
+        offset: 0,
+      });
+      const packageItems = selectHashtagPackageItems(result.items);
+      const plainText = buildHashtagClipboardText(result.items);
+      const guideText = buildHashtagGuideClipboardText(result.items);
+      if (plainText.length === 0 && guideText.length === 0) {
+        setGuideCopyFeedback(
+          "当前筛选范围内没有可复制的标签（已排除不建议使用）",
+        );
+        return;
+      }
+      const parts: string[] = [];
+      if (plainText.length > 0) {
+        parts.push(plainText);
+      }
+      if (guideText.length > 0) {
+        parts.push(guideText);
+      }
+      const combined = parts.join("\n\n");
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        navigator.clipboard.writeText
+      ) {
+        await navigator.clipboard.writeText(combined);
+        setGuideCopyFeedback(
+          `已复制双份内容：纯标签串 ${packageItems.length} 条 + 分层使用指南（按 P0/P1/P2 分层，共 ${result.items.length} 条词条）`,
+        );
+      } else {
+        setGuideCopyFeedback(
+          `当前浏览器不支持自动剪贴板，已生成双份内容：${combined.slice(0, 160)}`,
+        );
+      }
+    } catch (error) {
+      setGuideCopyError(`复制失败：${getErrorMessage(error)}`);
+    } finally {
+      setGuideCopyBusy(false);
+    }
+  }
+
+  async function handleCopyGroupHashtags(
+    groupKey: string,
+    hashtags: readonly string[],
+  ): Promise<void> {
+    setGroupCopyBusyKey(groupKey);
+    setGroupCopyFeedback(null);
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        navigator.clipboard.writeText &&
+        hashtags.length > 0
+      ) {
+        await navigator.clipboard.writeText(hashtags.join(" "));
+        setGroupCopyFeedback(`已复制「${groupKey}」的 ${hashtags.length} 条必带词`);
+      } else if (hashtags.length === 0) {
+        setGroupCopyFeedback(`「${groupKey}」暂无必带词可复制`);
+      } else {
+        setGroupCopyFeedback(
+          `当前浏览器不支持自动剪贴板，本组必带词：${hashtags.slice(0, 8).join(" ")}`,
+        );
+      }
+    } catch (error) {
+      setGroupCopyFeedback(`复制失败：${getErrorMessage(error)}`);
+    } finally {
+      setGroupCopyBusyKey(null);
+    }
+  }
+
   function handleExploreViewInRadar(
     countryCode?: string,
     category?: string,
@@ -710,6 +1106,7 @@ function TopicRadarPageContent() {
     setActiveTab("table");
     syncTabToUrl("table");
     setQInput("");
+    handlePresetChange("all");
     setFilters((previous) => ({
       ...previous,
       q: "",
@@ -782,6 +1179,19 @@ function TopicRadarPageContent() {
   }, [categoryLineOptions, filters]);
 
   const items = itemsQuery.data?.items ?? [];
+  const presetSourceItems = presetItemsQuery.data?.items ?? [];
+  const presetFilteredItems = useMemo(
+    () => applyPresetViewFilter(presetSourceItems, activePreset),
+    [presetSourceItems, activePreset],
+  );
+  const presetGroups = useMemo(
+    () => groupItemsForPreset(presetFilteredItems, activePreset),
+    [presetFilteredItems, activePreset],
+  );
+  const presetGroupedByCountry = activePreset === "by_country";
+  const presetGroupedByCategory = activePreset === "by_category";
+  const presetListActive =
+    activePreset !== "all" && !presetGroupedByCountry && !presetGroupedByCategory;
   const total = itemsQuery.data?.total ?? 0;
   const limit = 50;
   const offset = filters.offset ?? 0;
@@ -868,6 +1278,14 @@ function TopicRadarPageContent() {
                     onClick={openExploreModal}
                   >
                     从产品档案挖掘
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                    onClick={openSeoImportModal}
+                  >
+                    从 SEO 词表生成标签
                   </button>
                 </div>
               ) : null}
@@ -973,6 +1391,16 @@ function TopicRadarPageContent() {
                   type="button"
                   variant="secondary"
                   size="sm"
+                  onClick={handleCopyGuidePackage}
+                  disabled={guideCopyBusy}
+                >
+                  <Icon icon={guideCopyBusy ? RefreshCw : Check} size={14} />
+                  {guideCopyBusy ? "正在生成" : "复制双份内容（纯标签串 + 分层指南）"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
                   onClick={resetFilters}
                 >
                   <Icon icon={RotateCcw} size={14} />
@@ -982,7 +1410,7 @@ function TopicRadarPageContent() {
                   复制时自动排除不建议使用，按优先级、相关性、热度排序
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
                   视图：
                 </span>
@@ -1016,6 +1444,12 @@ function TopicRadarPageContent() {
                     完整 15 列
                   </button>
                 </div>
+                <CheckboxChip
+                  label="导出含 SEO 扩展列（19 列）"
+                  checked={exportIncludeSeoCols}
+                  onChange={setExportIncludeSeoCols}
+                  title="勾选后导出文件追加 SEO 扩展列"
+                />
               </div>
             </div>
 
@@ -1121,9 +1555,149 @@ function TopicRadarPageContent() {
                 {copyError}
               </p>
             ) : null}
+            {guideCopyFeedback ? (
+              <p
+                role="status"
+                className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
+              >
+                {guideCopyFeedback}
+              </p>
+            ) : null}
+            {guideCopyError ? (
+              <p
+                role="alert"
+                className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+              >
+                {guideCopyError}
+              </p>
+            ) : null}
           </div>
 
-          {itemsQuery.isLoading ? (
+          <PresetViewBar activePreset={activePreset} onPick={handlePresetChange} />
+
+          {groupCopyFeedback ? (
+            <p
+              role="status"
+              className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
+            >
+              {groupCopyFeedback}
+            </p>
+          ) : null}
+
+          {presetListActive ? (
+            <div
+              aria-label="快捷视图结果"
+              className="flex flex-col gap-3"
+            >
+              {presetItemsQuery.isLoading ? (
+                <D10StateBoundary
+                  state="loading"
+                  title="正在读取快捷视图词条"
+                  description="正在按当前快捷视图加载词条，请稍候。"
+                />
+              ) : null}
+              {presetItemsQuery.isError ? (
+                <D10StateBoundary
+                  state={mapApiErrorToD10State(presetItemsQuery.error)}
+                  title="快捷视图读取失败"
+                  description="无法读取词条列表；这不代表当前工作区没有数据。"
+                  details={getErrorMessage(presetItemsQuery.error)}
+                  onRetry={() => void presetItemsQuery.refetch()}
+                />
+              ) : null}
+              {!presetItemsQuery.isLoading &&
+              !presetItemsQuery.isError &&
+              presetFilteredItems.length === 0 ? (
+                <D10StateBoundary
+                  state="empty"
+                  title="当前快捷视图暂无词条"
+                  description="可切回总览视图，或调整筛选条件后再试。"
+                  actionLabel="切回总览视图"
+                  onAction={() => handlePresetChange("all")}
+                />
+              ) : null}
+              {presetFilteredItems.length > 0 ? (
+                <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)]">
+                  <p className="border-b border-[var(--border-hairline)] px-3 py-2 text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
+                    共 {presetFilteredItems.length} 条词条
+                  </p>
+                  <PresetItemRows
+                    items={presetFilteredItems}
+                    openDrawer={openDrawer}
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {presetGroupedByCountry || presetGroupedByCategory ? (
+            <div
+              aria-label="分组视图结果"
+              className="flex flex-col gap-3"
+            >
+              {presetItemsQuery.isLoading ? (
+                <D10StateBoundary
+                  state="loading"
+                  title="正在读取分组词条"
+                  description="正在按当前分组视图加载词条，请稍候。"
+                />
+              ) : null}
+              {presetItemsQuery.isError ? (
+                <D10StateBoundary
+                  state={mapApiErrorToD10State(presetItemsQuery.error)}
+                  title="分组视图读取失败"
+                  description="无法读取词条列表；这不代表当前工作区没有数据。"
+                  details={getErrorMessage(presetItemsQuery.error)}
+                  onRetry={() => void presetItemsQuery.refetch()}
+                />
+              ) : null}
+              {!presetItemsQuery.isLoading &&
+              !presetItemsQuery.isError &&
+              presetFilteredItems.length === 0 ? (
+                <D10StateBoundary
+                  state="empty"
+                  title="当前分组视图暂无词条"
+                  description="可切回总览视图，或调整筛选条件后再试。"
+                  actionLabel="切回总览视图"
+                  onAction={() => handlePresetChange("all")}
+                />
+              ) : null}
+              {presetGroups.map((group) => (
+                <PresetGroupSection
+                  key={group.key}
+                  groupKey={group.key}
+                  title={
+                    presetGroupedByCountry
+                      ? countryDisplay(group.title)
+                      : group.title
+                  }
+                  priorityLabel={
+                    presetGroupedByCountry
+                      ? null
+                      : ((group as { productLinePriority?: string })
+                          .productLinePriority ?? null)
+                  }
+                  totalCount={group.totalCount}
+                  mustUseCount={group.mustUseCount}
+                  mustUseHashtags={group.mustUseHashtags}
+                  items={group.items}
+                  copyBusy={groupCopyBusyKey === group.key}
+                  copyFeedback={groupCopyFeedback}
+                  onCopy={() =>
+                    void handleCopyGroupHashtags(
+                      presetGroupedByCountry
+                        ? countryDisplay(group.title)
+                        : group.title,
+                      group.mustUseHashtags,
+                    )
+                  }
+                  openDrawer={openDrawer}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {itemsQuery.isLoading && activePreset === "all" ? (
             <D10StateBoundary
               state="loading"
               title="正在读取 Hashtag 词库"
@@ -1131,7 +1705,7 @@ function TopicRadarPageContent() {
             />
           ) : null}
 
-          {itemsQuery.isError ? (
+          {itemsQuery.isError && activePreset === "all" ? (
             <D10StateBoundary
               state={mapApiErrorToD10State(itemsQuery.error)}
               title="词库读取失败"
@@ -1151,7 +1725,7 @@ function TopicRadarPageContent() {
             />
           ) : null}
 
-          {!itemsQuery.isError && items.length > 0 ? (
+          {!itemsQuery.isError && items.length > 0 && activePreset === "all" ? (
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
                 <p className="tabular-nums">
@@ -1397,6 +1971,7 @@ function TopicRadarPageContent() {
                 category,
               })
             }
+            onOpenSeoImport={openSeoImportForCell}
           />
         </section>
       ) : null}
@@ -1415,6 +1990,7 @@ function TopicRadarPageContent() {
             error={candidatesQuery.error}
             onRetry={() => void candidatesQuery.refetch()}
             onClassified={invalidateAll}
+            onOpenDrawer={openDrawer}
           />
         </section>
       ) : null}
@@ -1484,6 +2060,16 @@ function TopicRadarPageContent() {
           setExploreState((previous) => ({ ...previous, open: false }))
         }
         onViewInRadar={handleExploreViewInRadar}
+      />
+
+      <SeoImportModal
+        open={showSeoImport}
+        onClose={() => setShowSeoImport(false)}
+        onCommitted={() => {
+          invalidateAll();
+        }}
+        initialCountry={seoImportPrefill.country}
+        initialProductLine={seoImportPrefill.productLine}
       />
     </>
   );

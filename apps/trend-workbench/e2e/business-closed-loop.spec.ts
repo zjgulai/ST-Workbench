@@ -29,7 +29,7 @@ async function loginAsDemo(page: Page): Promise<void> {
   await expect
     .poll(() => new URL(page.url()).pathname, { timeout: 20_000 })
     .toBe("/overview");
-  await expect(page.locator("#main h1")).toHaveText("今日待办");
+  await expect(page.locator("#main h1")).toHaveText("词库统计总览");
 }
 
 test.describe.configure({ mode: "serial" });
@@ -63,7 +63,7 @@ test.describe("鉴权闭环", () => {
     await expect
       .poll(() => new URL(page.url()).pathname, { timeout: 15_000 })
       .toBe("/overview");
-    await expect(page.locator("#main h1")).toHaveText("今日待办");
+    await expect(page.locator("#main h1")).toHaveText("词库统计总览");
   });
 });
 
@@ -225,10 +225,10 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
       drawer.locator('section[aria-label="核心话题量"]'),
     ).toBeVisible();
     await expect(
-      drawer.locator('section[aria-label="近期热门原帖样本（Top 5）"]'),
+      drawer.locator('section[aria-label="热门原帖参考（Top 3）"]'),
     ).toBeVisible();
 
-    const ownerInput = drawer.getByLabel("负责人", { exact: true });
+    const ownerInput = drawer.getByLabel("品线 MC 负责人", { exact: true });
     await expect(ownerInput).toBeVisible();
     const persistedOwner = "E2E负责人";
     await ownerInput.fill(persistedOwner);
@@ -325,19 +325,86 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await waitForNoLoadingBoundary(page);
   });
 
-  await test.step("Hashtag 词库：覆盖缺口与平台分布标签页", async () => {
+  await test.step("Hashtag 词库：覆盖缺口与平台分布标签页（词库全景仪表盘）", async () => {
     const main = page.locator("#main");
     await main
       .getByRole("tab", { name: /^覆盖缺口与平台分布/ })
       .click();
-    const gapSection = main.locator(
-      'section[aria-label="欧洲 6 国 × 8 大母婴品类缺口表"]',
+    const dashboard = main.locator('[aria-label="词库全景仪表盘"]');
+    await expect(dashboard).toBeVisible({ timeout: 15_000 });
+
+    const matrixSection = dashboard.locator(
+      'section[aria-labelledby="product-line-matrix-heading"]',
     );
-    await expect(gapSection).toBeVisible({ timeout: 15_000 });
-    await expect(gapSection).toContainText("欧洲 6 国 × 8 大母婴品类缺口表");
+    await expect(matrixSection).toBeVisible();
     await expect(
-      main.getByRole("button", { name: "缺词 · 去补充" }).first(),
-    ).toBeVisible({ timeout: 15_000 });
+      matrixSection.getByRole("heading", { level: 2 }),
+    ).toHaveText(
+      "欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表",
+    );
+    const matrixTable = matrixSection
+      .locator('[role="region"][aria-label="欧洲 6 国与 5 大品线关键词梳理统计表"]')
+      .locator("table");
+    await expect(matrixTable).toBeVisible();
+    await expect(matrixTable.locator("thead th")).toHaveCount(6);
+    await expect(matrixTable.locator("tbody tr")).toHaveCount(7);
+    await expect(matrixTable.locator("tbody td")).toHaveCount(35);
+    for (const line of [
+      "吸奶器(P0)",
+      "喂养(P0)",
+      "婴幼儿(P0)",
+      "服纺(P1)",
+      "家纺与出行(P1)",
+    ]) {
+      await expect(
+        matrixTable.locator("thead th").filter({ hasText: line }),
+      ).toHaveCount(1);
+    }
+    for (const country of [
+      "英国 (UK)",
+      "法国 (FR)",
+      "德国 (DE)",
+      "意大利 (IT)",
+      "西班牙 (ES)",
+      "波兰 (PL)",
+      "全球 (Global)",
+    ]) {
+      await expect(
+        matrixTable.locator('tbody th[scope="row"]', { hasText: country }),
+      ).toHaveCount(1);
+    }
+
+    const progressCard = dashboard.locator(
+      'section[aria-labelledby="mc-triage-progress-heading"]',
+    );
+    await expect(
+      progressCard.getByRole("heading", { level: 2 }),
+    ).toHaveText("各品线 MC 人工筛选与重点监测进度");
+    await expect(progressCard.getByRole("progressbar")).toHaveCount(5);
+    await expect(
+      progressCard.getByRole("link", { name: "去清零待筛池", exact: true }),
+    ).toHaveAttribute("href", "/topic-radar?view=candidates");
+
+    const platformCard = dashboard.locator(
+      'section[aria-labelledby="platform-native-heading"]',
+    );
+    await expect(
+      platformCard.getByRole("heading", { level: 2 }),
+    ).toHaveText("各社媒平台原生口径统计（不跨平台混加）");
+    await expect(platformCard.locator("article")).toHaveCount(4);
+    for (const title of [
+      "IG（帖子量）",
+      "TT（视频浏览量）",
+      "YT（视频量 + 播放量参考）",
+      "FB（存量手工维护）",
+    ]) {
+      await expect(
+        platformCard.getByRole("heading", { level: 3, name: title, exact: true }),
+      ).toBeVisible();
+    }
+    await expect(platformCard).toContainText(
+      "播放量参考（样本累计播放量中位）：",
+    );
   });
 
   await test.step("Hashtag 词库：导出标准 Excel 并校验二进制响应", async () => {

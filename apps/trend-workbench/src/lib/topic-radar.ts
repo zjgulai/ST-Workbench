@@ -411,6 +411,14 @@ export function platformDefaultCaliber(value: string): string {
   return "其他";
 }
 
+export function platformNativeCaliber(value: string): string {
+  const canonical = normalizePlatformValue(value);
+  if (canonical === "instagram") return "帖子量";
+  if (canonical === "youtube") return "视频量";
+  if (canonical === "tiktok") return "浏览量";
+  return "其他";
+}
+
 export function localeToCountry(locale: string | null | undefined): string {
   if (typeof locale !== "string" || locale.trim().length === 0) return "Global";
   const trimmed = locale.trim();
@@ -454,7 +462,7 @@ export function resolveCountry(item: TopicRadarItem): string {
 export function resolveStatCaliber(item: TopicRadarItem): string {
   const raw = item.stat_caliber?.trim();
   if (raw && raw.length > 0) return raw;
-  return platformDefaultCaliber(item.platform);
+  return platformNativeCaliber(item.platform);
 }
 
 export function resolveTagType(item: TopicRadarItem): string {
@@ -486,6 +494,13 @@ export function isCoreUsablePriority(priority: string | null | undefined): boole
 }
 
 export function formatMeaning(value: string | null | undefined): string {
+  if (typeof value !== "string") return "未标注";
+  const trimmed = normalizeNfc(value);
+  if (trimmed.length === 0 || trimmed === "未标注") return "未标注";
+  return trimmed;
+}
+
+export function formatEnglishRef(value: string | null | undefined): string {
   if (typeof value !== "string") return "未标注";
   const trimmed = normalizeNfc(value);
   if (trimmed.length === 0 || trimmed === "未标注") return "未标注";
@@ -557,6 +572,13 @@ export function formatPrimaryVolume(item: TopicRadarItem): string {
   return formatCount(finiteVolume) ?? "未测";
 }
 
+export function formatVolumeUnitLabel(caliber: string): string {
+  if (caliber === "帖子量") return "帖";
+  if (caliber === "视频量") return "条视频";
+  if (caliber === "浏览量") return "次播放";
+  return "";
+}
+
 export function formatCategoryList(
   categories: readonly string[] | null | undefined,
 ): string {
@@ -589,6 +611,20 @@ export function formatStatusLabel(status: string | null | undefined): string {
 export function formatSourceType(sourceType: string | null | undefined): string {
   if (!sourceType) return "未测";
   return SOURCE_TYPE_LABELS[sourceType] ?? sourceType;
+}
+
+const CANDIDATE_SOURCE_LABELS: Readonly<Record<string, string>> = {
+  import: "SEO 词表转化",
+  profile_exploration: "档案采集",
+  manual: "社区拓词",
+  direct_input: "手工导入",
+};
+
+export function formatCandidateSourceLabel(
+  sourceType: string | null | undefined,
+): string {
+  if (typeof sourceType !== "string") return "未测";
+  return CANDIDATE_SOURCE_LABELS[sourceType.trim()] ?? "未测";
 }
 
 export function resolveDataOrigin(
@@ -1205,3 +1241,280 @@ export function metaOptionList(
   }
   return fallback.map((item) => ({ value: item, label: item }));
 }
+
+// New V3 Helpers
+// 5 product lines -> 15 canonical categories, aligned with backend topic_radar_constants.py
+export const PRODUCT_LINES_MAP: Readonly<Record<string, string[]>> = {
+  "吸奶器": ["吸奶器", "乳房按摩仪"],
+  "喂养": ["奶瓶清洗机", "奶瓶消毒机", "暖奶器"],
+  "婴幼儿": ["婴儿监视器", "白噪音机", "吸鼻器"],
+  "服纺": ["哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球"],
+  "家纺与出行": ["婴儿背带", "孕妇枕", "婴儿推车"],
+};
+
+export const PRODUCT_LINES: readonly string[] = Object.keys(PRODUCT_LINES_MAP);
+
+export const PRODUCT_LINE_PRIORITY_MAP: Readonly<Record<string, string>> = {
+  "吸奶器": "P0必须使用",
+  "喂养": "P0必须使用",
+  "婴幼儿": "P0必须使用",
+  "服纺": "P1重点推荐",
+  "家纺与出行": "P1重点推荐",
+};
+
+export const PRODUCT_LINE_KEYS_SUFFIXED: readonly string[] = [
+  "吸奶器(P0)",
+  "喂养(P0)",
+  "婴幼儿(P0)",
+  "服纺(P1)",
+  "家纺与出行(P1)",
+];
+
+export function normalizeProductLine(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim();
+  if (trimmed in PRODUCT_LINES_MAP) return trimmed;
+  // Backend writes suffixed values like 吸奶器(P0); strip the suffix for grouping.
+  const base = trimmed.replace(/\((?:P0|P1|P2|P3)\)$/, "").trim();
+  if (base in PRODUCT_LINES_MAP) return base;
+  return "";
+}
+
+export function productLinePriorityLabel(
+  value: string | null | undefined,
+): "P0" | "P1" | "" {
+  const raw = (value ?? "").trim();
+  if (!raw) return "";
+  if (raw.includes("(P0)")) return "P0";
+  if (raw.includes("(P1)")) return "P1";
+  const priority = PRODUCT_LINE_PRIORITY_MAP[normalizeProductLine(raw)] ?? "";
+  if (priority.startsWith("P0")) return "P0";
+  if (priority.startsWith("P1")) return "P1";
+  return "";
+}
+
+export function formatProductLineLabel(
+  value: string | null | undefined,
+): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "未标注";
+  const base = normalizeProductLine(raw);
+  if (!base) return raw;
+  if (/\(P[0-3]\)$/.test(raw)) return raw;
+  const priority = productLinePriorityLabel(raw);
+  return priority ? `${base}(${priority})` : base;
+}
+
+export function resolveItemProductLineLabel(item: TopicRadarItem): string {
+  return formatProductLineLabel(item.product_line);
+}
+
+export function resolveItemEnglishRef(item: TopicRadarItem): string {
+  return formatEnglishRef(item.english_ref);
+}
+
+export function normalizeSubCategory(
+  productLine: string,
+  value: string | null | undefined,
+): string {
+  const trimmed = value?.trim() ?? "";
+  const subCategories = PRODUCT_LINES_MAP[productLine] ?? [];
+  if (subCategories.includes(trimmed)) return trimmed;
+  // Backend may write the canonical category without a product line context; find its line.
+  for (const [line, categories] of Object.entries(PRODUCT_LINES_MAP)) {
+    if (categories.includes(trimmed)) return trimmed;
+  }
+  return "";
+}
+
+export function resolveItemProductLine(item: TopicRadarItem): string {
+  return normalizeProductLine((item as any).product_line);
+}
+
+export function resolveItemSubCategory(item: TopicRadarItem): string {
+  const productLine = resolveItemProductLine(item);
+  return normalizeSubCategory(productLine, (item as any).sub_scenario);
+}
+
+export const TOPIC_RADAR_PRESET_VIEWS = [
+  "all", "must_use", "trending", "by_country", "by_category",
+] as const;
+
+export const COUNTRY_PRESET_VIEWS = [
+  "UK", "FR", "DE", "IT", "ES", "PL", "Global",
+] as const;
+
+export const ALL_PRESET_VIEW_KEYS = [
+  ...TOPIC_RADAR_PRESET_VIEWS,
+  ...COUNTRY_PRESET_VIEWS,
+] as const;
+
+export function normalizePresetKey(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  if (ALL_PRESET_VIEW_KEYS.includes(trimmed as any)) return trimmed;
+  return "all";
+}
+
+export function applyPresetViewFilter(
+  items: readonly TopicRadarItem[],
+  presetKey: string,
+): TopicRadarItem[] {
+  if (presetKey === "all") return [...items];
+  if (presetKey === "must_use") {
+    return items.filter(
+      (i) => i.usage_priority === "P0必须使用" || i.usage_priority === "P1重点推荐",
+    );
+  }
+  if (presetKey === "trending") {
+    return [...items]
+      .filter((i) => i.heat_trend === "快速上升" || i.heat_trend === "稳定上升")
+      .sort((a, b) => Number(b.heat_score ?? 0) - Number(a.heat_score ?? 0));
+  }
+  if (COUNTRY_PRESET_VIEWS.includes(presetKey as any)) {
+    return items.filter((i) => resolveCountry(i) === presetKey);
+  }
+  return [...items];
+}
+
+export function extractPresetFromSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  return normalizePresetKey(params.get("preset"));
+}
+
+export function withPresetInSearch(search: string, presetKey: string): string {
+  const params = new URLSearchParams(search);
+  params.set("preset", presetKey);
+  return '?' + params.toString();
+}
+
+export function groupItemsForPreset(
+  items: readonly TopicRadarItem[],
+  presetKey: string,
+) {
+  if (presetKey === "by_country") {
+    return COUNTRY_PRESET_VIEWS.filter(c => c !== "Global").map(c => {
+      const countryItems = items.filter(i => resolveCountry(i) === c);
+      const p0p1 = countryItems.filter(i => i.usage_priority === "P0必须使用" || i.usage_priority === "P1重点推荐");
+      return {
+        key: c,
+        title: c,
+        items: countryItems,
+        totalCount: countryItems.length,
+        mustUseCount: p0p1.length,
+        mustUseHashtags: p0p1.map(i => i.hashtag_display ?? i.keyword).map(h => h.startsWith("#") ? h : "#" + h)
+      };
+    });
+  }
+  if (presetKey === "by_category") {
+    const groups: {
+      key: string;
+      title: string;
+      productLine: string;
+      productLinePriority: string;
+      subCategory: string;
+      items: TopicRadarItem[];
+      totalCount: number;
+      mustUseCount: number;
+      mustUseHashtags: string[];
+    }[] = [];
+    for (const pl of PRODUCT_LINES) {
+      for (const sc of PRODUCT_LINES_MAP[pl]!) {
+        const catItems = items.filter(
+          (i) =>
+            resolveItemProductLine(i) === pl &&
+            resolveItemSubCategory(i) === sc,
+        );
+        const p0p1 = catItems.filter(
+          (i) => i.usage_priority === "P0必须使用" || i.usage_priority === "P1重点推荐",
+        );
+        groups.push({
+          key: `${pl}-${sc}`,
+          title: `${pl} · ${sc}`,
+          productLine: pl,
+          productLinePriority: PRODUCT_LINE_PRIORITY_MAP[pl] ?? "P3观察研究",
+          subCategory: sc,
+          items: catItems,
+          totalCount: catItems.length,
+          mustUseCount: p0p1.length,
+          mustUseHashtags: p0p1
+            .map((i) => i.hashtag_display ?? i.keyword)
+            .map((h) => (h.startsWith("#") ? h : "#" + h)),
+        });
+      }
+    }
+    // Items without a canonical product line land in one trailing 未标注品线 group.
+    const unassigned = items.filter((i) => resolveItemProductLine(i) === "");
+    if (unassigned.length > 0) {
+      const p0p1 = unassigned.filter(
+        (i) => i.usage_priority === "P0必须使用" || i.usage_priority === "P1重点推荐",
+      );
+      groups.push({
+        key: "未标注品线",
+        title: "未标注品线",
+        productLine: "",
+        productLinePriority: "P3观察研究",
+        subCategory: "",
+        items: unassigned,
+        totalCount: unassigned.length,
+        mustUseCount: p0p1.length,
+        mustUseHashtags: p0p1
+          .map((i) => i.hashtag_display ?? i.keyword)
+          .map((h) => (h.startsWith("#") ? h : "#" + h)),
+      });
+    }
+    return groups;
+  }
+  return [];
+}
+
+export function buildHashtagGuideClipboardText(
+  items: readonly TopicRadarItem[],
+): string {
+  const p0 = items.filter((i) => i.usage_priority === "P0必须使用");
+  const p1 = items.filter((i) => i.usage_priority === "P1重点推荐");
+  const p2 = items.filter(
+    (i) => i.usage_priority === "P2灵活选用" || i.usage_priority === "P3观察研究",
+  );
+
+  let text = "";
+  if (p0.length > 0) {
+    text += "【P0 必带核心标签】\n";
+    p0.forEach((i) => {
+      text += (i.hashtag_display ?? i.keyword) + " " + (i.meaning_zh ?? "未标注") + " (" + ((i as any).english_ref ?? (i as any).seo_seed_keyword ?? "未标注") + ")\n";
+    });
+    text += "\n";
+  }
+  if (p1.length > 0) {
+    text += "【P1 重点推荐标签】\n";
+    p1.forEach((i) => {
+      text += (i.hashtag_display ?? i.keyword) + " " + (i.meaning_zh ?? "未标注") + " (" + ((i as any).english_ref ?? (i as any).seo_seed_keyword ?? "未标注") + ")\n";
+    });
+    text += "\n";
+  }
+  if (p2.length > 0) {
+    text += "【P2 场景与功能补充】\n";
+    p2.forEach((i) => {
+      text += (i.hashtag_display ?? i.keyword) + " " + (i.meaning_zh ?? "未标注") + " (" + ((i as any).english_ref ?? (i as any).seo_seed_keyword ?? "未标注") + ")\n";
+    });
+  }
+  return text.trim();
+}
+
+export function resolveYouTubeDualMetrics(item: TopicRadarItem): {
+  videoCount: number | null;
+  viewCount: number | null;
+} {
+  const raw = item.raw_metrics as any;
+  return {
+    videoCount: typeof raw?.video_count === "number" ? raw.video_count : null,
+    viewCount: typeof raw?.view_count === "number" ? raw.view_count : null,
+  };
+}
+
+export function formatYouTubeDualMetrics(item: TopicRadarItem): string {
+  const { videoCount, viewCount } = resolveYouTubeDualMetrics(item);
+  return "视频量 " + (videoCount ?? 0) + " 条 · 播放量参考 " + (viewCount ?? 0) + " 次";
+}
+
+export function formatProductLine(val: string | null): string { return val ?? "未标注"; }
+export function formatSubScenario(val: string | null): string { return val ?? "未标注"; }
+export function formatSeoSeedKeyword(val: string | null): string { return val ?? "未标注"; }

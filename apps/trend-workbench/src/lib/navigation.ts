@@ -46,7 +46,7 @@ export type NavIconName =
   | "list-checks"
   | "database";
 
-export type NavGroupId = "observe" | "create" | "govern";
+export type NavGroupId = "collect" | "insight";
 
 export type NavItem = Readonly<{
   id: string;
@@ -65,30 +65,60 @@ export type NavGroup = Readonly<{
 
 export const APP_NAV_GROUPS: readonly NavGroup[] = [
   {
-    id: "observe",
-    label: "找词与趋势",
+    id: "collect",
+    label: "Hashtag 采集与统计",
     items: [
-      {
-        id: "overview",
-        label: "今日待办",
-        href: "/overview",
-        group: "observe",
-        icon: "telescope",
-        description: "汇总当前重点话题、待确认选题和今日优先处理事项",
-      },
       {
         id: "topic-radar",
         label: "Hashtag 词库",
         href: "/topic-radar",
-        group: "observe",
+        group: "collect",
         icon: "radar",
-        description: "按国家、品类和平台查看欧洲热门标签与搜索热度",
+        description: "按国家、品类和平台查看欧洲热门 Hashtag 与搜索热度",
       },
+      {
+        id: "overview",
+        label: "词库统计总览",
+        href: "/overview",
+        group: "collect",
+        icon: "telescope",
+        description: "汇总词库保留、重点监测、待 MC 筛选与近期上升标签",
+      },
+      {
+        id: "watchlist",
+        label: "重点监测与日更",
+        href: "/watchlist",
+        group: "collect",
+        icon: "list-checks",
+        description: "设置重点监测标签的日更计划，并查看最近一次更新时间",
+      },
+      {
+        id: "profiles",
+        label: "品线词根档案",
+        href: "/profiles",
+        group: "collect",
+        icon: "package",
+        description: "按 5 大品线与 15 细分品类维护各国母语词根与表达习惯",
+      },
+      {
+        id: "sources",
+        label: "采集连接与额度",
+        href: "/sources",
+        group: "collect",
+        icon: "database",
+        description: "查看各采集连接状态、更新额度与最近采集时间",
+      },
+    ],
+  },
+  {
+    id: "insight",
+    label: "内容洞察参考 (2027)",
+    items: [
       {
         id: "virals",
         label: "热门视频参考",
         href: "/virals",
-        group: "observe",
+        group: "insight",
         icon: "flame",
         description: "查看欧洲热门母婴视频的拍摄形式、切入角度与可借鉴做法",
       },
@@ -96,21 +126,15 @@ export const APP_NAV_GROUPS: readonly NavGroup[] = [
         id: "voc",
         label: "用户痛点原声",
         href: "/voc",
-        group: "observe",
+        group: "insight",
         icon: "messages",
         description: "按场景整理欧洲妈妈的真实评论、常见抱怨与关注点",
       },
-    ],
-  },
-  {
-    id: "create",
-    label: "选题与脚本",
-    items: [
       {
         id: "briefs",
         label: "选题单",
         href: "/briefs",
-        group: "create",
+        group: "insight",
         icon: "clipboard",
         description: "把词库趋势和用户痛点整理成可执行的选词与选题清单",
       },
@@ -118,39 +142,9 @@ export const APP_NAV_GROUPS: readonly NavGroup[] = [
         id: "drafts",
         label: "脚本草稿",
         href: "/drafts",
-        group: "create",
+        group: "insight",
         icon: "pen-line",
         description: "为普通用户分享和品牌官方账号分别准备短视频口播脚本",
-      },
-      {
-        id: "profiles",
-        label: "产品档案",
-        href: "/profiles",
-        group: "create",
-        icon: "package",
-        description: "维护目标国家的母婴产品卖点、适用人群与当地表达习惯",
-      },
-    ],
-  },
-  {
-    id: "govern",
-    label: "更新与设置",
-    items: [
-      {
-        id: "watchlist",
-        label: "定时更新",
-        href: "/watchlist",
-        group: "govern",
-        icon: "list-checks",
-        description: "设置需要持续跟踪的关键词，并查看最近一次自动更新时间",
-      },
-      {
-        id: "sources",
-        label: "数据连接与额度",
-        href: "/sources",
-        group: "govern",
-        icon: "database",
-        description: "查看各平台数据连接状态、更新额度与最近采集时间",
       },
     ],
   },
@@ -161,9 +155,8 @@ export const NAV_ITEMS: readonly NavItem[] = APP_NAV_GROUPS.flatMap(
 );
 
 export const NAV_GROUP_BY_ID: Readonly<Record<NavGroupId, NavGroup>> = {
-  observe: APP_NAV_GROUPS[0],
-  create: APP_NAV_GROUPS[1],
-  govern: APP_NAV_GROUPS[2],
+  collect: APP_NAV_GROUPS[0],
+  insight: APP_NAV_GROUPS[1],
 };
 
 /** 最长前缀精确匹配当前导航项。 */

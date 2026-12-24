@@ -42,6 +42,7 @@ import {
   resolveStatCaliber,
   resolveTagType,
   resolveUsagePriority,
+  resolveYouTubeDualMetrics,
   trendBadgeVariant,
 } from "@/lib/topic-radar";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
@@ -115,6 +116,10 @@ export function HashtagDrawer({
   onCreateBrief,
 }: HashtagDrawerProps) {
   const [meaningZh, setMeaningZh] = useState("");
+  const [productLine, setProductLine] = useState("");
+  const [subScenario, setSubScenario] = useState("");
+  const [englishRef, setEnglishRef] = useState("");
+  const [seoSeedKeyword, setSeoSeedKeyword] = useState("");
   const [tagType, setTagType] = useState("产品词");
   const [usagePriority, setUsagePriority] = useState("P3观察研究");
   const [relevanceLevel, setRelevanceLevel] = useState("中");
@@ -130,6 +135,10 @@ export function HashtagDrawer({
   useEffect(() => {
     if (!item) return;
     setMeaningZh(item.meaning_zh ?? "");
+    setProductLine(item.product_line ?? "");
+    setSubScenario(item.sub_scenario ?? "");
+    setEnglishRef(item.english_ref ?? "");
+    setSeoSeedKeyword(item.seo_seed_keyword ?? "");
     setTagType(resolveTagType(item));
     setUsagePriority(resolveUsagePriority(item));
     setRelevanceLevel(resolveRelevance(item));
@@ -193,13 +202,17 @@ export function HashtagDrawer({
     [meta, selectedChannels],
   );
   const samplePosts = useMemo(
-    () => sanitizeSamplePosts(item?.sample_posts ?? [], 5),
+    () => sanitizeSamplePosts(item?.sample_posts ?? [], 3),
     [item],
   );
 
   if (!item) return null;
 
   const isFacebook = item.platform === "facebook";
+  const isYouTube = item.platform === "youtube";
+  const youtubeMetrics = isYouTube
+    ? resolveYouTubeDualMetrics(item)
+    : { videoCount: null, viewCount: null };
   const hashtag = formatHashtag(item.hashtag_display ?? item.keyword);
   const dataOrigin = resolveDataOrigin(item);
   const volumeText = formatPrimaryVolume(item);
@@ -218,11 +231,20 @@ export function HashtagDrawer({
     }
     const cleanedMeaning = normalizeNfc(meaningZh);
     const cleanedOwner = normalizeNfc(ownerName);
+    const cleanedProductLine = normalizeNfc(productLine);
+    const cleanedSubScenario = normalizeNfc(subScenario);
+    const cleanedEnglishRef = normalizeNfc(englishRef);
+    const cleanedSeoSeedKeyword = normalizeNfc(seoSeedKeyword);
     return {
       meaning_zh:
         cleanedMeaning.length === 0 || cleanedMeaning === "未标注"
           ? null
           : cleanedMeaning,
+      product_line: cleanedProductLine.length === 0 ? null : cleanedProductLine,
+      sub_scenario: cleanedSubScenario.length === 0 ? null : cleanedSubScenario,
+      english_ref: cleanedEnglishRef.length === 0 ? null : cleanedEnglishRef,
+      seo_seed_keyword:
+        cleanedSeoSeedKeyword.length === 0 ? null : cleanedSeoSeedKeyword,
       tag_type: tagType,
       usage_priority: usagePriority,
       relevance_level: relevanceLevel,
@@ -254,9 +276,10 @@ export function HashtagDrawer({
     <OverlayPanel
       open={item !== null}
       side
+      widthClassName="max-w-[420px]"
       onClose={onClose}
       title={`词条详情 ${hashtag}`}
-      description="查看核心话题量与近期热门原帖，并在下方维护 15 列标准属性。"
+      description="优先查看热门原帖参考，并在下方维护 15 列标准属性。"
       footer={
         <>
           <Button
@@ -310,6 +333,82 @@ export function HashtagDrawer({
       }
     >
       <div className="flex flex-col gap-4">
+        <section
+          aria-label="热门原帖参考（Top 3）"
+          className="flex flex-col gap-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+              热门原帖参考（Top 3）
+            </h3>
+            <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+              已采集 {samplePosts.length} 条 · 优先展示前 3 条
+            </span>
+          </div>
+          <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+            从近期热门原帖样本（Top 5）中优先展示前 3 条，便于快速核对母语语境。
+          </p>
+          {samplePosts.length === 0 ? (
+            <D10StateBoundary
+              state="empty"
+              title="暂未采集热门原帖，点击立即刷新获取"
+              description="刷新后会在这里展示近期点赞较高的原帖标题、作者与互动数据。"
+              className="border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
+            />
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {samplePosts.map((post, index) => (
+                <li
+                  key={`${post.id || "sample"}-${index}`}
+                  className="flex flex-col gap-1.5 rounded-[6px] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px]"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    {post.url ? (
+                      <a
+                        href={post.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-w-0 flex-1 break-words font-medium text-[var(--brand-primary)] hover:underline"
+                      >
+                        {post.title}
+                      </a>
+                    ) : (
+                      <span className="min-w-0 flex-1 break-words font-medium text-[var(--text-primary)]">
+                        {post.title}
+                      </span>
+                    )}
+                    {post.url ? (
+                      <span className="whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-muted)]">
+                        查看原帖
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="tabular-nums text-[var(--text-muted)]">
+                    作者：{post.author.length > 0 ? `@${post.author}` : "未标注作者"}
+                    {" · "}点赞 {formatCount(post.likeCount) ?? "未测"}
+                    {" · "}评论 {formatCount(post.commentCount) ?? "未测"}
+                    {post.viewCount !== null ? (
+                      <>
+                        {" · "}播放 {formatCount(post.viewCount) ?? "未测"}
+                      </>
+                    ) : null}
+                    {post.publishedAt ? (
+                      <>
+                        {" · "}发布 {sanitizeDisplayText(post.publishedAt.slice(0, 10))}
+                      </>
+                    ) : null}
+                  </p>
+                  {post.coHashtags.length > 0 ? (
+                    <p className="break-words text-[11px] leading-[16px] text-[var(--text-muted)]">
+                      共现标签：{post.coHashtags.join(" ")}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-mono text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
@@ -372,6 +471,36 @@ export function HashtagDrawer({
               </span>
             ) : null}
           </div>
+          {isYouTube ? (
+            <div className="mt-1 grid grid-cols-2 gap-3 rounded-[6px] bg-[var(--surface-secondary)] p-3">
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  相关视频数
+                </span>
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  <span className="kpi-value tabular-nums text-[20px] leading-[26px] font-semibold text-[var(--text-primary)]">
+                    {formatCount(youtubeMetrics.videoCount) ?? "未测"}
+                  </span>
+                  <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                    条视频
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  样本累计播放量
+                </span>
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  <span className="kpi-value tabular-nums text-[20px] leading-[26px] font-semibold text-[var(--text-primary)]">
+                    {formatCount(youtubeMetrics.viewCount) ?? "未测"}
+                  </span>
+                  <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                    次播放
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-secondary)]">
             趋势 {resolveHeatTrend(item)} · 使用优先级{" "}
             {resolveUsagePriority(item)} · 热度变化{" "}
@@ -383,99 +512,22 @@ export function HashtagDrawer({
           </p>
         </section>
 
-        <section
-          aria-label="近期热门原帖样本（Top 5）"
-          className="flex flex-col gap-2"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              近期热门原帖样本（Top 5）
-            </h3>
-            <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-              已采集 {samplePosts.length} 条
-            </span>
-          </div>
-          {samplePosts.length === 0 ? (
-            <D10StateBoundary
-              state="empty"
-              title="暂未采集热门原帖，点击立即刷新获取"
-              description="刷新后会在这里展示近期点赞较高的原帖标题、作者与互动数据。"
-              className="border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
-            />
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {samplePosts.map((post, index) => (
-                <li
-                  key={`${post.id || "sample"}-${index}`}
-                  className="flex flex-col gap-1.5 rounded-[6px] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px]"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    {post.url ? (
-                      <a
-                        href={post.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-w-0 flex-1 break-words font-medium text-[var(--brand-primary)] hover:underline"
-                      >
-                        {post.title}
-                      </a>
-                    ) : (
-                      <span className="min-w-0 flex-1 break-words font-medium text-[var(--text-primary)]">
-                        {post.title}
-                      </span>
-                    )}
-                    {post.url ? (
-                      <span className="whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-muted)]">
-                        查看原帖
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="tabular-nums text-[var(--text-muted)]">
-                    作者：{post.author.length > 0 ? `@${post.author}` : "未标注作者"}
-                    {" · "}点赞 {formatCount(post.likeCount) ?? "未测"}
-                    {" · "}评论 {formatCount(post.commentCount) ?? "未测"}
-                    {post.viewCount !== null ? (
-                      <>
-                        {" · "}播放 {formatCount(post.viewCount) ?? "未测"}
-                      </>
-                    ) : null}
-                    {post.publishedAt ? (
-                      <>
-                        {" · "}发布 {post.publishedAt.slice(0, 10)}
-                      </>
-                    ) : null}
-                  </p>
-                  {post.coHashtags.length > 0 ? (
-                    <p className="break-words text-[11px] leading-[16px] text-[var(--text-muted)]">
-                      共现标签：{post.coHashtags.join(" ")}
-                    </p>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
         <section className="grid gap-3 sm:grid-cols-2">
           <InputField
-            label="标签含义"
-            value={meaningZh}
-            placeholder="未标注"
-            hint={`留空时列表显示「${formatMeaning(null)}」`}
-            onChange={(event) => setMeaningZh(event.target.value)}
+            label="所属品线"
+            value={productLine}
+            placeholder="如：吸奶器(P0)"
+            onChange={(event) => setProductLine(event.target.value)}
           />
           <InputField
-            label="负责人"
-            value={ownerName}
-            placeholder="未指派"
-            hint={`留空时列表显示「${formatOwner(null)}」`}
-            onChange={(event) => setOwnerName(event.target.value)}
+            label="功能/场景细分"
+            value={subScenario}
+            onChange={(event) => setSubScenario(event.target.value)}
           />
-          <SelectField
-            label="标签类型"
-            value={tagType}
-            onChange={setTagType}
-            options={tagTypeOptions}
+          <InputField
+            label="英语翻译参考"
+            value={englishRef}
+            onChange={(event) => setEnglishRef(event.target.value)}
           />
           <SelectField
             label="使用优先级"
@@ -487,6 +539,31 @@ export function HashtagDrawer({
                 ? "P0 / P1 保存后，Facebook 之外的词条会自动开启每日更新"
                 : "P2 / P3 / 不建议使用不自动开启每日更新"
             }
+          />
+          <InputField
+            label="品线 MC 负责人"
+            value={ownerName}
+            placeholder="未指派"
+            hint={`留空时列表显示「${formatOwner(null)}」`}
+            onChange={(event) => setOwnerName(event.target.value)}
+          />
+          <InputField
+            label="标签含义"
+            value={meaningZh}
+            placeholder="未标注"
+            hint={`留空时列表显示「${formatMeaning(null)}」`}
+            onChange={(event) => setMeaningZh(event.target.value)}
+          />
+          <InputField
+            label="来源 SEO 词"
+            value={seoSeedKeyword}
+            onChange={(event) => setSeoSeedKeyword(event.target.value)}
+          />
+          <SelectField
+            label="标签类型"
+            value={tagType}
+            onChange={setTagType}
+            options={tagTypeOptions}
           />
           <SelectField
             label="品牌/品类相关性"

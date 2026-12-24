@@ -31,7 +31,7 @@ test("/topic-radar page wraps Suspense, reads searchParams and syncs tab view in
   assert.match(source, /syncTabToUrl\("table"\)/);
 });
 
-test("/overview wires plain-language todo layout, topic-radar candidates deep link, scheduler and ExploreModal", () => {
+test("/overview wires word statistics overview, topic-radar deep links and scheduler", () => {
   const source = readSource("app", "(workbench)", "overview", "page.tsx");
   assert.equal(
     /router\.push\(["'`]\/topic-radar["'`]\)/.test(source),
@@ -42,19 +42,26 @@ test("/overview wires plain-language todo layout, topic-radar candidates deep li
     source,
     /router\.push\(["'`]\/topic-radar\?view=candidates["'`]\)/,
   );
+  assert.match(
+    source,
+    /router\.push\(["'`]\/topic-radar\?view=analytics["'`]\)/,
+  );
   assert.match(source, /runTopicRadarScheduler\(/);
   assert.match(source, /schedulerMutation\.isPending/);
-  assert.match(source, /ExploreModal/);
-  assert.match(source, /onSubmitted=/);
   assert.match(source, /actions=\{/);
-  assert.match(source, /HorizontalTabs/);
-  assert.match(source, /今日待办/);
-  assert.match(source, /挖掘新标签/);
+  assert.match(source, /词库统计总览/);
+  assert.match(source, /词库已保留总标签/);
+  assert.match(source, /重点监测日更标签/);
+  assert.match(source, /待各品线 MC 筛选/);
+  assert.match(source, /实时已验量标签/);
   assert.match(source, /更新监测数据/);
-  assert.match(source, /优先处理事项/);
-  assert.match(source, /近期高赞用户痛点/);
-  assert.match(source, /各国产品档案进度/);
-  assert.match(source, /展开原文/);
+  assert.match(source, /5 大品线待 MC 筛选与缺口提醒/);
+  assert.match(source, /近期高热度上升标签 Top 6/);
+  assert.match(source, /去写选题/);
+  assert.match(source, /fetchTopicRadarAnalytics/);
+  assert.match(source, /fetchTopicRadarItems/);
+  assert.match(source, /mc_triage_progress/);
+  assert.match(source, /product_line_country_matrix/);
 });
 
 test("/watchlist empty state deep-links topic radar candidates view", () => {

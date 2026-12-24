@@ -4,13 +4,13 @@ const FOOTER_IRON_LAW =
   "欧洲母婴社媒选词与脚本工作台 · 平台数据供选词排期参考，发布前请核对当地广告规范";
 
 const EXPECTED_H1_BY_ROUTE: Readonly<Record<string, string>> = {
-  "/overview": "今日待办",
+  "/overview": "词库统计总览",
   "/topic-radar": "Hashtag 词库",
   "/virals": "热门视频拍法参考",
   "/voc": "用户痛点原声",
   "/briefs": "选题单",
   "/drafts": "脚本草稿",
-  "/profiles": "产品档案",
+  "/profiles": "品线词根档案",
   "/watchlist": "定时更新管理",
   "/sources": "数据连接与今日额度",
 };
@@ -27,17 +27,24 @@ const SHELL_ROUTES = [
   "/sources",
 ] as const;
 
+const EXPECTED_NAV_GROUP_LABELS = [
+  "Hashtag 采集与统计",
+  "内容洞察参考 (2027)",
+] as const;
+
 const EXPECTED_NAV_LABELS = [
-  "今日待办",
   "Hashtag 词库",
+  "词库统计总览",
+  "重点监测与日更",
+  "品线词根档案",
+  "采集连接与额度",
   "热门视频参考",
   "用户痛点原声",
   "选题单",
   "脚本草稿",
-  "产品档案",
-  "定时更新",
-  "数据连接与额度",
 ] as const;
+
+const EXPECTED_NAV_GROUP_SIZES = [5, 4] as const;
 
 /** UX-3 全站可见正文禁词表（默认页面可见文本，不含默认折叠的诊断区）。 */
 const BANNED_JARGON_TERMS = [
@@ -89,7 +96,7 @@ async function loginAsDemo(page: Page): Promise<void> {
   await expect
     .poll(() => new URL(page.url()).pathname, { timeout: 20_000 })
     .toBe("/overview");
-  await expect(page.locator("#main h1")).toHaveText("今日待办");
+  await expect(page.locator("#main h1")).toHaveText("词库统计总览");
 }
 
 async function waitForPageSettled(page: Page): Promise<void> {
@@ -116,8 +123,24 @@ async function assertShellDesignScale(page: Page): Promise<void> {
   await expect(
     sidebar.getByText("欧洲母婴社媒工作台", { exact: true }),
   ).toBeVisible();
+  const mainNav = sidebar.locator('nav[aria-label="主导航"]');
+  await expect(mainNav).toBeVisible();
+  for (const groupLabel of EXPECTED_NAV_GROUP_LABELS) {
+    await expect(
+      mainNav.getByText(groupLabel, { exact: true }),
+    ).toBeVisible();
+  }
+  const navGroups = mainNav.locator(":scope > div");
+  await expect(navGroups).toHaveCount(EXPECTED_NAV_GROUP_SIZES.length);
+  for (let index = 0; index < EXPECTED_NAV_GROUP_SIZES.length; index += 1) {
+    await expect(
+      navGroups.nth(index).locator("ul > li > a"),
+    ).toHaveCount(EXPECTED_NAV_GROUP_SIZES[index]);
+  }
   for (const label of EXPECTED_NAV_LABELS) {
-    await expect(sidebar.getByText(label, { exact: true })).toBeVisible();
+    await expect(
+      sidebar.getByRole("link", { name: label, exact: true }),
+    ).toBeVisible();
   }
   await expect(
     topbar.getByText(/实时采集中|示例数据模式/).first(),
@@ -205,7 +228,7 @@ async function assertNoForbiddenContent(page: Page, route: string): Promise<void
 
 test.describe.configure({ mode: "serial" });
 
-test("桌面端 /overview 首屏信息密度：核心指标与首条待办在 1440x900 首屏可见", async ({
+test("桌面端 /overview 首屏信息密度：核心指标与首条品线缺口提醒在 1440x900 首屏可见", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -218,7 +241,7 @@ test("桌面端 /overview 首屏信息密度：核心指标与首条待办在 14
   await expect(main).not.toContainText("7 要素");
   await expect(main.locator('[role="note"]')).toHaveCount(0);
 
-  const kpiSection = page.locator('#main section[aria-label="今日核心数字"]');
+  const kpiSection = page.locator('#main section[aria-label="词库核心数字"]');
   await expect(kpiSection).toBeVisible();
   const kpiCards = kpiSection.locator(
     'section[aria-label="核心指标摘要"] > div',
@@ -239,18 +262,24 @@ test("桌面端 /overview 首屏信息密度：核心指标与首条待办在 14
   expect(kpiBox!.y).toBeGreaterThanOrEqual(0);
   expect(kpiBox!.y + kpiBox!.height).toBeLessThanOrEqual(900);
 
-  const prioritySection = page.locator(
-    '#main section[aria-label="优先处理事项"]',
+  const lineSection = page.locator(
+    '#main section[aria-label="5 大品线待 MC 筛选与缺口提醒"]',
   );
-  await expect(prioritySection).toBeVisible();
-  const firstTodo = prioritySection
-    .locator('[role="tabpanel"] li')
-    .first();
-  await expect(firstTodo).toBeVisible();
-  const firstTodoBox = await firstTodo.boundingBox();
-  expect(firstTodoBox, "首条待办事项应有布局盒模型").not.toBeNull();
-  expect(firstTodoBox!.y).toBeGreaterThanOrEqual(0);
-  expect(firstTodoBox!.y + firstTodoBox!.height).toBeLessThanOrEqual(900);
+  await expect(lineSection).toBeVisible();
+  await expect(
+    lineSection.getByRole("heading", {
+      name: "5 大品线待 MC 筛选与缺口提醒",
+      exact: true,
+    }),
+  ).toBeVisible();
+  const lineItems = lineSection.locator("ul > li");
+  await expect(lineItems).toHaveCount(5);
+  const firstLine = lineItems.first();
+  await expect(firstLine).toBeVisible();
+  const firstLineBox = await firstLine.boundingBox();
+  expect(firstLineBox, "首条品线筛选提醒应有布局盒模型").not.toBeNull();
+  expect(firstLineBox!.y).toBeGreaterThanOrEqual(0);
+  expect(firstLineBox!.y + firstLineBox!.height).toBeLessThanOrEqual(900);
 });
 
 test("桌面端设计尺度、9 个主路由完整巡检与 /dashboard 404 门禁", async ({

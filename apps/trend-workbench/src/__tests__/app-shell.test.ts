@@ -8,8 +8,10 @@ import {
   APP_NAV_GROUPS,
   APP_NAME,
   APP_NAME_EN,
+  DEFAULT_AUTHENTICATED_ROUTE,
   FOOTER_HEIGHT,
   FOOTER_IRON_LAW,
+  NAV_GROUP_BY_ID,
   NAV_ITEMS,
   SHELL_NO_SIGNAL_TERMS,
   SIDEBAR_COLLAPSED_WIDTH,
@@ -23,42 +25,50 @@ const SRC_DIR = fileURLToPath(new URL("../", import.meta.url));
 const PROJECT_DIR = path.join(SRC_DIR, "..");
 const WORKBENCH_APP_DIR = path.join(SRC_DIR, "app", "(workbench)");
 
-test("AppShell navigation contains exactly 3 plain-language groups and 9 routes", () => {
+test("AppShell navigation contains exactly 2 primary-secondary groups and 9 routes", () => {
+  assert.deepEqual(
+    APP_NAV_GROUPS.map((group) => group.id),
+    ["collect", "insight"],
+  );
   assert.deepEqual(
     APP_NAV_GROUPS.map((group) => group.label),
-    ["找词与趋势", "选题与脚本", "更新与设置"],
+    ["Hashtag 采集与统计", "内容洞察参考 (2027)"],
   );
   assert.deepEqual(
     APP_NAV_GROUPS.map((group) => group.items.length),
-    [4, 3, 2],
+    [5, 4],
   );
   assert.equal(NAV_ITEMS.length, 9);
+  assert.equal(DEFAULT_AUTHENTICATED_ROUTE, "/overview");
+  assert.deepEqual(Object.keys(NAV_GROUP_BY_ID), ["collect", "insight"]);
+  assert.equal(NAV_GROUP_BY_ID.collect.label, "Hashtag 采集与统计");
+  assert.equal(NAV_GROUP_BY_ID.insight.label, "内容洞察参考 (2027)");
   assert.deepEqual(
     NAV_ITEMS.map((item) => item.href),
     [
-      "/overview",
       "/topic-radar",
+      "/overview",
+      "/watchlist",
+      "/profiles",
+      "/sources",
       "/virals",
       "/voc",
       "/briefs",
       "/drafts",
-      "/profiles",
-      "/watchlist",
-      "/sources",
     ],
   );
   assert.deepEqual(
     NAV_ITEMS.map((item) => item.label),
     [
-      "今日待办",
       "Hashtag 词库",
+      "词库统计总览",
+      "重点监测与日更",
+      "品线词根档案",
+      "采集连接与额度",
       "热门视频参考",
       "用户痛点原声",
       "选题单",
       "脚本草稿",
-      "产品档案",
-      "定时更新",
-      "数据连接与额度",
     ],
   );
 });
@@ -182,12 +192,26 @@ test("each of the 9 workbench routes renders exactly one PageHeader and no inlin
     componentName?: string;
   }> = [
     {
+      route: "/topic-radar",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "topic-radar", "page.tsx"),
+    },
+    {
       route: "/overview",
       ownerFile: path.join(WORKBENCH_APP_DIR, "overview", "page.tsx"),
     },
     {
-      route: "/topic-radar",
-      ownerFile: path.join(WORKBENCH_APP_DIR, "topic-radar", "page.tsx"),
+      route: "/watchlist",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "watchlist", "page.tsx"),
+    },
+    {
+      route: "/profiles",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "profiles", "page.tsx"),
+    },
+    {
+      route: "/sources",
+      ownerFile: path.join(SRC_DIR, "components", "sources", "sources-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "sources", "page.tsx"),
+      componentName: "SourcesWorkbench",
     },
     {
       route: "/virals",
@@ -212,20 +236,6 @@ test("each of the 9 workbench routes renders exactly one PageHeader and no inlin
       ownerFile: path.join(SRC_DIR, "components", "drafts", "drafts-workbench.tsx"),
       pageFile: path.join(WORKBENCH_APP_DIR, "drafts", "page.tsx"),
       componentName: "DraftsWorkbench",
-    },
-    {
-      route: "/profiles",
-      ownerFile: path.join(WORKBENCH_APP_DIR, "profiles", "page.tsx"),
-    },
-    {
-      route: "/watchlist",
-      ownerFile: path.join(WORKBENCH_APP_DIR, "watchlist", "page.tsx"),
-    },
-    {
-      route: "/sources",
-      ownerFile: path.join(SRC_DIR, "components", "sources", "sources-workbench.tsx"),
-      pageFile: path.join(WORKBENCH_APP_DIR, "sources", "page.tsx"),
-      componentName: "SourcesWorkbench",
     },
   ];
 
@@ -318,8 +328,15 @@ test("active navigation uses longest prefix match and breadcrumb mapping", () =>
   assert.equal(findActiveNavItem("/unknown"), null);
 
   const draftsMeta = resolvePageMeta("/drafts");
-  assert.equal(draftsMeta.group?.label, "选题与脚本");
+  assert.equal(draftsMeta.group?.label, "内容洞察参考 (2027)");
   assert.equal(draftsMeta.item?.label, "脚本草稿");
+
+  const overviewMeta = resolvePageMeta("/overview");
+  assert.equal(overviewMeta.group?.label, "Hashtag 采集与统计");
+  assert.equal(overviewMeta.item?.label, "词库统计总览");
+
+  const topicRadarMeta = resolvePageMeta("/topic-radar");
+  assert.equal(topicRadarMeta.item?.label, "Hashtag 词库");
 });
 
 test("login page uses light analytics sys and seed hint without hardcoded credentials", () => {
@@ -327,6 +344,9 @@ test("login page uses light analytics sys and seed hint without hardcoded creden
     path.join(SRC_DIR, "app", "login", "page.tsx"),
     "utf8",
   );
+  assert.match(loginPageSource, /\u003cLoginForm\b/);
+  assert.match(loginPageSource, /登录后默认进入词库统计总览/);
+  assert.equal(loginPageSource.includes("登录后默认进入今日待办"), false);
   assert.match(loginPageSource, /searchParams:\s*Promise/);
   assert.match(loginPageSource, /await searchParams/);
   assert.match(loginPageSource, /\.\/scripts\/seed-topic-radar\.sh/);
