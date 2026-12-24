@@ -1,15 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlert, Loader2, TriangleAlert } from "lucide-react";
+import { Activity, CircleAlert, Loader2 } from "lucide-react";
 import { fetchTopicRadarMeta } from "@/lib/api/topic-radar";
 import { StatusBadge } from "@/components/ui/status-badge";
 
-/**
- * 顶栏当前数据边界状态徽标。
- * 基于 /api/topic-radar/meta 的真实探针展示连接态；因后端 topic_radar
- * 当前硬编码 provider=offline，连接成功时必须诚实标注「离线夹具 · 受限样本」。
- */
+/** 顶栏数据连接与采集模式状态徽标。 */
 export function BoundaryStatusBadge() {
   const metaQuery = useQuery({
     queryKey: ["topic-radar-meta"],
@@ -31,20 +27,36 @@ export function BoundaryStatusBadge() {
       <StatusBadge
         variant="danger"
         icon={CircleAlert}
-        title="后端服务可能未启动或请求超时，这不代表没有数据"
+        title="后端服务连接失败，请稍后重试"
       >
-        后端连接异常
+        连接异常
+      </StatusBadge>
+    );
+  }
+
+  const meta = metaQuery.data;
+  const isLive =
+    meta?.effective_network_mode === "restricted" ||
+    meta?.network_mode === "restricted";
+
+  if (isLive) {
+    return (
+      <StatusBadge
+        variant="success"
+        icon={Activity}
+        title="当前正在实时采集平台数据"
+      >
+        实时采集中
       </StatusBadge>
     );
   }
 
   return (
     <StatusBadge
-      variant="warning"
-      icon={TriangleAlert}
-      title="topic_radar 当前硬编码 provider=offline，离线夹具与受限样本不代表全网真实热度"
+      variant="neutral"
+      title="当前展示示例数据，供选词与排期参考"
     >
-      离线夹具 · 受限样本
+      示例数据模式
     </StatusBadge>
   );
 }

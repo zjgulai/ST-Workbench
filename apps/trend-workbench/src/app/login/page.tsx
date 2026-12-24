@@ -39,7 +39,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         <div className="mb-5">
           <h1>登录工作区</h1>
           <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
-            使用已授权的工作区邮箱与密码进入起势工作台；登录后默认进入今日起势。
+            使用已授权的工作区邮箱与密码进入{APP_NAME}，登录后默认进入今日待办。
           </p>
         </div>
 
@@ -54,7 +54,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             <code className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-1 py-0.5 font-mono text-[var(--text-primary)]">
               ./scripts/seed-topic-radar.sh
             </code>{" "}
-            生成演示账号与欧洲话题雷达示例数据，再使用对应邮箱与密码登录。本页不会预填、硬编码或自动提交任何密码。
+            生成演示账号与欧洲母婴选词示例数据，再使用对应邮箱与密码登录。本页不会预填、硬编码或自动提交任何密码。
           </p>
         </div>
       </div>

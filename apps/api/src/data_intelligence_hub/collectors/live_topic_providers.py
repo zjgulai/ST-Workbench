@@ -790,9 +790,17 @@ def _challenge_match_key(value: Any) -> str:
     while text.startswith("#"):
         text = text[1:].strip()
     decomposed = unicodedata.normalize("NFKD", text)
+    char_map: dict[str, str | int | None] = {
+        "ł": "l",
+        "Ł": "l",
+        "ø": "o",
+        "Ø": "o",
+        "đ": "d",
+        "Đ": "d",
+    }
     folded = "".join(
         ch for ch in decomposed if not unicodedata.combining(ch)
-    ).translate(str.maketrans({"ł": "l", "Ł": "l", "ø": "o", "Ø": "o", "đ": "d", "Đ": "d"}))
+    ).translate(str.maketrans(char_map))
     return re.sub(r"\s+", "", folded).lower()
 
 

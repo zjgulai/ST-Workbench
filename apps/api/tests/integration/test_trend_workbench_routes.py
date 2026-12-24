@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -29,7 +30,16 @@ from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.models.user import User
 from data_intelligence_hub.models.workspace import Workspace, WorkspaceMember
 from data_intelligence_hub.repositories.workspaces import DEMO_WORKSPACE_SLUG
+from data_intelligence_hub.services.live_quota_ledger import (
+    resolve_active_topic_provider,
+)
 from data_intelligence_hub.services.trend_workbench_service import EXPORT_IRON_LAW
+from data_intelligence_hub.services.trend_workbench_voc import (
+    _build_voc_context,
+    _derive_pain_mechanism_criterion,
+    _derive_reusable_hook_3s,
+    _match_voc_rule,
+)
 
 _OWNER_ID: uuid.UUID | None = None
 _WORKSPACE_ID: uuid.UUID | None = None
@@ -153,6 +163,7 @@ async def _insert_item(
     applicable_categories: list[str] | None = None,
     marketing_channels: list[str] | None = None,
     last_collected_at: datetime | None = None,
+    data_origin: str = "offline_fixture",
 ) -> str:
     workspace_id = client.workspace_id  # type: ignore[attr-defined]
     session_factory = client.session_factory  # type: ignore[attr-defined]
@@ -197,6 +208,7 @@ async def _insert_item(
             marketing_channels=marketing_channels or ["红人营销", "UGC"],
             owner_name="Tester",
             previous_primary_volume=None,
+            data_origin=data_origin,
         )
         session.add(item)
         await session.commit()
@@ -227,10 +239,10 @@ async def _create_brief_payload(
         "trend_signal_summary": "德国哺乳期话题热度靠前，夜间哺乳时间紧是核心痛点。",
         "hook_three_seconds": "职场妈妈夜里吸奶又慢又不舒服？前 3 秒切入真实体感。",
         "identity_division": "KOC 讲亲历者日常体感；Official 讲五维档案事实与非医疗边界。",
-        "compliance_redlines": ["独立隔离当地商业披露标签", "不引用 G7 阻断情绪占比"],
+        "compliance_redlines": ["独立隔离当地商业披露标签", "不引用未经验证的总体情绪占比"],
         "recommended_format": "30 秒三段式口播",
-        "evidence_grade": "Pre-G7 离线夹具 + 受限快照",
-        "counterevidence_note": "离线夹具与受限快照不等于全网真相，须人工拍板。",
+        "evidence_grade": "公开评论与本地归档样本",
+        "counterevidence_note": "示例数据与本地归档不代表全网真实情况，最终选题须人工确认。",
         "status": status,
     }
     if hashtag_ids is not None:
@@ -278,7 +290,7 @@ async def _setup_approved_brief(
         f"/api/trend-workbench/briefs/{brief_id}/approve",
         json={
             "decided_by": "QA Lead",
-            "approval_note": "同意立项并生成双身份草稿",
+            "approval_note": "同意立项并生成脚本草稿",
             "generate_draft": True,
         },
     )
@@ -309,13 +321,18 @@ async def test_voc_summary_boundary_and_ledger(client: AsyncClient) -> None:
     assert body["g7_status"] == "BLOCKED"
     assert body["metric_rows_count"] == 0
     assert body["d10_state"] == "insufficient_sample"
-    assert "G7" in body["zero_metric_row_reason"]
+    assert body["zero_metric_row_reason"].strip()
+    assert "G7" not in body["zero_metric_row_reason"]
+    assert "交叉复核" in body["zero_metric_row_reason"]
 
     metrics = body["quantitative_metrics"]
     assert len(metrics) >= 3
     assert all(m["status"] == "unevaluated" for m in metrics)
     assert all(m["display_label"] == "未测" for m in metrics)
     assert all(m["blocked_reason"] for m in metrics)
+    for metric in metrics:
+        assert "G7" not in metric["blocked_reason"]
+        assert "metric_rows" not in metric["blocked_reason"]
 
     counts = body["counts"]
     assert counts["raw_objects"] == 430
@@ -339,7 +356,13 @@ async def test_voc_summary_boundary_and_ledger(client: AsyncClient) -> None:
     ]
     assert [row["count"] for row in ledger] == [430, 430, 423, 432, 593, 0]
     assert ledger[-1]["blocked"] is True
-    assert "G7 BLOCKED" in ledger[-1]["note"]
+    assert "G7 BLOCKED" not in ledger[-1]["note"]
+    assert "交叉复核" in ledger[-1]["note"]
+    for row in ledger:
+        assert row["unit"]
+        assert row["note"]
+        assert "G7" not in row["note"]
+        assert "metric_rows" not in row["note"]
 
     frames = body["frames"]
     assert len(frames) == 4
@@ -357,10 +380,16 @@ async def test_voc_summary_boundary_and_ledger(client: AsyncClient) -> None:
     }
     assert all(frame["can_use_prevalence"] is False for frame in frames)
     assert all(frame["cross_frame_comparable"] is False for frame in frames)
+    for frame in frames:
+        assert frame["denominator_rule"]
+        assert frame["purpose"]
+        assert not re.search(r"[A-Za-z]{3,}", frame["denominator_rule"])
+        assert not re.search(r"[A-Za-z]{3,}", frame["purpose"])
 
     platforms = body["platforms"]
     assert len(platforms) == 2
     assert all(p["cross_platform_comparable"] is False for p in platforms)
+    assert all(p["note"] for p in platforms)
 
     forbidden = body["forbidden_conclusions"]
     assert len(forbidden) == 12
@@ -372,13 +401,26 @@ async def test_voc_summary_boundary_and_ledger(client: AsyncClient) -> None:
     assert boundary["provenance_mode"] == "snapshot_archive"
     assert boundary["sample_n"] == 423
     assert boundary["min_n"] == 30
-    assert "run-20261029-v2" in boundary["window"]
+    assert "2026-07-01..2026-10-29" in boundary["window"]
+    assert "本地归档" in boundary["sample"]["basis"]
     assert boundary["sample"]["sample_status"] == "sufficient"
     assert boundary["sample"]["n"] == 423
     assert boundary["freshness"]["ttl_days"] == 30
     assert boundary["freshness"]["is_stale"] is False
     assert len(boundary["caveats"]) >= 3
     assert boundary["limitations"] == boundary["caveats"]
+    boundary_text = " ".join(
+        [boundary["window"], boundary["sample"]["basis"], *boundary["caveats"]]
+    )
+    for banned in (
+        "离线夹具",
+        "G7 BLOCKED",
+        "min_n=",
+        "metric_rows=0",
+        "trend_content_briefs",
+        "trend_identity_drafts",
+    ):
+        assert banned not in boundary_text
 
 
 @pytest.mark.asyncio
@@ -548,6 +590,17 @@ async def test_virals_summary_snapshot_metrics(client: AsyncClient) -> None:
         assert mechanism["saturation"]["status_label"]
         assert isinstance(mechanism["is_high_replicable_low_saturation"], bool)
         assert isinstance(mechanism["is_seasonal_skewed"], bool)
+        assert mechanism["difficulty_label"]
+        assert mechanism["recommendation_label"]
+        assert mechanism["summary"]
+
+    # 展示文案不再包含技术术语，但保留原始 source_status 供接口兼容。
+    assert "snapshot_only" not in sample["sampling"]
+    assert "abi_migtest" not in body["evidence_boundary"]["window"]
+    assert "abi_migtest" not in body["evidence_boundary"]["sample"]["basis"]
+    boundary_text = " ".join(body["evidence_boundary"]["caveats"])
+    for banned in ("snapshot_only", "abi_migtest", "TTL", "min_n=", "G7", "离线夹具"):
+        assert banned not in boundary_text
 
     boundary = body["evidence_boundary"]
     assert boundary["source_state"] == "limited"
@@ -680,7 +733,7 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
     patched = await client.patch(
         f"/api/trend-workbench/briefs/{brief_id}",
         json={
-            "title": "德国吸奶器夜间真实测评（待拍板）",
+            "title": "德国吸奶器夜间真实测评（待确认）",
             "status": "pending_approval",
             "hashtag_ids": [primary_id, second_id],
             "hook_three_seconds": "夜里吸奶又慢又不舒服？3 秒进入真实使用体感。",
@@ -688,7 +741,7 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
     )
     assert patched.status_code == 200, patched.text
     patched_brief = patched.json()["brief"]
-    assert patched_brief["title"] == "德国吸奶器夜间真实测评（待拍板）"
+    assert patched_brief["title"] == "德国吸奶器夜间真实测评（待确认）"
     assert patched_brief["status"] == "pending_approval"
     assert patched_brief["hashtag_ids"] == [primary_id, second_id]
     assert patched_brief["hashtag_keywords"] == ["#Milchpumpe", "#StillenMama"]
@@ -706,7 +759,7 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
         f"/api/trend-workbench/briefs/{brief_id}/approve",
         json={
             "decided_by": "QA Lead",
-            "approval_note": "同意立项并生成双身份草稿",
+            "approval_note": "同意立项并生成脚本草稿",
             "generate_draft": True,
         },
     )
@@ -717,7 +770,7 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
     assert approved_brief["status"] == "converted_to_draft"
     assert approved_brief["decided_by"] == "QA Lead"
     assert approved_brief["decided_at"] is not None
-    assert approved_brief["approval_note"] == "同意立项并生成双身份草稿"
+    assert approved_brief["approval_note"] == "同意立项并生成脚本草稿"
     assert approved_brief["draft_count"] == 1
 
     draft = approved_body["draft"]
@@ -736,7 +789,7 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
         "template_engine": "offline_deterministic_v1",
         "llm_used": False,
     }
-    assert draft["brief_title"] == "德国吸奶器夜间真实测评（待拍板）"
+    assert draft["brief_title"] == "德国吸奶器夜间真实测评（待确认）"
     assert draft["profile_name"] == "德国 · 电动吸奶器 StillenMama 档案"
     assert draft["profile_summary"]["pain_points"] == [
         "wunde Brustwarzen",
@@ -778,10 +831,11 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
         "Nachtfütterung",
         "leise",
         "Doppelpumpe",
-        "原声编号 c-1opsx7o",
         "F8",
     ):
         assert term in koc_text, f"missing {term!r} in KOC script"
+    assert "原声编号" not in koc_text
+    assert "c-1opsx7o" not in koc_text
     for term in (
         "Elektrische Milchpumpe",
         "吸奶器",
@@ -818,10 +872,13 @@ async def test_full_brief_to_draft_flow_with_country_disclosures(
         "no_auto_publish",
     }
     assert all(c["passed"] is True for c in checks.values())
-    assert "BLOCKED" in checks["g7_blocked_sentiment_excluded"]["detail"]
-    assert "metric_rows=0" in checks["g7_blocked_sentiment_excluded"]["detail"]
+    assert "仅使用真实评论原句" in checks["g7_blocked_sentiment_excluded"]["detail"]
+    assert "不计算总体情绪百分比" in checks["g7_blocked_sentiment_excluded"]["detail"]
+    assert "G7" not in checks["g7_blocked_sentiment_excluded"]["detail"]
     assert "Anzeige / Werbung" in checks["commercial_disclosure_isolated"]["detail"]
-    assert "FC-01..FC-12" in checks["fc_forbidden_conclusions_guard"]["detail"]
+    assert "已核对" in checks["fc_forbidden_conclusions_guard"]["detail"]
+    assert "无自动发布" in checks["fc_forbidden_conclusions_guard"]["detail"]
+    assert "FC-01" not in checks["fc_forbidden_conclusions_guard"]["detail"]
 
     checklist = draft["approval_checklist"]
     assert [item["id"] for item in checklist] == EXPECTED_CHECKLIST_IDS
@@ -897,7 +954,7 @@ async def test_brief_export_markdown_json_and_validation(
     assert "attachment" in md_resp.headers["content-disposition"]
     assert md_resp.headers["content-disposition"].endswith('.md"')
     md_text = md_resp.text
-    assert "选题简报" in md_text
+    assert "选题单" in md_text
     assert "德国吸奶器真实测评：职场妈妈夜间哺乳痛点" in md_text
     assert "德国 · 电动吸奶器 StillenMama 档案" in md_text
     assert "已齐备：4 / 4" in md_text
@@ -908,6 +965,18 @@ async def test_brief_export_markdown_json_and_validation(
     assert EXPORT_IRON_LAW in md_text
     assert "\u2014" not in md_text
     assert "%" not in md_text
+    for banned in (
+        "G7",
+        "metric_rows",
+        "离线夹具",
+        "话题雷达",
+        "拍板",
+        "双身份",
+        "NFC",
+        "7 要素",
+        "机制族",
+    ):
+        assert banned not in md_text
 
     json_resp = await client.get(
         f"/api/trend-workbench/briefs/{brief_id}/export",
@@ -954,7 +1023,7 @@ async def test_draft_lock_gate_export_and_regenerate(client: AsyncClient) -> Non
         json={"approval_checklist": []},
     )
     assert empty_lock.status_code == 400, empty_lock.text
-    assert "人工拍板复选清单尚未全部勾选，禁止锁稿" in empty_lock.json()["detail"]
+    assert "定稿核对项尚未全部勾选" in empty_lock.json()["detail"]
 
     partial_lock = await client.post(
         f"/api/trend-workbench/drafts/{draft_id}/lock",
@@ -1086,6 +1155,18 @@ async def test_draft_lock_gate_export_and_regenerate(client: AsyncClient) -> Non
     assert EXPORT_IRON_LAW in md_text
     assert "\u2014" not in md_text
     assert "%" not in md_text
+    for banned in (
+        "G7",
+        "metric_rows",
+        "离线夹具",
+        "话题雷达",
+        "拍板",
+        "双身份",
+        "NFC",
+        "7 要素",
+        "生成模式",
+    ):
+        assert banned not in md_text
 
     # JSON 导出。
     json_resp = await client.get(
@@ -1325,6 +1406,35 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
         heat_score=45.0,
         last_collected_at=now - timedelta(hours=48),
     )
+    live_item = await _insert_item(
+        client,
+        keyword="#LiveHybridItem",
+        normalized_key="livehybriditem",
+        platform="youtube",
+        locale="en-GB",
+        country_code="UK",
+        category_line="beauty",
+        applicable_categories=["护肤"],
+        usage_priority="P2灵活选用",
+        status="monitored",
+        heat_score=60.0,
+        last_collected_at=now,
+        data_origin="live_hybrid",
+    )
+    facebook_stale = await _insert_item(
+        client,
+        keyword="#FacebookManual",
+        normalized_key="facebookmanual",
+        platform="facebook",
+        locale="en-GB",
+        country_code="UK",
+        category_line="beauty",
+        applicable_categories=["护肤"],
+        usage_priority="P2灵活选用",
+        status="monitored",
+        heat_score=35.0,
+        last_collected_at=now - timedelta(hours=72),
+    )
 
     pending_brief_resp = await client.post(
         "/api/trend-workbench/briefs",
@@ -1373,6 +1483,16 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
     assert boundary["sample_n"] == 423
     assert boundary["min_n"] == 30
     assert boundary["freshness"]["is_stale"] is True
+    caveat_text = " ".join(boundary["caveats"])
+    assert "1/7" in caveat_text
+    assert "并非全部为示例数据" in caveat_text
+    assert "1/7" in boundary["window"]
+    assert "实时采集 1/7" in boundary["sample"]["basis"]
+    overview_boundary_text = " ".join(
+        [boundary["window"], boundary["sample"]["basis"], *boundary["caveats"]]
+    )
+    for banned in ("离线夹具", "实网", "G7", "metric_rows", "人工拍板"):
+        assert banned not in overview_boundary_text
 
     queue = overview["decision_queue"]
     unbriefed = queue["high_heat_unbriefed_hashtags"]
@@ -1409,6 +1529,8 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
 
     stale_items = queue["stale_watched_items"]
     assert {entry["id"] for entry in stale_items} == {stale_none, stale_old}
+    assert facebook_stale not in {entry["id"] for entry in stale_items}
+    assert all(entry["platform"].lower() != "facebook" for entry in stale_items)
     assert all(entry["action_href"] == "/watchlist" for entry in stale_items)
     stale_none_entry = next(e for e in stale_items if e["id"] == stale_none)
     assert stale_none_entry["last_collected_at"] is None
@@ -1434,6 +1556,11 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
     assert metrics["draft_total"] == 1
     assert metrics["locked_draft_count"] == 0
     assert metrics["voc_g7_blocked"] is True
+    assert metrics["topic_radar_total_count"] == 7
+    assert metrics["topic_radar_live_count"] == 1
+    assert metrics["active_topic_provider"] == resolve_active_topic_provider()
+    assert metrics["network_mode"] == get_settings().effective_collection_network_mode
+    assert live_item not in {entry["id"] for entry in queue["stale_watched_items"]}
 
     highlights = overview["voc_highlights"]
     assert 1 <= len(highlights) <= 4
@@ -1447,6 +1574,8 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
     assert all(item["cluster_id"] for item in low_sat)
     assert all(item["name"] for item in low_sat)
     assert all(item.get("status_label") for item in low_sat)
+    assert all(item.get("difficulty_label") for item in low_sat)
+    assert all(item.get("recommendation_label") for item in low_sat)
     assert all(item.get("replicability") for item in low_sat)
     sort_keys = [
         (
@@ -1492,3 +1621,352 @@ async def test_overview_decision_queue_metrics_coverage_and_boundaries(
     assert unbriefed_after == [unbriefed_p0, briefed_p0]
     assert overview_after["metrics"]["pending_brief_count"] == 0
     assert overview_after["metrics"]["unbriefed_p0_p1_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_overview_all_offline_boundary_and_facebook_stale_exclusion(
+    client: AsyncClient,
+) -> None:
+    now = datetime.now(UTC)
+    offline_stale = await _insert_item(
+        client,
+        keyword="#OfflineStale",
+        normalized_key="offlinestale",
+        usage_priority="P2灵活选用",
+        status="monitored",
+        heat_score=40.0,
+        last_collected_at=now - timedelta(hours=30),
+        data_origin="offline_fixture",
+    )
+    facebook_stale = await _insert_item(
+        client,
+        keyword="#FacebookManual",
+        normalized_key="facebookmanual",
+        platform="facebook",
+        usage_priority="P2灵活选用",
+        status="monitored",
+        heat_score=35.0,
+        last_collected_at=None,
+    )
+
+    resp = await client.get("/api/trend-workbench/overview")
+    assert resp.status_code == 200, resp.text
+    overview = resp.json()
+
+    stale_items = overview["decision_queue"]["stale_watched_items"]
+    assert [entry["id"] for entry in stale_items] == [offline_stale]
+    assert facebook_stale not in {entry["id"] for entry in stale_items}
+
+    metrics = overview["metrics"]
+    assert metrics["stale_watched_count"] == 1
+    assert metrics["topic_radar_total_count"] == 2
+    assert metrics["topic_radar_live_count"] == 0
+    assert metrics["active_topic_provider"] == resolve_active_topic_provider()
+    assert metrics["network_mode"] == get_settings().effective_collection_network_mode
+
+    assert overview["d10_state"] == "stale"
+    boundary = overview["evidence_boundary"]
+    assert boundary["source_state"] == "limited"
+    assert boundary["data_mode"] == "snapshot_archive"
+    assert boundary["sample_n"] == 423
+    assert boundary["min_n"] == 30
+    assert boundary["freshness"]["is_stale"] is True
+    caveat_text = " ".join(boundary["caveats"])
+    assert "当前话题词库为示例数据" in caveat_text
+    assert "live=" not in caveat_text
+    assert "live=" not in boundary["window"]
+    assert "topic_radar live=" not in boundary["sample"]["basis"]
+
+# ---------------------------------------------------------------------------
+# UX-3 自然文案与术语扫描
+# ---------------------------------------------------------------------------
+
+_UX3_VOC_BANNED_TEMPLATES = (
+    "用户自述孕期腰腹重力承载压力",
+    "核心物理诉求聚焦于",
+    "具备第一人称完整佩戴体验",
+    "力学反馈",
+    "核心物理诉求",
+    "视觉锚点",
+    "离线夹具",
+    "G7",
+    "metric_rows",
+    "min_n=",
+    "trend_content_briefs",
+    "trend_identity_drafts",
+    "7 要素",
+)
+
+_UX3_VOC_BANNED_JARGON = re.compile(r"离线夹具|G7 BLOCKED|7 要素")
+
+
+def _synthetic_voc_copy(
+    title: str, body: str, *, source: str = "reddit"
+) -> tuple[str, str, str]:
+    cn = {
+        "canonical_id": "synthetic-voc",
+        "title": title,
+        "text": body,
+        "source": source,
+        "source_meta": {},
+    }
+    cd: dict[str, list[str]] = {"codes_hit": []}
+    key = _match_voc_rule(_build_voc_context(cn, cd))["key"]
+    return (
+        key,
+        _derive_pain_mechanism_criterion(cn, cd),
+        _derive_reusable_hook_3s(cn, cd),
+    )
+
+
+@pytest.mark.asyncio
+async def test_voc_records_natural_copy_and_synthetic_detectors(
+    client: AsyncClient,
+) -> None:
+    records: list[dict[str, object]] = []
+    offset = 0
+    while True:
+        resp = await client.get(
+            "/api/trend-workbench/voc/records",
+            params={"limit": 200, "offset": offset},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        page = body["records"]
+        assert isinstance(page, list) and page
+        records.extend(page)
+        offset += len(page)
+        if offset >= body["total"]:
+            break
+    assert len(records) == 423
+
+    summaries = [str(r["pain_mechanism_criterion"]).strip() for r in records]
+    hooks = [str(r["reusable_hook_3s"]).strip() for r in records]
+    assert all(summaries)
+    assert all(hooks)
+    assert len(set(summaries)) == 423
+    assert len(set(hooks)) == 423
+    for text_value in (*summaries, *hooks):
+        assert "；" not in text_value and ";" not in text_value
+        assert re.search(r"[A-Za-z]{2,}", text_value) is None
+        for phrase in _UX3_VOC_BANNED_TEMPLATES:
+            assert phrase not in text_value
+        assert _UX3_VOC_BANNED_JARGON.search(text_value) is None
+    assert len({s[:6] for s in summaries}) >= 60
+    assert len({h[:6] for h in hooks}) >= 70
+
+    # 合成样本 1：夜间吸奶器噪音（中英文）。
+    en_pump_key, en_pump_summary, en_pump_hook = _synthetic_voc_copy(
+        "Night pumping noise",
+        "The breast pump is too loud and wakes the baby every night during night feeds",
+    )
+    assert en_pump_key == "pump_noise"
+    assert "吸奶" in en_pump_summary and "吸奶" in en_pump_hook
+    assert ("吵" in en_pump_summary) or ("响" in en_pump_summary)
+    zh_pump_key, zh_pump_summary, zh_pump_hook = _synthetic_voc_copy(
+        "夜间吸奶器太吵",
+        "半夜起来吸奶，吸奶器声音很大，好不容易哄睡的宝宝又被吵醒",
+    )
+    assert zh_pump_key == "pump_noise"
+    assert "吸奶" in zh_pump_summary and "吸奶" in zh_pump_hook
+    for text_value in (en_pump_summary, en_pump_hook, zh_pump_summary, zh_pump_hook):
+        assert re.search(r"[A-Za-z]{2,}", text_value) is None
+        for phrase in _UX3_VOC_BANNED_TEMPLATES:
+            assert phrase not in text_value
+
+    # 合成样本 2：外出温奶太慢（中英文）。
+    en_warmer_key, en_warmer_summary, en_warmer_hook = _synthetic_voc_copy(
+        "Bottle warmer too slow",
+        "Bottle warmer takes forever when we are out and about, baby is waiting",
+    )
+    assert en_warmer_key == "bottle_warmer_slow"
+    assert "温奶器" in en_warmer_summary
+    assert "温奶器" in en_warmer_hook
+    zh_warmer_key, zh_warmer_summary, zh_warmer_hook = _synthetic_voc_copy(
+        "外出温奶太慢",
+        "出门带娃用温奶器热奶要等很久，宝宝饿得直哭，实在太慢了",
+    )
+    assert zh_warmer_key == "bottle_warmer_slow"
+    assert "温奶器" in zh_warmer_summary
+    assert "温奶器" in zh_warmer_hook
+    for text_value in (
+        en_warmer_summary,
+        en_warmer_hook,
+        zh_warmer_summary,
+        zh_warmer_hook,
+    ):
+        assert re.search(r"[A-Za-z]{2,}", text_value) is None
+        for phrase in _UX3_VOC_BANNED_TEMPLATES:
+            assert phrase not in text_value
+
+
+@pytest.mark.asyncio
+async def test_virals_ux3_labels_three_act_and_natural_copy(
+    client: AsyncClient,
+) -> None:
+    summary_resp = await client.get("/api/trend-workbench/virals/summary")
+    assert summary_resp.status_code == 200, summary_resp.text
+    summary = summary_resp.json()
+
+    assert summary["sample_overview"]["n_videos"] == 288
+    assert summary["seasonality_warning"]["halloween_share_pct"] == pytest.approx(22.2)
+    assert summary["sample_overview"]["source_status"] == "snapshot_only"
+    assert summary["sample_overview"]["generation_available"] is False
+    sampling = summary["sample_overview"]["sampling"]
+    assert "hashtag" not in sampling.lower()
+    assert "top20" not in sampling.lower()
+    assert "snapshot_only" not in summary["seasonality_warning"]["note"]
+    assert "偏态" not in summary["seasonality_warning"]["note"]
+
+    mechanisms = summary["mechanisms"]
+    assert len(mechanisms) == 10
+    allowed_difficulties = {
+        "上手容易",
+        "需要出镜演技",
+        "需要实拍演示",
+        "需要后期剪辑",
+        "需要专业测评",
+        "需要家庭场景配合",
+    }
+    allowed_recommendations = {
+        "优先尝试",
+        "值得试拍",
+        "节日热点",
+        "稳健常青",
+        "谨慎跟拍",
+    }
+    jargon = re.compile(r"离线夹具|G7 BLOCKED|黄金钩子|回测|留存率|复刻率|因果|口径|红海|机制族")
+    for mechanism in mechanisms:
+        assert mechanism["difficulty_label"] in allowed_difficulties
+        assert mechanism["recommendation_label"] in allowed_recommendations
+        assert mechanism["summary"].strip()
+        assert mechanism["status_label"].strip()
+        assert jargon.search(mechanism["summary"]) is None
+        assert jargon.search(mechanism["status_label"]) is None
+        assert mechanism["saturation"]["status_label"] == mechanism["status_label"]
+        assert mechanism["saturation"]["summary"] == mechanism["summary"]
+        assert isinstance(mechanism["replicability"]["high_share"], float)
+        assert isinstance(mechanism["is_high_replicable_low_saturation"], bool)
+        assert isinstance(mechanism["is_seasonal_skewed"], bool)
+
+    boundary_text = " ".join(
+        [
+            summary["evidence_boundary"]["window"],
+            summary["evidence_boundary"]["sample"]["basis"],
+            *summary["evidence_boundary"]["caveats"],
+        ]
+    )
+    for banned in ("snapshot_only", "abi_migtest", "TTL", "min_n=", "G7", "离线夹具"):
+        assert banned not in boundary_text
+
+    expected_stages = ["0-3 秒怎么抓人", "3-15 秒怎么讲痛点", "15-30 秒怎么给方案"]
+    expected_ranges = ["0-3 秒", "3-15 秒", "15-30 秒"]
+    all_hooks: list[str] = []
+    for family_id in [f"F{i}" for i in range(1, 11)]:
+        detail_resp = await client.get(
+            f"/api/trend-workbench/virals/mechanisms/{family_id}"
+        )
+        assert detail_resp.status_code == 200, detail_resp.text
+        detail = detail_resp.json()
+        three_act = detail["three_act_structure"]
+        assert len(three_act) == 3
+        assert [seg["stage"] for seg in three_act] == expected_stages
+        assert [seg["time_range"] for seg in three_act] == expected_ranges
+        for seg in three_act:
+            assert seg["goal"].strip()
+            assert seg["visual_direction"].strip()
+            assert seg["script_cue"].strip()
+            assert seg["evidence_anchor"].strip()
+            for field in ("goal", "visual_direction", "script_cue", "evidence_anchor"):
+                assert jargon.search(seg[field]) is None
+
+        videos = detail["representative_videos"]
+        assert len(videos) > 0
+        hooks = [str(v["hook_3s_suggestion"]).strip() for v in videos]
+        assert all(hooks)
+        for hook in hooks:
+            assert "视觉锚点" not in hook
+            assert "结合 #" not in hook
+            assert "真实场景，前 3 秒以" not in hook
+            assert _UX3_VOC_BANNED_JARGON.search(hook) is None
+        all_hooks.extend(hooks)
+
+        comments = detail["linked_comments"]
+        assert len(comments) > 0
+        for comment in comments:
+            assert str(comment["text"]).strip()
+            criterion = str(comment["resonance_criterion"]).strip()
+            assert criterion
+            assert "question_cluster" not in criterion
+            assert "top_liked_distribution" not in criterion
+            assert "source_kind" not in criterion
+            assert re.search(r"[A-Za-z]{2,}", criterion) is None
+
+        adaptations = detail["eu_six_country_adaptation"]
+        assert len(adaptations) == 6
+        for item in adaptations:
+            assert item["disclosure_label"] == EXPECTED_DISCLOSURE_LABELS[
+                item["country_code"]
+            ]
+            assert "机制族" not in item["shooting_advice"]
+        detail_boundary_text = " ".join(
+            [
+                detail["evidence_boundary"]["window"],
+                detail["evidence_boundary"]["sample"]["basis"],
+                *detail["evidence_boundary"]["caveats"],
+            ]
+        )
+        for banned in ("abi_migtest", "snapshot_only", "TTL", "min_n=", "G7", "离线夹具", "机制族"):
+            assert banned not in detail_boundary_text
+
+    assert len(all_hooks) > 0
+    assert len(set(all_hooks)) == len(all_hooks)
+
+
+@pytest.mark.asyncio
+async def test_display_copy_has_no_banned_jargon(client: AsyncClient) -> None:
+    banned_regex = re.compile(
+        r"离线夹具|G7 BLOCKED|7 要素|trend_content_briefs|trend_identity_drafts|min_n="
+    )
+    endpoints = [
+        "/api/trend-workbench/overview",
+        "/api/trend-workbench/voc/summary",
+        "/api/trend-workbench/virals/summary",
+        "/api/trend-workbench/virals/mechanisms/F1",
+        "/api/trend-workbench/virals/mechanisms/F8",
+    ]
+    for endpoint in endpoints:
+        resp = await client.get(endpoint)
+        assert resp.status_code == 200, f"{endpoint}: {resp.text}"
+        payload_text = json.dumps(resp.json(), ensure_ascii=False)
+        match = banned_regex.search(payload_text)
+        assert match is None, f"{endpoint} contains banned jargon: {match.group(0)}"
+
+    records_resp = await client.get(
+        "/api/trend-workbench/voc/records", params={"limit": 20, "offset": 0}
+    )
+    assert records_resp.status_code == 200, records_resp.text
+    for record in records_resp.json()["records"]:
+        visible = f"{record['pain_mechanism_criterion']} {record['reusable_hook_3s']}"
+        assert banned_regex.search(visible) is None
+        for phrase in _UX3_VOC_BANNED_TEMPLATES:
+            assert phrase not in visible
+
+    # VOC 摘要的直接展示字段不带技术术语。
+    voc = (await client.get("/api/trend-workbench/voc/summary")).json()
+    direct_fields = [
+        voc["zero_metric_row_reason"],
+        *[m["blocked_reason"] for m in voc["quantitative_metrics"]],
+        *[f"{row['note']} {row['unit']}" for row in voc["evidence_ledger"]],
+        *[f"{f['denominator_rule']} {f['purpose']}" for f in voc["frames"]],
+        *[p["note"] for p in voc["platforms"]],
+        voc["evidence_boundary"]["window"],
+        voc["evidence_boundary"]["sample"]["basis"],
+        *voc["evidence_boundary"]["caveats"],
+    ]
+    for field in direct_fields:
+        assert banned_regex.search(field) is None
+        assert "G7" not in field
+        assert "metric_rows" not in field
+        assert "离线夹具" not in field
+        assert "实网" not in field

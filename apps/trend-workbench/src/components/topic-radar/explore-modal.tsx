@@ -113,7 +113,9 @@ export function ExploreModal({
   const [exaError, setExaError] = useState<unknown>(null);
   const [exaSubmission, setExaSubmission] =
     useState<SubmissionResponse | null>(null);
-  const [exaSubmittedKeywords, setExaSubmittedKeywords] = useState<string[]>([]);
+  const [exaSubmittedKeywords, setExaSubmittedKeywords] = useState<string[]>(
+    [],
+  );
 
   const profilesQuery = useQuery({
     queryKey: ["topic-radar", "profiles"],
@@ -229,12 +231,14 @@ export function ExploreModal({
         .map((source) => sanitizeExaEvidence(source)),
     [exaResult],
   );
+  const networkMode = meta?.effective_network_mode ?? meta?.network_mode;
   const exaEnabled =
-    meta?.exa_expand_enabled === true &&
-    meta?.effective_network_mode !== "offline";
+    meta?.exa_expand_enabled === true && networkMode !== "offline";
   const exaDisabledHint = meta
-    ? meta.exa_expand_hint?.trim() || "当前离线模式未启用实网语义拓词"
-    : "正在读取实网拓词能力";
+    ? networkMode === "offline"
+      ? "当前为示例数据模式，暂未开启母语社区拓词"
+      : "当前尚未开启母语社区拓词，请先完成数据连接配置"
+    : "正在读取母语社区拓词能力";
 
   const exaPreviewMutation = useMutation({
     mutationFn: () =>
@@ -307,6 +311,13 @@ export function ExploreModal({
     : "";
   const estimatedRuns = selectedThemeKeys.length * platforms.length;
   const hasPrefill = Boolean(initialCountry || initialCategory);
+  const profileKeywordCount = selectedProfile
+    ? (selectedProfile.audience?.length ?? 0) +
+      (selectedProfile.pain_points?.length ?? 0) +
+      (selectedProfile.scenarios?.length ?? 0) +
+      (selectedProfile.selling_points?.length ?? 0) +
+      (selectedProfile.product_attributes?.length ?? 0)
+    : 0;
 
   function handleViewInRadar(): void {
     const country = profileCountry || initialCountry || undefined;
@@ -327,8 +338,8 @@ export function ExploreModal({
     <OverlayPanel
       open={open}
       onClose={onClose}
-      title="基于产品档案挖掘原生话题"
-      description="以产品档案的五维原生词素组合生成探索主题，并触发 IG / YT / TT 三平台离线自动采集。"
+      title="基于产品档案挖掘话题"
+      description="根据产品档案的国家、人群、痛点、场景与卖点生成探索主题，并自动采集 Instagram、YouTube、TikTok 三平台话题。"
       widthClassName="max-w-[880px]"
       footer={
         <>
@@ -351,32 +362,30 @@ export function ExploreModal({
             <Icon icon={Play} size={14} />
             {submitMutation.isPending
               ? "正在执行三平台挖掘"
-              : "开始 IG / YT / TT 三平台自动挖掘"}
+              : "开始三平台自动挖掘"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
         {hasPrefill ? (
-          <section className="flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--info-border)] bg-[var(--info-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--info-fg)]">
+          <section className="flex flex-wrap items-center gap-2 rounded-[6px] bg-[var(--info-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--info-fg)]">
             <StatusBadge variant="info">
-              缺口定位：{countryDisplay(initialCountry)} ·{" "}
+              来自缺口表的定位：{countryDisplay(initialCountry)} ·{" "}
               {initialCategory ?? "全部品类"}
             </StatusBadge>
-            <span>
-              已按国家与母婴品类优先匹配产品档案，可手动切换其他档案。
-            </span>
+            <span>已按国家与品类优先匹配产品档案，可手动切换其他档案。</span>
           </section>
         ) : null}
 
         {profilesQuery.isLoading ? (
-          <p className="text-[13px] text-[var(--text-muted)]">
+          <p className="text-[13px] leading-[18px] text-[var(--text-muted)]">
             正在读取产品档案列表
           </p>
         ) : null}
 
         {profilesQuery.isError ? (
-          <div className="flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
+          <div className="flex flex-wrap items-center gap-2 rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
             <span>产品档案读取失败：{getErrorMessage(profilesQuery.error)}</span>
             <Button
               type="button"
@@ -389,11 +398,13 @@ export function ExploreModal({
           </div>
         ) : null}
 
-        {!profilesQuery.isLoading && !profilesQuery.isError && profiles.length === 0 ? (
-          <section className="rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-[12px] leading-[18px] text-[var(--warning-fg)]">
+        {!profilesQuery.isLoading &&
+        !profilesQuery.isError &&
+        profiles.length === 0 ? (
+          <section className="rounded-[6px] bg-[var(--warning-bg)] p-3 text-[12px] leading-[18px] text-[var(--warning-fg)]">
             <p className="font-medium">尚未创建产品档案</p>
             <p className="mt-1">
-              请先前往「产品档案」页新建欧洲目标市场档案并填写原生语言词素，再回来执行话题挖掘。
+              请先前往「产品档案」页新建欧洲目标市场档案并填写当地语言关键词，再回来执行话题挖掘。
             </p>
             <div className="mt-2">
               <Button
@@ -420,23 +431,20 @@ export function ExploreModal({
                 onChange={setSelectedProfileId}
                 options={profiles.map((profile) => ({
                   value: profile.id,
-                  label: `${profile.name} · ${profile.country_code ?? localeToCountry(profile.target_locale)} · ${profile.sub_category ?? profile.category_line}`,
+                  label: `${profile.name} · ${countryDisplay(
+                    profile.country_code ?? localeToCountry(profile.target_locale),
+                  )} · ${profile.sub_category ?? "全品类"}`,
                 }))}
               />
               {selectedProfile ? (
-                <div className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px] text-[var(--text-secondary)]">
+                <div className="rounded-[6px] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px] text-[var(--text-secondary)]">
                   <p className="font-medium text-[var(--text-primary)]">
                     {selectedProfile.product_name}
                   </p>
-                  <p className="mt-1">
-                    国家 {countryDisplay(profileCountry)} · 语种{" "}
-                    {selectedProfile.target_locale} · 词素{" "}
-                    {(selectedProfile.audience?.length ?? 0) +
-                      (selectedProfile.pain_points?.length ?? 0) +
-                      (selectedProfile.scenarios?.length ?? 0) +
-                      (selectedProfile.selling_points?.length ?? 0) +
-                      (selectedProfile.product_attributes?.length ?? 0)}{" "}
-                    条
+                  <p className="mt-1 tabular-nums">
+                    国家 {countryDisplay(profileCountry)} · 语言{" "}
+                    {selectedProfile.target_locale} · 关键词{" "}
+                    {profileKeywordCount} 条
                   </p>
                 </div>
               ) : null}
@@ -444,8 +452,9 @@ export function ExploreModal({
 
             <section className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-                  探索主题预览（已选 {selectedThemeKeys.length} / 共 {themes.length} 条）
+                <p className="tabular-nums text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                  探索主题预览（已选 {selectedThemeKeys.length} / 共{" "}
+                  {themes.length} 条）
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
@@ -488,29 +497,29 @@ export function ExploreModal({
 
               {themesQuery.isLoading ? (
                 <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  正在组合原生词素生成探索主题
+                  正在组合关键词生成探索主题
                 </p>
               ) : null}
               {themesQuery.isError ? (
-                <div className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
+                <div className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
                   探索主题生成失败：{getErrorMessage(themesQuery.error)}
                 </div>
               ) : null}
               {!themesQuery.isLoading &&
               !themesQuery.isError &&
               themes.length === 0 ? (
-                <p className="rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-                  该档案尚未填写原生词素，无法组合探索主题。请先在「产品档案」补充人群、痛点、场景或功能卖点。
+                <p className="rounded-[6px] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
+                  该档案尚未填写当地语言关键词，无法组合探索主题。请先在「产品档案」补充人群、痛点、场景或卖点。
                 </p>
               ) : null}
               {themes.length > 0 ? (
-                <div className="grid max-h-[260px] gap-1.5 overflow-y-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-2 sm:grid-cols-2">
+                <div className="grid max-h-[260px] gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2 sm:grid-cols-2">
                   {themes.map((theme) => {
                     const checked = selectedThemeKeys.includes(theme.theme_key);
                     return (
                       <label
                         key={theme.theme_key}
-                        className="flex cursor-pointer items-start gap-2 rounded-[6px] border border-[var(--border-hairline)] px-2.5 py-1.5 hover:bg-[var(--surface-secondary)]"
+                        className="flex cursor-pointer items-start gap-2 rounded-[4px] px-2.5 py-1.5 hover:bg-[var(--canvas)]"
                       >
                         <input
                           type="checkbox"
@@ -540,21 +549,21 @@ export function ExploreModal({
             </section>
 
             <section
-              aria-label="Exa 母语语境语义拓词"
-              className="flex flex-col gap-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
+              aria-label="Exa 母语社区拓词"
+              className="flex flex-col gap-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                    Exa 母语语境语义拓词
+                    Exa 母语社区拓词
                   </h3>
                   <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                    基于当前档案母语词根检索当地育儿论坛与评测语料，提取原生 #Hashtag 与高频短语；结果附带来源标题、域名与高亮证据，并计入每日 Exa 配额账本。
+                    根据当前产品档案的当地语言关键词，检索当地育儿社区与评测内容，提取常用 #Hashtag 和短语，并附上来源标题与链接。
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <StatusBadge variant={exaEnabled ? "success" : "neutral"}>
-                    Exa 语义拓词：{exaEnabled ? "实网就绪" : "未启用"}
+                    母语社区拓词：{exaEnabled ? "已开启" : "未开启"}
                   </StatusBadge>
                   <Button
                     type="button"
@@ -568,14 +577,14 @@ export function ExploreModal({
                     onClick={() => exaPreviewMutation.mutate()}
                   >
                     {exaPreviewMutation.isPending
-                      ? "正在检索母语语料"
-                      : "Exa 拓词预览"}
+                      ? "正在检索社区内容"
+                      : "预览社区候选词"}
                   </Button>
                 </div>
               </div>
 
               {!exaEnabled ? (
-                <p className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                <p className="rounded-[6px] bg-[var(--surface-secondary)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
                   {exaDisabledHint}
                 </p>
               ) : null}
@@ -587,8 +596,8 @@ export function ExploreModal({
                       ? "unconfigured"
                       : mapApiErrorToD10State(exaError)
                   }
-                  title="Exa 母语语境语义拓词未完成"
-                  description="若当日 Exa 调用次数已达上限，请等待次日自动恢复或申请额度调整。"
+                  title="母语社区拓词未完成"
+                  description="若当日调用次数已达上限，请等待次日自动恢复或申请额度调整。"
                   details={getErrorMessage(exaError)}
                   onRetry={() => exaPreviewMutation.mutate()}
                 />
@@ -597,25 +606,29 @@ export function ExploreModal({
               {exaResult ? (
                 <div className="flex flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                    <StatusBadge variant="info">语种 {exaResult.locale}</StatusBadge>
-                    <StatusBadge variant="numeric">
-                      返回 {exaResult.results_count} 条语料
+                    <StatusBadge variant="info">
+                      语言 {exaResult.locale}
                     </StatusBadge>
-                    <StatusBadge variant="numeric">
+                    <span className="tabular-nums">
+                      返回 {exaResult.results_count} 条内容
+                    </span>
+                    <span className="tabular-nums">
                       本次成本 {formatUsdAmount(exaResult.cost_usd)}
-                    </StatusBadge>
-                    <span>检索词：{sanitizeDisplayText(exaResult.query)}</span>
+                    </span>
+                    <span>
+                      检索词：{sanitizeDisplayText(exaResult.query)}
+                    </span>
                   </div>
 
                   {exaCandidates.length === 0 ? (
-                    <p className="rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-                      本次语料未提取到带母语词根共现的候选词，可稍后重试或调整档案词根。
+                    <p className="rounded-[6px] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
+                      本次未提取到合适的候选词，可稍后重试或调整产品档案关键词。
                     </p>
                   ) : (
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                          候选原生词（已选 {selectedExaKeywords.length} / 共{" "}
+                        <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-secondary)]">
+                          候选词（已选 {selectedExaKeywords.length} / 共{" "}
                           {exaCandidates.length} 条）
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -625,8 +638,8 @@ export function ExploreModal({
                             size="sm"
                             onClick={() =>
                               setSelectedExaKeywords(
-                                exaCandidates.map((candidate) =>
-                                  candidate.keyword,
+                                exaCandidates.map(
+                                  (candidate) => candidate.keyword,
                                 ),
                               )
                             }
@@ -645,7 +658,7 @@ export function ExploreModal({
                         </div>
                       </div>
 
-                      <div className="grid max-h-[260px] gap-1.5 overflow-y-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-2 sm:grid-cols-2">
+                      <div className="grid max-h-[260px] gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2 sm:grid-cols-2">
                         {exaCandidates.map((candidate, index) => {
                           const checked = selectedExaKeywords.includes(
                             candidate.keyword,
@@ -655,7 +668,7 @@ export function ExploreModal({
                           return (
                             <div
                               key={`${candidate.normalizedKey}-${index}`}
-                              className="flex items-start gap-2 rounded-[6px] border border-[var(--border-hairline)] px-2.5 py-1.5"
+                              className="flex items-start gap-2 rounded-[4px] bg-[var(--canvas)] px-2.5 py-1.5"
                             >
                               <input
                                 id={checkboxId}
@@ -692,7 +705,8 @@ export function ExploreModal({
                                 {topEvidence ? (
                                   <div className="mt-1 text-[11px] leading-[16px] text-[var(--text-muted)]">
                                     <span>
-                                      出处 {topEvidence.domain}{" · "}
+                                      出处 {topEvidence.domain}
+                                      {" · "}
                                       {topEvidence.url ? (
                                         <a
                                           href={topEvidence.url}
@@ -722,13 +736,13 @@ export function ExploreModal({
                       {exaSources.length > 0 ? (
                         <div className="flex flex-col gap-1">
                           <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                            母语语料来源证据（最多 3 条）
+                            来源参考（最多 3 条）
                           </p>
                           <ul className="flex flex-col gap-1">
                             {exaSources.map((source, index) => (
                               <li
                                 key={`${source.domain}-${index}`}
-                                className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-2 py-1.5 text-[11px] leading-[16px]"
+                                className="rounded-[4px] bg-[var(--surface-secondary)] px-2 py-1.5 text-[11px] leading-[16px]"
                               >
                                 <span className="font-mono text-[var(--text-secondary)]">
                                   {source.domain}
@@ -771,10 +785,10 @@ export function ExploreModal({
                         >
                           {exaCollectMutation.isPending
                             ? "正在送入三平台采集"
-                            : `一键送入话题雷达采集（已选 ${selectedExaKeywords.length} 词 × ${platforms.length} 平台）`}
+                            : `一键送入词库采集（已选 ${selectedExaKeywords.length} 词 × ${platforms.length} 平台）`}
                         </Button>
                         <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                          沿用下方采集平台与 Top N 配置，批量入库后写入话题雷达候选池。
+                          沿用下方采集平台与保留数量设置，批量加入词库候选词。
                         </span>
                       </div>
                     </>
@@ -783,8 +797,8 @@ export function ExploreModal({
               ) : null}
 
               {exaSubmission ? (
-                <section className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] p-2.5 text-[12px] leading-[18px] text-[var(--success-fg)]">
-                  已送入 {exaSubmittedKeywords.length} 条母语候选词：运行{" "}
+                <section className="rounded-[6px] bg-[var(--success-bg)] p-2.5 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]">
+                  已加入 {exaSubmittedKeywords.length} 条候选词：采集{" "}
                   {exaSubmission.runs.length} 次 · 新增{" "}
                   {exaSubmission.items_created} 条 · 更新{" "}
                   {exaSubmission.items_updated} 条 · 合并去重{" "}
@@ -793,10 +807,10 @@ export function ExploreModal({
               ) : null}
             </section>
 
-            <section className="grid gap-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 sm:grid-cols-2">
+            <section className="grid gap-3 rounded-[6px] bg-[var(--surface-secondary)] p-3 sm:grid-cols-2">
               <div>
                 <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-                  采集平台（仅自动采集平台）
+                  采集平台
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {["instagram", "youtube", "tiktok"].map((platform) => (
@@ -812,22 +826,23 @@ export function ExploreModal({
                     />
                   ))}
                 </div>
-                <p className="mt-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  预计触发 {estimatedRuns} 次采集运行；FB 不走自动爬虫，仅支持手工录入或导入。
+                <p className="mt-1.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  预计执行 {estimatedRuns} 次采集；Facebook
+                  仅支持手工录入或导入。
                 </p>
               </div>
               <div className="flex flex-col gap-3">
                 <InputField
-                  label="Top N 保留上限"
+                  label="每个主题保留上限"
                   type="number"
                   min={1}
                   max={200}
                   value={topN}
                   onChange={(event) => setTopN(Number(event.target.value))}
-                  hint="超出候选池 Top N 的词条自动归档为 archived"
+                  hint="超出保留数量的词条会自动归档"
                 />
                 <CheckboxChip
-                  label="开启每日自动更新（24h 周期）"
+                  label="开启每日定时更新"
                   checked={autoUpdateEnabled}
                   onChange={setAutoUpdateEnabled}
                 />
@@ -839,16 +854,19 @@ export function ExploreModal({
         {submitError ? (
           <p
             role="alert"
-            className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
           >
             {submitError}
           </p>
         ) : null}
 
         {result ? (
-          <section className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] p-3 text-[12px] leading-[18px] text-[var(--success-fg)]">
-            <p className="font-medium">
-              挖掘完成：提交 {result.themes_submitted ?? 0} 个主题 · 运行 {result.runs.length} 次采集 · 新增 {result.items_created} 条 · 合并去重 {result.items_merged} 条 · 更新 {result.items_updated} 条 · Top N 归档 {result.retention_archived} 条
+          <section className="rounded-[6px] bg-[var(--success-bg)] p-3 text-[12px] leading-[18px] text-[var(--success-fg)]">
+            <p className="tabular-nums font-medium">
+              挖掘完成：提交 {result.themes_submitted ?? 0} 个主题 · 采集{" "}
+              {result.runs.length} 次 · 新增 {result.items_created} 条 ·
+              合并去重 {result.items_merged} 条 · 更新 {result.items_updated}{" "}
+              条 · 超出上限归档 {result.retention_archived} 条
             </p>
             <div className="mt-2">
               <Button
@@ -858,7 +876,7 @@ export function ExploreModal({
                 onClick={handleViewInRadar}
               >
                 <Icon icon={Compass} size={14} />
-                前往话题雷达查看新增词条
+                前往词库查看新增词条
               </Button>
             </div>
           </section>

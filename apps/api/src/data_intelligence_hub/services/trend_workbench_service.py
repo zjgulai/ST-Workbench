@@ -1,7 +1,7 @@
-"""Trend Workbench 领域服务：选题简报、双身份草稿、人工锁稿与总览聚合。
+"""Trend Workbench 领域服务：选题单、脚本草稿、定稿锁定与总览聚合。
 
-所有写操作按 workspace 隔离并显式提交事务；草稿生成走离线确定性模板引擎，
-所有读/写接口返回均附带统一 evidence_boundary 证据边界对象。
+所有写操作按 workspace 隔离并显式提交事务；草稿生成走本地规则模板引擎，
+所有读/写接口返回均附带统一 evidence_boundary 说明对象。
 """
 
 from __future__ import annotations
@@ -14,10 +14,14 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from data_intelligence_hub.core.config import get_settings
 from data_intelligence_hub.models.topic_radar import TopicRadarItem, TopicRadarProfile
 from data_intelligence_hub.models.trend_workbench import (
     TrendContentBrief,
     TrendIdentityDraft,
+)
+from data_intelligence_hub.services.live_quota_ledger import (
+    resolve_active_topic_provider,
 )
 from data_intelligence_hub.services.trend_workbench_boundary import (
     build_evidence_boundary,
@@ -52,13 +56,13 @@ REQUIRED_CHECKLIST_IDS = (
 PATCHABLE_BRIEF_STATUSES = {"draft", "pending_approval", "rejected"}
 CREATE_BRIEF_STATUSES = {"draft", "pending_approval"}
 EXPORT_IRON_LAW = (
-    "证据边界铁律：离线夹具与受限样本不等于全网真相 · "
-    "机器输出趋势判据与多身份草稿，最终选题与发布须经人工拍板"
+    "内容边界说明：样本来自公开评论与本地归档，不代表全网真实比例；"
+    "脚本与选题建议仅供参考，最终发布须由人工确认"
 )
 WATCHLIST_STALE_HOURS = 24
 DEFAULT_BOUNDARY_CAVEATS = [
-    "离线夹具话题与本地受限快照不构成全网真相，不得外推为总体比例",
-    "机器输出仅供人工拍板参考，最终选题与发布须经人工确认",
+    "示例数据与本地归档样本不代表全网真实比例，请勿外推为总体占比",
+    "系统整理的建议仅供参考，最终选题与发布须经人工确认",
 ]
 
 
@@ -187,24 +191,22 @@ def _brief_evidence_boundary(completeness: dict[str, Any] | None = None) -> dict
         data_mode="offline_fixture",
         sample_n=ready_count,
         min_n=1,
-        window="人工选题简报 · 离线夹具话题与本地受限快照",
+        window="人工整理选题单 · 示例话题与本地归档样本",
         caveats=[
-            "选题简报由离线夹具话题雷达、本地受限 VOC 与爆款快照人工收敛而成",
-            "机器生成的简报判据与双身份草稿须经人工拍板，不得自动发布",
+            "选题单由示例话题词库、本地评论样本与热门视频归档人工汇总而成",
+            "系统生成的选题建议与脚本草稿须经人工确认，不会自动发布",
         ],
-        basis="三源证据引用齐备数（hashtag / profile / voc / viral）",
+        basis="四类资料齐备数（话题标签 / 产品档案 / 用户原声 / 热门拍法）",
     )
 
 
 def _draft_evidence_boundary(draft_like: dict[str, Any] | Any) -> dict[str, Any]:
     if isinstance(draft_like, dict):
         anchors = draft_like.get("fact_anchors") or []
-        mode = str(draft_like.get("generation_mode") or "deterministic_template")
         locale = str(draft_like.get("locale") or "Global")
         country = str(draft_like.get("country_code") or "Global")
     else:
         anchors = getattr(draft_like, "fact_anchors", None) or []
-        mode = str(getattr(draft_like, "generation_mode", "deterministic_template"))
         locale = str(getattr(draft_like, "locale", "Global"))
         country = str(getattr(draft_like, "country_code", "Global"))
     return _boundary(
@@ -212,14 +214,13 @@ def _draft_evidence_boundary(draft_like: dict[str, Any] | Any) -> dict[str, Any]
         data_mode="offline_fixture",
         sample_n=len(anchors),
         min_n=1,
-        window=f"离线确定性双身份模板 · {country}/{locale} · {mode}",
+        window=f"标准模板生成的两版脚本 · {country}/{locale}",
         caveats=[
-            "零外部 LLM 离线确定性模板生成，不引用 G7 阻断的情绪占比"
-            "（g7_status=BLOCKED, metric_rows=0）",
-            "双身份草稿仅供人工审校与拍板锁稿，无自动发布通道",
-            "离线夹具与受限样本不等于全网真相",
+            "脚本由本地规则模板生成，不引用未经复核的总体情绪占比",
+            "草稿仅供人工审校与定稿锁定，不提供自动发布通道",
+            "示例数据与本地样本不代表全网真实情况",
         ],
-        basis="双身份草稿已锁定事实锚点数",
+        basis="草稿已核对的产品事实数",
     )
 
 
@@ -396,8 +397,8 @@ def _evidence_completeness(
     flags = [
         (has_hashtag, "hashtag", "Hashtag"),
         (has_profile, "profile", "产品档案"),
-        (has_voc, "voc", "VOC 原声"),
-        (has_viral, "viral", "爆款机制"),
+        (has_voc, "voc", "用户原声"),
+        (has_viral, "viral", "热门拍法"),
     ]
     missing_sources = [code for ok, code, _ in flags if not ok]
     missing_labels = [label for ok, _, label in flags if not ok]
@@ -1416,10 +1417,10 @@ async def list_drafts(
             data_mode="offline_fixture",
             sample_n=len(hydrated),
             min_n=1,
-            window="双身份草稿列表 · 离线确定性模板",
+            window="脚本草稿列表 · 标准模板生成",
             caveats=[
-                "双身份草稿由离线确定性模板生成，仅供人工审校与锁稿",
-                "无自动发布通道，G7 定量情绪占比保持未测",
+                "脚本草稿由本地规则模板生成，仅供人工审校与定稿锁定",
+                "不提供自动发布通道，总体情绪占比暂未统计",
             ],
             basis="草稿条目数",
         ),
@@ -1660,7 +1661,7 @@ async def lock_draft(
     )
     if missing_required or unchecked_required or optional_unchecked:
         raise TrendWorkbenchValidationError(
-            "人工拍板复选清单尚未全部勾选，禁止锁稿"
+            "定稿核对项尚未全部勾选，暂不能定稿锁定"
         )
 
     disclosure_checks = list(draft.disclosure_checks or [])
@@ -1703,10 +1704,10 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
     title = str(
         draft.get("brief_title")
         or (brief_summary or {}).get("title")
-        or "双身份口播定稿草稿"
+        or "口播脚本定稿"
     )
     lines: list[str] = []
-    lines.append(f"# 双身份口播定稿草稿 · {title}")
+    lines.append(f"# 口播脚本定稿 · {title}")
     lines.append("")
     lines.append("## 元数据")
     lines.append("")
@@ -1714,7 +1715,7 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
     lines.append(f"- 关联简报 ID：{draft.get('brief_id')}")
     lines.append(f"- 草稿版本：v{draft.get('version')}")
     lines.append(f"- 草稿状态：{draft.get('status')}")
-    lines.append(f"- 生成模式：{draft.get('generation_mode')}（零外部 LLM 离线确定性模板）")
+    lines.append("- 生成方式：本地规则模板（不调用外部模型）")
     lines.append(f"- 目标国家/地区：{draft.get('country_code')}")
     lines.append(f"- 目标语种：{draft.get('locale')}")
     lines.append(f"- 关联产品档案：{draft.get('profile_name') or '未关联'}")
@@ -1724,7 +1725,7 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
         lines.append(f"- 锁稿人：{draft.get('locked_by')}")
         lines.append(f"- 锁稿时间：{draft.get('locked_at')}")
     else:
-        lines.append("- 锁稿状态：尚未锁稿（待人工拍板复选）")
+        lines.append("- 锁稿状态：尚未锁稿（待人工复选确认）")
     lines.append("")
 
     lines.append("## 当地商业披露隔离区")
@@ -1735,13 +1736,13 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
     )
     lines.append("")
 
-    lines.append("## 绑定原生 Hashtags（Unicode NFC）")
+    lines.append("## 绑定的 Hashtags")
     lines.append("")
     hashtags = draft.get("embedded_hashtags") or []
     lines.append(" ".join(str(tag) for tag in hashtags) if hashtags else "未绑定 Hashtag")
     lines.append("")
 
-    lines.append("## 素人真实痛点测评号（KOC / 亲历者视角）")
+    lines.append("## 达人种草稿（第一人称真实体验）")
     lines.append("")
     lines.append(f"- 身份定位：{koc.get('identity_label')}")
     lines.append(f"- 口吻人设：{koc.get('persona')}")
@@ -1763,7 +1764,7 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
     lines.append(f"> 安全边界：{koc.get('safety_boundary_note') or ''}")
     lines.append("")
 
-    lines.append("## 品牌官方专业发声号（Official / 专业顾问视角）")
+    lines.append("## 品牌官方稿（专业解答与安全说明）")
     lines.append("")
     lines.append(f"- 身份定位：{official.get('identity_label')}")
     lines.append(f"- 口吻人设：{official.get('persona')}")
@@ -1823,7 +1824,7 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
         lines.append("尚未执行披露隔离检查。")
     lines.append("")
 
-    lines.append("## 人工拍板复选清单")
+    lines.append("## 定稿核对清单")
     lines.append("")
     checklist = draft.get("approval_checklist") or []
     if checklist:
@@ -1832,12 +1833,12 @@ def _render_markdown(draft: dict[str, Any], brief_summary: dict[str, Any] | None
             label = item.get("label") or item.get("label_zh")
             lines.append(f"- [{mark}] {label}（{item.get('id')}）")
     else:
-        lines.append("尚未生成人工拍板复选清单。")
+        lines.append("尚未生成定稿核对清单。")
     lines.append("")
 
-    lines.append("## 证据边界与约束")
+    lines.append("## 说明与边界")
     lines.append("")
-    lines.append("- VOC g7_status = BLOCKED，metric_rows = 0，草稿未引用任何情绪占比。")
+    lines.append("- 草稿只引用真实评论原句，不引用未经复核的总体情绪占比。")
     lines.append("- 非医疗母婴安全边界：仅记录日常使用体感，不构成医疗建议或疗效宣称。")
     lines.append("- 无自动发布通道，必须经人工复选清单全部勾选并显式锁稿。")
     lines.append("")
@@ -1883,28 +1884,28 @@ async def export_draft(
 
 
 def _render_brief_markdown(brief: dict[str, Any]) -> str:
-    title = str(brief.get("title") or "未命名选题简报")
+    title = str(brief.get("title") or "未命名选题单")
     lines: list[str] = []
-    lines.append(f"# 选题简报 · {title}")
+    lines.append(f"# 选题单 · {title}")
     lines.append("")
-    lines.append("## 元数据")
+    lines.append("## 基本信息")
     lines.append("")
-    lines.append(f"- 简报 ID：{brief.get('id')}")
-    lines.append(f"- 简报状态：{brief.get('status')}")
+    lines.append(f"- 选题单 ID：{brief.get('id')}")
+    lines.append(f"- 状态：{brief.get('status')}")
     lines.append(f"- 目标国家/地区：{brief.get('country_code')}")
     lines.append(f"- 目标语种：{brief.get('locale')}")
     lines.append(f"- 关联产品档案：{brief.get('profile_name') or '未关联'}")
     lines.append(f"- 主 Hashtag：{brief.get('primary_item_keyword') or '未关联'}")
-    lines.append(f"- 爆款机制族：{brief.get('viral_cluster_id') or '未关联'}")
-    lines.append(f"- 证据等级：{brief.get('evidence_grade') or '未测'}")
+    lines.append(f"- 用到的热门拍法：{brief.get('viral_cluster_id') or '未关联'}")
+    lines.append(f"- 资料等级：{brief.get('evidence_grade') or '未测'}")
     lines.append(f"- 建议形式：{brief.get('recommended_format') or '未测'}")
-    lines.append(f"- 关联草稿数：{brief.get('draft_count', 0)}")
+    lines.append(f"- 关联脚本数：{brief.get('draft_count', 0)}")
     if brief.get("decided_by"):
-        lines.append(f"- 拍板人：{brief.get('decided_by')}")
+        lines.append(f"- 确认人：{brief.get('decided_by')}")
     if brief.get("decided_at"):
-        lines.append(f"- 拍板时间：{brief.get('decided_at')}")
+        lines.append(f"- 确认时间：{brief.get('decided_at')}")
     if brief.get("approval_note"):
-        lines.append(f"- 拍板意见：{brief.get('approval_note')}")
+        lines.append(f"- 确认意见：{brief.get('approval_note')}")
     if brief.get("rejection_reason"):
         lines.append(f"- 退回原因：{brief.get('rejection_reason')}")
     lines.append(f"- 创建时间：{brief.get('created_at')}")
@@ -1912,7 +1913,7 @@ def _render_brief_markdown(brief: dict[str, Any]) -> str:
     lines.append("")
 
     completeness = brief.get("evidence_completeness") or {}
-    lines.append("## 四源证据齐备度")
+    lines.append("## 四类资料齐备度")
     lines.append("")
     lines.append(
         f"- 已齐备：{completeness.get('ready_count', 0)} / {completeness.get('total_count', 4)}"
@@ -1921,20 +1922,20 @@ def _render_brief_markdown(brief: dict[str, Any]) -> str:
         "- 绑定状态："
         f"Hashtag={'已关联' if completeness.get('has_hashtag') else '未关联'}，"
         f"产品档案={'已关联' if completeness.get('has_profile') else '未关联'}，"
-        f"VOC 原声={'已关联' if completeness.get('has_voc') else '未关联'}，"
-        f"爆款机制={'已关联' if completeness.get('has_viral') else '未关联'}"
+        f"用户原声={'已关联' if completeness.get('has_voc') else '未关联'}，"
+        f"热门拍法={'已关联' if completeness.get('has_viral') else '未关联'}"
     )
     missing_labels = completeness.get("missing_labels") or []
     if missing_labels:
         missing_text = "、".join(str(label) for label in missing_labels)
-        lines.append(f"- 待补充证据：{missing_text}")
+        lines.append(f"- 待补充资料：{missing_text}")
     lines.append("")
 
-    lines.append("## 选题依据与执行口径")
+    lines.append("## 选题依据与执行说明")
     lines.append("")
     lines.append(f"- 趋势判据：{brief.get('trend_signal_summary') or '未测'}")
     lines.append(f"- 前三秒钩子：{brief.get('hook_three_seconds') or '未测'}")
-    lines.append(f"- 双身份分工：{brief.get('identity_division') or '未测'}")
+    lines.append(f"- 达人稿与官方稿分工：{brief.get('identity_division') or '未测'}")
     lines.append(f"- 反证与边界：{brief.get('counterevidence_note') or '未测'}")
     categories = brief.get("applicable_categories") or []
     channels = brief.get("marketing_channels") or []
@@ -1981,17 +1982,17 @@ def _render_brief_markdown(brief: dict[str, Any]) -> str:
             lines.append("未绑定 Hashtag")
     lines.append("")
 
-    lines.append("## 引用的 VOC 原声与爆款机制")
+    lines.append("## 引用的用户原声与热门拍法")
     lines.append("")
     voc_ids = brief.get("voc_record_ids") or []
     voc_text = "、".join(str(value) for value in voc_ids) if voc_ids else "未关联"
-    lines.append(f"- VOC 原声编号：{voc_text}")
-    lines.append(f"- 爆款机制族：{brief.get('viral_cluster_id') or '未关联'}")
+    lines.append(f"- 用户原声编号：{voc_text}")
+    lines.append(f"- 用到的热门拍法：{brief.get('viral_cluster_id') or '未关联'}")
     lines.append("")
 
     draft_ids = brief.get("draft_ids") or []
     if draft_ids or brief.get("latest_draft_id"):
-        lines.append("## 已生成双身份草稿")
+        lines.append("## 已生成脚本草稿")
         lines.append("")
         for draft_id in draft_ids:
             lines.append(f"- {draft_id}")
@@ -1999,16 +2000,16 @@ def _render_brief_markdown(brief: dict[str, Any]) -> str:
             lines.append(f"- 最新草稿：{brief.get('latest_draft_id')}")
         lines.append("")
 
-    lines.append("## 证据边界与合规约束")
+    lines.append("## 说明与合规边界")
     lines.append("")
     lines.append(
-        "- VOC g7_status = BLOCKED，metric_rows = 0，本简报不引用 G7 阻断的定量情绪占比。"
+        "- 本选题单只引用真实评论原句，不引用未经复核的总体情绪占比。"
     )
     lines.append(
         "- 非医疗母婴安全边界：不构成医疗建议，不宣称预防、治疗或治愈任何疾病。"
     )
     lines.append(
-        "- 离线夹具与受限快照不等于全网真相；机器输出仅供人工拍板参考，无自动发布通道。"
+        "- 示例数据与本地归档不代表全网真实情况；系统建议仅供参考，不提供自动发布通道。"
     )
     lines.append("")
     lines.append(EXPORT_IRON_LAW)
@@ -2164,6 +2165,13 @@ async def get_overview(
         .all()
     )
 
+    topic_radar_total_count = len(items)
+    topic_radar_live_count = sum(
+        1 for item in items if str(item.data_origin or "").startswith("live_")
+    )
+    active_topic_provider = resolve_active_topic_provider()
+    network_mode = get_settings().effective_collection_network_mode
+
     # 待立项高热 P0/P1 Hashtag（未被任何非 rejected 简报引用）
     referenced_item_ids: set[str] = set()
     for brief in briefs:
@@ -2231,7 +2239,7 @@ async def get_overview(
     for draft_dict in pending_draft_hydrated:
         checklist_total = int(draft_dict.get("checklist_total_count", 0))
         checklist_checked = int(draft_dict.get("checklist_checked_count", 0))
-        title = draft_dict.get("brief_title") or "双身份口播草稿"
+        title = draft_dict.get("brief_title") or "口播脚本草稿"
         pending_drafts.append(
             {
                 "id": draft_dict["id"],
@@ -2257,6 +2265,9 @@ async def get_overview(
     stale_watched_entries: list[tuple[datetime, dict[str, Any]]] = []
     for item in items:
         if item.status != "monitored":
+            continue
+        # Facebook 无自动采集能力，手工沉淀词条不计入可刷新过期监控队列。
+        if str(item.platform or "").lower() == "facebook":
             continue
         last_collected = _as_utc(item.last_collected_at)
         is_stale = last_collected is None or (
@@ -2312,6 +2323,10 @@ async def get_overview(
         "brief_total": len(briefs),
         "draft_total": len(drafts),
         "locked_draft_count": sum(1 for d in drafts if d.status == "locked"),
+        "topic_radar_total_count": topic_radar_total_count,
+        "topic_radar_live_count": topic_radar_live_count,
+        "active_topic_provider": active_topic_provider,
+        "network_mode": network_mode,
     }
 
     # VOC 高共鸣原声摘录（最多 4 条）
@@ -2329,8 +2344,8 @@ async def get_overview(
                 data_mode="offline_fixture",
                 sample_n=0,
                 min_n=30,
-                window="VOC 摘要读取异常",
-                caveats=["VOC 摘要读取异常，不代表没有数据。"],
+                window="用户原声摘要读取异常",
+                caveats=["用户原声摘要读取异常，不代表没有数据。"],
             ),
         }
     metrics["voc_g7_blocked"] = voc_summary.get("g7_status") == "BLOCKED"
@@ -2368,8 +2383,8 @@ async def get_overview(
                 data_mode="offline_fixture",
                 sample_n=0,
                 min_n=30,
-                window="爆款机制摘要读取异常",
-                caveats=["爆款机制摘要读取异常，不代表没有数据。"],
+                window="热门视频摘要读取异常",
+                caveats=["热门视频摘要读取异常，不代表没有数据。"],
             ),
         }
     viral_mechanisms.sort(key=_mechanism_sort_key, reverse=True)
@@ -2450,19 +2465,34 @@ async def get_overview(
         viral_boundary.get("source_state") != "not_built"
         and viral_summary.get("d10_state") != "unconfigured"
     )
+    has_live_topic_items = topic_radar_live_count > 0
+    live_topic_note = (
+        f"话题词库实时采集 {topic_radar_live_count}/{topic_radar_total_count}"
+        f"（数据源 {active_topic_provider}，网络模式 {network_mode}）"
+    )
     if not voc_built and not viral_built:
         d10_state = "unconfigured"
+        topic_radar_caveat = (
+            f"话题词库含 {topic_radar_live_count}/{topic_radar_total_count} "
+            "条实时采集或混合来源话题（用户原声与热门视频归档未配置），"
+            "不代表全网真实情况；所有操作须经人工确认。"
+            if has_live_topic_items
+            else "当前话题词库为示例数据，不代表全网真实情况；所有操作须经人工确认。"
+        )
+        overview_basis = "话题词库 + 人工维护的选题单与脚本草稿"
+        if has_live_topic_items:
+            overview_basis = f"{overview_basis}；{live_topic_note}"
         overview_boundary = _boundary(
             source_state="not_built",
             data_mode="offline_fixture",
             sample_n=0,
             min_n=30,
-            window="聚合总览 · 本地 VOC 与爆款快照产物未构建",
+            window="聚合总览 · 用户原声与热门视频归档未配置",
             caveats=[
-                "本地 VOC 与爆款机制快照产物未构建或目录未配置，当前不展示伪造指标。",
-                "话题雷达为离线夹具，不构成全网真相；所有动作须人工拍板。",
+                "用户原声与热门视频归档未配置或尚未构建，当前不展示推测指标。",
+                topic_radar_caveat,
             ],
-            basis="topic_radar + manual briefs/drafts",
+            basis=overview_basis,
         )
     else:
         d10_state = "stale"
@@ -2472,26 +2502,57 @@ async def get_overview(
             if isinstance(voc_counts, dict):
                 canonical_count = int(voc_counts.get("canonical_records") or 0)
         sample_n = canonical_count if voc_built else 288
+        if has_live_topic_items:
+            topic_radar_caveat = (
+                f"话题词库含 {topic_radar_live_count}/{topic_radar_total_count} "
+                "条实时采集或混合来源话题，并非全部为示例数据；"
+                "用户原声为 2026-10-29 本地归档；热门视频为 2026-10 本地归档。"
+            )
+            truth_caveat = (
+                "示例数据、实时采集记录与本地归档样本不代表全网真实比例，"
+                "最终选题与发布须经人工确认。"
+            )
+            overview_window = (
+                f"聚合总览：话题词库（含 {topic_radar_live_count}/"
+                f"{topic_radar_total_count} 条实时采集）+ 用户原声 2026-10-29 归档 + "
+                "热门视频 2026-10 归档"
+            )
+            overview_basis = (
+                "用户原声与热门视频归档样本量；"
+                f"{live_topic_note}"
+            )
+        else:
+            topic_radar_caveat = (
+                "当前话题词库为示例数据；用户原声为 2026-10-29 本地归档；"
+                "热门视频为 2026-10 本地归档。"
+            )
+            truth_caveat = (
+                "示例数据与本地归档样本不代表全网真实比例，最终选题与发布须经人工确认。"
+            )
+            overview_window = (
+                "聚合总览：话题词库示例数据 + 用户原声 2026-10-29 归档 + "
+                "热门视频 2026-10 归档"
+            )
+            overview_basis = "用户原声与热门视频归档样本量"
         caveats = [
-            "话题雷达为离线夹具；VOC run-20261029-v2 为 local_only 受限快照；"
-            "爆款为 2026-10 非随机快照。",
-            "VOC G7 BLOCKED 且 metric_rows=0，任何情绪占比均未测，严禁跨 frame 合并。",
-            "离线夹具与受限样本不等于全网真相，最终选题与发布须经人工拍板。",
+            topic_radar_caveat,
+            "总体情绪占比暂未统计，请勿跨来源合并推算情绪比例。",
+            truth_caveat,
         ]
         if not voc_built:
-            caveats.append("VOC 本地产物未构建，voc_highlights 为空不代表没有评论数据。")
+            caveats.append("用户原声本地产物未配置，原声摘录为空不代表没有评论数据。")
         if not viral_built:
             caveats.append(
-                "爆款机制本地产物未构建，viral_low_saturation_mechanisms 为空不代表没有爆款数据。"
+                "热门视频本地产物未配置，推荐拍法为空不代表没有爆款数据。"
             )
         overview_boundary = _boundary(
             source_state="limited",
             data_mode="snapshot_archive",
             sample_n=sample_n,
             min_n=30,
-            window="聚合：话题雷达离线夹具 + VOC run-20261029-v2 + TikTok 爆款 2026-10 快照",
+            window=overview_window,
             caveats=caveats,
-            basis="voc canonical_records / viral videos 受限快照样本量",
+            basis=overview_basis,
             is_stale=True,
         )
 

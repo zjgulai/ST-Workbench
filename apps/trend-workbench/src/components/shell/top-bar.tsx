@@ -10,7 +10,7 @@ import {
   type AuthSession,
 } from "@/lib/api/auth";
 import { getErrorMessage } from "@/lib/api-client";
-import { resolvePageMeta } from "@/lib/navigation";
+import { APP_NAME, resolvePageMeta } from "@/lib/navigation";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { BoundaryStatusBadge } from "@/components/shell/boundary-status-badge";
@@ -91,7 +91,7 @@ export function TopBar({ pathname, mobileOpen, onOpenMobile }: TopBarProps) {
             className="truncate font-medium text-[var(--text-primary)]"
             aria-current="page"
           >
-            {item?.label ?? "起势工作台"}
+            {item?.label ?? APP_NAME}
           </span>
         </nav>
       </div>

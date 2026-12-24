@@ -1,10 +1,10 @@
-"""Trend Workbench 多语种双身份口播草稿离线确定性模板引擎。
+"""Trend Workbench 多语种双账号口播草稿本地确定性模板引擎。
 
 零外部 LLM、零网络请求、纯确定性拼装：
 - 输入选题简报 + 产品档案五维原生词素 + 绑定 Hashtags + VOC 原声判据 + 爆款机制；
-- 输出素人真实痛点测评号（KOC）与品牌官方专业发声号（Official）双身份三段式口播稿、
-  可溯源事实锚点、披露隔离校验、G7 定量情绪阻断说明与四项人工拍板复选清单；
-- 严禁引用 G7 阻断的情绪占比，严禁输出医疗疗效结论，严禁自动发布。
+- 输出素人真实痛点测评号（KOC）与品牌官方专业发声号（Official）双账号三段式口播稿、
+  可溯源事实锚点、披露隔离校验与四项人工审核复选清单；
+- 严禁引用未经验证的整体情绪占比，严禁输出医疗疗效结论，严禁自动发布。
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ APPROVAL_CHECKLIST_SPECS: tuple[tuple[str, str], ...] = (
     ),
     (
         "safety_and_g7_guard",
-        "非医疗安全边界与 G7 定量阻断确认（未引用未授权情绪占比或疗效结论）",
+        "已确认不夸大功效、不引用未经验证的整体情绪占比",
     ),
 )
 
@@ -99,8 +99,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "Bei {scenarios} kommt es mir auf {selling} und {attrs} an. Der Trend "
-            "rund um {hashtag} zeigt: {trend}. Aus den Kommentaren (ohne quantitative "
-            "Emotionsquote, G7 blockiert): {voc_cue}. Mechanik-Hinweis: {viral_cue}. "
+            "rund um {hashtag} zeigt: {trend}. Aus den Kommentaren (ohne pauschale "
+            "Emotionsquote): {voc_cue}. Mechanik-Hinweis: {viral_cue}. "
             "Ich schildere nur mein persönliches Alltagsgefühl, keine medizinische Wirkung."
         ),
         koc_cta=(
@@ -132,7 +132,7 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         koc_body=(
             "Lors de {scenarios}, je regarde surtout {selling} et {attrs}. La "
             "tendance autour de {hashtag} montre: {trend}. Les commentaires réels "
-            "(sans pourcentage d'émotion quantitatif, G7 bloqué) indiquent: {voc_cue}. "
+            "(sans pourcentage d'émotion global) indiquent: {voc_cue}. "
             "Repère de mécanique: {viral_cue}. Je partage uniquement mon ressenti "
             "personnel, sans promesse médicale."
         ),
@@ -164,8 +164,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "During {scenarios}, what matters to me is {selling} and {attrs}. The "
-            "trend around {hashtag} shows: {trend}. Real comments (without "
-            "quantitative sentiment percentages, G7 blocked) point to: {voc_cue}. "
+            "trend around {hashtag} shows: {trend}. Real comments (without overall "
+            "sentiment percentages) point to: {voc_cue}. "
             "Mechanism cue: {viral_cue}. I only share my personal daily experience, "
             "not medical efficacy."
         ),
@@ -197,7 +197,7 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         koc_body=(
             "En {scenarios}, para mí importan {selling} y {attrs}. La tendencia en "
             "torno a {hashtag} muestra: {trend}. Los comentarios reales (sin "
-            "porcentajes cuantitativos de emoción, G7 bloqueado) señalan: {voc_cue}. "
+            "porcentajes generales de sentimiento) señalan: {voc_cue}. "
             "Pista de mecánica: {viral_cue}. Solo comparto mi sensación personal, "
             "sin eficacia médica."
         ),
@@ -228,8 +228,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "In {scenarios}, per me contano {selling} e {attrs}. Il trend intorno a "
-            "{hashtag} mostra: {trend}. I commenti reali (senza percentuali emotive "
-            "quantitative, G7 bloccato) indicano: {voc_cue}. Spunto di meccanica: "
+            "{hashtag} mostra: {trend}. I commenti reali (senza percentuali complessive "
+            "di sentiment) indicano: {voc_cue}. Spunto di meccanica: "
             "{viral_cue}. Condivido solo la mia sensazione personale, senza efficacia "
             "medica."
         ),
@@ -260,8 +260,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "W sytuacjach {scenarios} liczą się dla mnie {selling} i {attrs}. Trend "
-            "wokół {hashtag} pokazuje: {trend}. Prawdziwe komentarze (bez ilościowych "
-            "procentów emocji, G7 zablokowane) wskazują: {voc_cue}. Wskazówka "
+            "wokół {hashtag} pokazuje: {trend}. Prawdziwe komentarze (bez ogólnych "
+            "wartości procentowych nastrojów) wskazują: {voc_cue}. Wskazówka "
             "mechaniki: {viral_cue}. Dzielę się tylko osobistym odczuciem, bez "
             "obietnic medycznych."
         ),
@@ -292,8 +292,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "Bij {scenarios} let ik op {selling} en {attrs}. De trend rond {hashtag} "
-            "laat zien: {trend}. Echte reacties (zonder kwantitatieve "
-            "emotiepercentages, G7 geblokkeerd) wijzen op: {voc_cue}. "
+            "laat zien: {trend}. Echte reacties (zonder algemene percentages voor "
+            "sentiment) wijzen op: {voc_cue}. "
             "Mechaniek-hint: {viral_cue}. Ik deel alleen mijn persoonlijke dagelijkse "
             "gevoel, geen medische werking."
         ),
@@ -324,8 +324,8 @@ LOCALE_TEMPLATES: dict[str, LocaleTemplates] = {
         ),
         koc_body=(
             "During {scenarios}, what matters to me is {selling} and {attrs}. The "
-            "trend around {hashtag} shows: {trend}. Real comments (without "
-            "quantitative sentiment percentages, G7 blocked) point to: {voc_cue}. "
+            "trend around {hashtag} shows: {trend}. Real comments (without overall "
+            "sentiment percentages) point to: {voc_cue}. "
             "Mechanism cue: {viral_cue}. I only share my personal daily experience, "
             "not medical efficacy."
         ),
@@ -401,7 +401,7 @@ def resolve_country_locale(country_code: str | None) -> str:
 
 
 def normalize_hashtags(hashtags: list[str]) -> list[str]:
-    """Unicode NFC 归一化原生 Hashtag，统一保留单个前导 # 并按大小写无关去重。"""
+    """统一原生 Hashtag 文本，保留单个前导 # 并按大小写无关去重。"""
     cleaned: list[str] = []
     seen: set[str] = set()
     for raw in hashtags or []:
@@ -445,7 +445,7 @@ def _clean_optional_text(value: Any) -> str:
 
 
 def _strip_blocked_quantities(text: str) -> str:
-    """剥离任何含百分号的句子，避免把 G7 阻断的定量情绪占比带入草稿。"""
+    """剥离任何含百分号的句子，避免把未经验证的整体情绪占比带入草稿。"""
     if not text:
         return ""
     if "%" not in text:
@@ -482,9 +482,6 @@ def _extract_voc_cue(voc_records: list[dict[str, Any]]) -> str:
     if not parts:
         return ""
     text = "；".join(parts)
-    canonical_id = _clean_optional_text(first.get("canonical_id"))
-    if canonical_id:
-        text = f"{text}（原声编号 {canonical_id}）"
     return text[:240]
 
 
@@ -629,13 +626,10 @@ def _build_disclosure_checks(
     return [
         {
             "id": "g7_blocked_sentiment_excluded",
-            "label_zh": "G7 阻断定量情绪占比排除",
+            "label_zh": "不引用未经验证的整体情绪占比",
             "passed": True,
             "blocking": True,
-            "detail": (
-                "草稿未引用任何情绪占比或满意度百分比；"
-                "VOC g7_status=\"BLOCKED\" 且 metric_rows=0，正式定量指标锁定为未测。"
-            ),
+            "detail": "仅使用真实评论原句，不计算总体情绪百分比。",
         },
         {
             "id": "commercial_disclosure_isolated",
@@ -643,7 +637,7 @@ def _build_disclosure_checks(
             "passed": True,
             "blocking": True,
             "detail": (
-                f"country_code={country} 当地商业披露标签「{localized}」已独立隔离，"
+                f"已按 {country} 的当地要求独立展示商业披露标签「{localized}」，"
                 "开头口播/画面角标/文案首行不得隐藏。"
             ),
         },
@@ -669,12 +663,12 @@ def _build_disclosure_checks(
         },
         {
             "id": "fc_forbidden_conclusions_guard",
-            "label_zh": "FC-01..FC-12 禁止结论守护",
+            "label_zh": "安全合规检查",
             "passed": True,
             "blocking": True,
             "detail": (
-                "已按 FC-01..FC-12 校验：无总体情绪占比、无因果/医疗功效宣称、"
-                "无跨 frame 外推与伪人群比例。"
+                "已核对：无总体情绪占比、无医疗功效夸大、无自动发布；"
+                "不跨内容场景外推，不虚构人群比例。"
             ),
         },
         {
@@ -683,7 +677,7 @@ def _build_disclosure_checks(
             "passed": True,
             "blocking": True,
             "detail": (
-                "机器仅输出待人工拍板双身份草稿，无自动发布通道；"
+                "机器仅输出待人工审核的双账号草稿，无自动发布通道；"
                 "须完成全部人工复选并显式锁稿。"
             ),
         },
@@ -705,7 +699,7 @@ def _build_approval_checklist(localized: str) -> list[dict[str, Any]]:
     disclosure_label = (
         f"当地商业披露位置确认（已确认「{localized}」在开头/正文/标签位隔离呈现）"
     )
-    # 保持契约规定的四步人工顺序：母语审校、当地披露、事实锚点、安全与 G7。
+    # 保持契约规定的四步人工顺序：母语审校、当地披露、事实锚点、安全合规。
     items.insert(
         1,
         {
@@ -730,7 +724,7 @@ def build_identity_draft_payload(
     locale: str | None = None,
     brief_title: str = "",
 ) -> dict[str, Any]:
-    """确定性生成双身份草稿结构化载荷（零 LLM / 离线）。"""
+    """确定性生成双账号草稿结构化载荷（零 LLM / 本地模板）。"""
     raw_country = (
         country_code
         or _clean_optional_text(_brief_value(brief, "country_code"))
@@ -786,7 +780,7 @@ def build_identity_draft_payload(
     ) or "真实日常痛点切入"
     trend_summary = _strip_blocked_quantities(
         _clean_optional_text(_brief_value(brief, "trend_signal_summary"))
-    ) or "话题雷达与本地快照交叉验证"
+    ) or "Hashtag 词库与评论样本交叉验证"
     voc_cue = _extract_voc_cue(voc_records) or "真实评论原声指向日常使用体感"
     viral_cue = _extract_viral_cue(viral_cluster) or "三段式真实体验结构"
 

@@ -84,7 +84,7 @@ export function WorkspaceSwitcher() {
         onChange={(event) => handleChange(event.target.value)}
         disabled={loading || switchMutation.isPending || options.length === 0}
         title={switchMutation.isError ? "工作区切换失败" : "切换当前工作区"}
-        className="min-h-[32px] max-w-[170px] rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-2 py-1 text-[13px] leading-[18px] text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+        className="min-h-[32px] max-w-[170px] rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-2 py-1 text-[13px] leading-[18px] text-[var(--text-primary)] disabled:cursor-not-allowed disabled:border-[var(--border-hairline)] disabled:bg-[var(--neutral-bg)] disabled:text-[var(--text-muted)]"
       >
         {options.length === 0 ? (
           <option value={currentId || ""}>

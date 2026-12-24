@@ -650,28 +650,63 @@ test("sources-workbench.tsx and sources/page.tsx satisfy static UI and design ga
   const combined = `${component}\n${page}`;
 
   const requiredLabels = [
-    "数据源注册表与能力边界台",
-    "刷新运行态探针",
-    "导出能力清单 (JSON)",
-    "COLLECTION_NETWORK_MODE",
-    "全部能力分组",
-    "当前可用与夹具",
-    "受限与历史快照",
-    "结构性禁用与未建设",
-    "查看底层采集器",
-    "底层采集器审计：",
-    "三态业务拍板权限契约",
-    "实网可用",
-    "受限可用",
-    "未建设或异常",
-    "已配置",
-    "未配置",
-    "未测",
-    "sources-group-row-",
+    "数据连接与今日额度",
+    "三平台实时数据",
+    "欧洲母语社区拓词",
+    "Instagram 总量与备用通道",
+    "今日已用次数 / 每日上限",
+    "账户剩余可用余额",
+    "刷新余额",
+    "业务模块状态",
+    "Hashtag 词库",
+    "实时采集已开启",
+    "示例数据模式",
+    "用户痛点参考",
+    "热门视频参考",
+    "历史样本库",
+    "展开高级系统组件诊断（仅供研发运维排查）",
+    "formatQuotaUsage",
+    "probeSourceBalances",
+    "live-engine-card-",
+    "D10StateBoundary",
+    "mapApiErrorToD10State",
+    "tabular-nums",
+    "AdvancedDiagnostics",
   ];
   for (const label of requiredLabels) {
     assert.ok(combined.includes(label), `Expected required label: ${label}`);
   }
+  assert.equal(
+    /<details\b[^>]*\bopen(?=\s|=|>)/.test(component),
+    false,
+    "Advanced diagnostics details must be collapsed by default",
+  );
+  for (const forbidden of [
+    "数据源注册表与能力边界台",
+    "刷新运行态探针",
+    "OFFLINE_COLLECTORS",
+    "PROVIDER_API_COLLECTORS",
+    "GUARDED_HTTP_COLLECTORS",
+    "UNSUPPORTED_COLLECTORS",
+    "runtime_gate",
+    "decision_contract",
+    "sources-group-row-",
+  ]) {
+    assert.equal(
+      component.includes(forbidden),
+      false,
+      `Legacy engineering content must move into collapsed advanced diagnostics: ${forbidden}`,
+    );
+  }
+  const advanced = readFileSync(
+    path.join(SRC_DIR, "components", "sources", "advanced-diagnostics.tsx"),
+    "utf8",
+  );
+  assert.ok(advanced.includes("export function AdvancedDiagnostics"));
+  assert.ok(advanced.includes("decision_contract"));
+  assert.ok(advanced.includes("runtime_gate"));
+  assert.ok(advanced.includes("COLLECTION_NETWORK_MODE"));
+  assert.ok(advanced.includes("sources-group-row-"));
 
   const apiSource = readFileSync(
     path.join(SRC_DIR, "lib", "api", "trend-workbench.ts"),

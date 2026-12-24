@@ -5,7 +5,7 @@ import { APP_NAME } from "@/lib/navigation";
 
 export const metadata: Metadata = {
   title: APP_NAME,
-  description: "面向全球社媒负责人与内容策略师的内容趋势观星台",
+  description: "欧洲母婴社媒选词与脚本工作台",
 };
 
 export default function RootLayout({

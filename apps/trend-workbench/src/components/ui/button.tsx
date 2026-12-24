@@ -11,7 +11,7 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
   }>;
 
 const BASE_CLASSES =
-  "inline-flex items-center justify-center gap-1.5 rounded-[6px] text-[13px] leading-[18px] font-medium transition-colors duration-[120ms] disabled:cursor-not-allowed disabled:opacity-50 [&_svg]:shrink-0";
+  "inline-flex items-center justify-center gap-1.5 rounded-[6px] text-[13px] leading-[18px] font-medium transition-colors duration-[120ms] disabled:cursor-not-allowed disabled:border-[var(--border-hairline)] disabled:bg-[var(--neutral-bg)] disabled:text-[var(--text-muted)] disabled:hover:bg-[var(--neutral-bg)] [&_svg]:shrink-0";
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:

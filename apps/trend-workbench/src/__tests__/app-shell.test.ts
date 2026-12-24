@@ -23,10 +23,10 @@ const SRC_DIR = fileURLToPath(new URL("../", import.meta.url));
 const PROJECT_DIR = path.join(SRC_DIR, "..");
 const WORKBENCH_APP_DIR = path.join(SRC_DIR, "app", "(workbench)");
 
-test("AppShell navigation contains exactly 3 groups and 9 routes", () => {
+test("AppShell navigation contains exactly 3 plain-language groups and 9 routes", () => {
   assert.deepEqual(
     APP_NAV_GROUPS.map((group) => group.label),
-    ["趋势观星", "内容策源", "采集治理"],
+    ["找词与趋势", "选题与脚本", "更新与设置"],
   );
   assert.deepEqual(
     APP_NAV_GROUPS.map((group) => group.items.length),
@@ -50,15 +50,15 @@ test("AppShell navigation contains exactly 3 groups and 9 routes", () => {
   assert.deepEqual(
     NAV_ITEMS.map((item) => item.label),
     [
-      "今日起势",
-      "话题雷达",
-      "爆款拆解",
-      "评论洞察",
-      "选题简报",
-      "多身份草稿",
+      "今日待办",
+      "Hashtag 词库",
+      "热门视频参考",
+      "用户痛点原声",
+      "选题单",
+      "脚本草稿",
       "产品档案",
-      "重点监测与调度",
-      "数据源与能力边界",
+      "定时更新",
+      "数据连接与额度",
     ],
   );
 });
@@ -68,14 +68,14 @@ test("AppShell dimensions match the contract (240/64/56/32)", () => {
   assert.equal(SIDEBAR_COLLAPSED_WIDTH, 64);
   assert.equal(TOPBAR_HEIGHT, 56);
   assert.equal(FOOTER_HEIGHT, 32);
-  assert.equal(APP_NAME, "起势 · 内容趋势观星台");
+  assert.equal(APP_NAME, "欧洲母婴社媒工作台");
   assert.equal(APP_NAME_EN, "Social Trend Workbench");
 });
 
-test("footer iron law copy matches verbatim", () => {
+test("footer plain-language note matches verbatim", () => {
   assert.equal(
     FOOTER_IRON_LAW,
-    "证据边界铁律：离线夹具与受限样本不等于全网真相 · 机器输出趋势判据与多身份草稿，最终选题与发布须经人工拍板",
+    "欧洲母婴社媒选词与脚本工作台 · 平台数据供选词排期参考，发布前请核对当地广告规范",
   );
   const shellSource = readFileSync(
     path.join(SRC_DIR, "components", "shell", "app-shell.tsx"),
@@ -154,6 +154,110 @@ test("shellNoSignal forbidden terms do not appear in nav, shell or workbench pag
       `Route page must render its unique h1 via PageHeader, not inline <h1>: ${pagePath}`,
     );
   }
+
+  const delegatedWorkbenchFiles = [
+    path.join(SRC_DIR, "components", "voc", "voc-workbench.tsx"),
+    path.join(SRC_DIR, "components", "virals", "virals-workbench.tsx"),
+    path.join(SRC_DIR, "components", "briefs", "briefs-workbench.tsx"),
+    path.join(SRC_DIR, "components", "drafts", "drafts-workbench.tsx"),
+    path.join(SRC_DIR, "components", "sources", "sources-workbench.tsx"),
+  ];
+  for (const file of delegatedWorkbenchFiles) {
+    const source = readFileSync(file, "utf8");
+    for (const term of SHELL_NO_SIGNAL_TERMS) {
+      assert.equal(
+        source.toLowerCase().includes(term.toLowerCase()),
+        false,
+        `shellNoSignal term "${term}" found in ${file}`,
+      );
+    }
+  }
+});
+
+test("each of the 9 workbench routes renders exactly one PageHeader and no inline h1", () => {
+  const routeOwners: ReadonlyArray<{
+    route: string;
+    ownerFile: string;
+    pageFile?: string;
+    componentName?: string;
+  }> = [
+    {
+      route: "/overview",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "overview", "page.tsx"),
+    },
+    {
+      route: "/topic-radar",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "topic-radar", "page.tsx"),
+    },
+    {
+      route: "/virals",
+      ownerFile: path.join(SRC_DIR, "components", "virals", "virals-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "virals", "page.tsx"),
+      componentName: "ViralsWorkbench",
+    },
+    {
+      route: "/voc",
+      ownerFile: path.join(SRC_DIR, "components", "voc", "voc-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "voc", "page.tsx"),
+      componentName: "VocWorkbench",
+    },
+    {
+      route: "/briefs",
+      ownerFile: path.join(SRC_DIR, "components", "briefs", "briefs-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "briefs", "page.tsx"),
+      componentName: "BriefsWorkbench",
+    },
+    {
+      route: "/drafts",
+      ownerFile: path.join(SRC_DIR, "components", "drafts", "drafts-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "drafts", "page.tsx"),
+      componentName: "DraftsWorkbench",
+    },
+    {
+      route: "/profiles",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "profiles", "page.tsx"),
+    },
+    {
+      route: "/watchlist",
+      ownerFile: path.join(WORKBENCH_APP_DIR, "watchlist", "page.tsx"),
+    },
+    {
+      route: "/sources",
+      ownerFile: path.join(SRC_DIR, "components", "sources", "sources-workbench.tsx"),
+      pageFile: path.join(WORKBENCH_APP_DIR, "sources", "page.tsx"),
+      componentName: "SourcesWorkbench",
+    },
+  ];
+
+  assert.deepEqual(
+    routeOwners.map((entry) => entry.route),
+    NAV_ITEMS.map((item) => item.href),
+  );
+
+  for (const entry of routeOwners) {
+    const source = readFileSync(entry.ownerFile, "utf8");
+    const pageHeaderMatches = source.match(/<PageHeader\b/g) ?? [];
+    assert.equal(
+      pageHeaderMatches.length,
+      1,
+      `Route ${entry.route} must render exactly one PageHeader in ${entry.ownerFile}`,
+    );
+    assert.equal(
+      /<h1[\s>]/.test(source),
+      false,
+      `Route ${entry.route} must not render inline <h1> in ${entry.ownerFile}`,
+    );
+    if (entry.pageFile && entry.componentName) {
+      assert.equal(
+        existsSync(entry.pageFile),
+        true,
+        `Missing route page wrapper: ${entry.pageFile}`,
+      );
+      const pageSource = readFileSync(entry.pageFile, "utf8");
+      assert.match(pageSource, new RegExp(entry.componentName));
+      assert.match(pageSource, new RegExp(`<${entry.componentName}\\b`));
+    }
+  }
 });
 
 test("PageHeader is the sole h1 source and sidebar brand area avoids headings", () => {
@@ -176,7 +280,7 @@ test("PageHeader is the sole h1 source and sidebar brand area avoids headings", 
   assert.match(sidebarSource, /aria-modal="true"/);
 });
 
-test("top bar wires workspace switching, boundary badge and logout", () => {
+test("top bar wires workspace switching, plain-language status capsule and logout", () => {
   const switcherSource = readFileSync(
     path.join(SRC_DIR, "components", "shell", "workspace-switcher.tsx"),
     "utf8",
@@ -190,7 +294,10 @@ test("top bar wires workspace switching, boundary badge and logout", () => {
     "utf8",
   );
   assert.match(badgeSource, /fetchTopicRadarMeta/);
-  assert.match(badgeSource, /离线夹具/);
+  assert.match(badgeSource, /实时采集中/);
+  assert.match(badgeSource, /示例数据模式/);
+  assert.equal(badgeSource.includes("离线夹具"), false);
+  assert.equal(badgeSource.includes("provider=offline"), false);
 
   const topBarSource = readFileSync(
     path.join(SRC_DIR, "components", "shell", "top-bar.tsx"),
@@ -211,8 +318,8 @@ test("active navigation uses longest prefix match and breadcrumb mapping", () =>
   assert.equal(findActiveNavItem("/unknown"), null);
 
   const draftsMeta = resolvePageMeta("/drafts");
-  assert.equal(draftsMeta.group?.label, "内容策源");
-  assert.equal(draftsMeta.item?.label, "多身份草稿");
+  assert.equal(draftsMeta.group?.label, "选题与脚本");
+  assert.equal(draftsMeta.item?.label, "脚本草稿");
 });
 
 test("login page uses light analytics sys and seed hint without hardcoded credentials", () => {

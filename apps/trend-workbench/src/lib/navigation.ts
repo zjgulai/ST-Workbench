@@ -1,14 +1,14 @@
 /**
- * 起势 · 内容趋势观星台 导航与壳层常量（纯数据模块，零运行时依赖）。
- * 严格遵守 docs/design/DESIGN-social-trend-workbench.md 与 shellNoSignal 禁词约束。
+ * 欧洲母婴社媒工作台 导航与壳层常量（纯数据模块，零运行时依赖）。
+ * 严格遵守 shellNoSignal 禁词约束与业务化界面文案规范。
  */
 
-export const APP_NAME = "起势 · 内容趋势观星台";
+export const APP_NAME = "欧洲母婴社媒工作台";
 export const APP_NAME_EN = "Social Trend Workbench";
 export const APP_BRAND_NAME = APP_NAME;
 
 export const FOOTER_IRON_LAW =
-  "证据边界铁律：离线夹具与受限样本不等于全网真相 · 机器输出趋势判据与多身份草稿，最终选题与发布须经人工拍板";
+  "欧洲母婴社媒选词与脚本工作台 · 平台数据供选词排期参考，发布前请核对当地广告规范";
 
 export const DEFAULT_AUTHENTICATED_ROUTE = "/overview";
 export const LOGIN_ROUTE = "/login";
@@ -66,61 +66,61 @@ export type NavGroup = Readonly<{
 export const APP_NAV_GROUPS: readonly NavGroup[] = [
   {
     id: "observe",
-    label: "趋势观星",
+    label: "找词与趋势",
     items: [
       {
         id: "overview",
-        label: "今日起势",
+        label: "今日待办",
         href: "/overview",
         group: "observe",
         icon: "telescope",
-        description: "当前工作区趋势总览与人工待拍板队列",
+        description: "汇总当前重点话题、待确认选题和今日优先处理事项",
       },
       {
         id: "topic-radar",
-        label: "话题雷达",
+        label: "Hashtag 词库",
         href: "/topic-radar",
         group: "observe",
         icon: "radar",
-        description: "欧洲六语种、六品类线与三平台话题热度",
+        description: "按国家、品类和平台查看欧洲热门标签与搜索热度",
       },
       {
         id: "virals",
-        label: "爆款拆解",
+        label: "热门视频参考",
         href: "/virals",
         group: "observe",
         icon: "flame",
-        description: "爆款视频母题、机制族与可复刻性拆解",
+        description: "查看欧洲热门母婴视频的拍摄形式、切入角度与可借鉴做法",
       },
       {
         id: "voc",
-        label: "评论洞察",
+        label: "用户痛点原声",
         href: "/voc",
         group: "observe",
         icon: "messages",
-        description: "真实评论语义、四类框架计数账本与证据评级",
+        description: "按场景整理欧洲妈妈的真实评论、常见抱怨与关注点",
       },
     ],
   },
   {
     id: "create",
-    label: "内容策源",
+    label: "选题与脚本",
     items: [
       {
         id: "briefs",
-        label: "选题简报",
+        label: "选题单",
         href: "/briefs",
         group: "create",
         icon: "clipboard",
-        description: "将趋势判据、爆款机制与评论需求收敛为选题简报",
+        description: "把词库趋势和用户痛点整理成可执行的选词与选题清单",
       },
       {
         id: "drafts",
-        label: "多身份草稿",
+        label: "脚本草稿",
         href: "/drafts",
         group: "create",
         icon: "pen-line",
-        description: "素人号与品牌官号多稿对比及事实与披露隔离标注",
+        description: "为普通用户分享和品牌官方账号分别准备短视频口播脚本",
       },
       {
         id: "profiles",
@@ -128,29 +128,29 @@ export const APP_NAV_GROUPS: readonly NavGroup[] = [
         href: "/profiles",
         group: "create",
         icon: "package",
-        description: "管理目标市场产品档案与原生语种词素",
+        description: "维护目标国家的母婴产品卖点、适用人群与当地表达习惯",
       },
     ],
   },
   {
     id: "govern",
-    label: "采集治理",
+    label: "更新与设置",
     items: [
       {
         id: "watchlist",
-        label: "重点监测与调度",
+        label: "定时更新",
         href: "/watchlist",
         group: "govern",
         icon: "list-checks",
-        description: "重点监测话题状态、自动更新与最近运行状态",
+        description: "设置需要持续跟踪的关键词，并查看最近一次自动更新时间",
       },
       {
         id: "sources",
-        label: "数据源与能力边界",
+        label: "数据连接与额度",
         href: "/sources",
         group: "govern",
         icon: "database",
-        description: "各平台数据源可用状态、五态边界与新鲜度",
+        description: "查看各平台数据连接状态、更新额度与最近采集时间",
       },
     ],
   },

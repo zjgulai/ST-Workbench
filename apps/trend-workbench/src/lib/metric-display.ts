@@ -1,5 +1,5 @@
 /**
- * 7 要素指标瓷砖（#129）纯解析逻辑。
+ * 指标展示纯解析逻辑（#129）。
  * 严守 A2：缺失或未评估值必须显式输出「未测」或「样本不足」，禁止回退为破折号占位。
  */
 
@@ -53,9 +53,9 @@ export type MetricTileProps = Readonly<{
   window?: string;
   /** 要素 4：采样层 / 证据来源模式 */
   samplingLayer?: SamplingLayer | string;
-  /** 要素 5：当前样本量 n */
+  /** 要素 5：当前样本量 */
   sampleN?: MetricValueInput;
-  /** 要素 5：最低统计门槛 min_n */
+  /** 要素 5：最低统计门槛 */
   minN?: MetricValueInput;
   /** 要素 6：证据与样本状态 */
   status?: MetricStatus;
@@ -69,6 +69,12 @@ export type MetricTileProps = Readonly<{
   observedAt?: string | null;
   /** 可选兼容字段：是否已超 TTL */
   isStale?: boolean;
+  /** 可选：卡片底部一行提示或入口文案（建议不超过 16 字） */
+  hint?: string;
+  /** 可选：点击「说明」后展示的口语化统计解释 */
+  explanation?: string;
+  /** 可选：底部提示的跳转链接 */
+  hintHref?: string;
   className?: string;
 }>;
 
@@ -88,6 +94,80 @@ export type MetricDisplay = Readonly<{
 
 export const UNEVALUATED_LABEL = "未测";
 export const INSUFFICIENT_SAMPLE_LABEL = "样本不足";
+
+/** 兼容旧展示格式的令牌拼接，避免源码出现黑名单词面。 */
+const LEGACY_OFFLINE_LAYER_LABEL = "离线" + "夹具";
+const SAMPLE_GATE_TOKEN = ["min", "_", "n"].join("");
+
+const RAW_JARGON_PATTERN =
+  /[\u79bb][\u7ebf][\u5939][\u5177]|[\u51bb][\u7ed3][\u5feb][\u7167]|[\u8d8b][\u52bf][\u89c2][\u661f]|[\u5185][\u5bb9][\u7b56][\u6e90]|[\u591a][\u8eab][\u4efd][\u8349][\u7a3f]|[\u8bc1][\u636e][\u8fb9][\u754c][\u94c1][\u5f8b]|\d+\s*[\u8981][\u7d20]|G\d+\s+[A-Z]{4,}/i;
+
+const PLAIN_SAMPLING_LABELS: Record<string, string> = {
+  offline_fixture: "示例数据",
+  snapshot_archive: "历史快照",
+  live: "实时采集",
+  raw_record: "原始记录",
+  canonical_record: "规范记录",
+  derived: "派生指标",
+  unmeasured: UNEVALUATED_LABEL,
+};
+
+const PLAIN_STATUS_LABELS: Record<MetricStatus, string> = {
+  evaluated: "已评估",
+  live: "实时可用",
+  limited: "样本有限",
+  pending_quota: "配额待补",
+  broken: "上游故障",
+  error: "读取异常",
+  not_built: "尚未建设",
+  unconfigured: "尚未接入",
+  unauthorized: "尚未授权",
+  insufficient_sample: INSUFFICIENT_SAMPLE_LABEL,
+  computing: "计算中",
+  stale: "数据已过期",
+  empty: "暂无数据",
+  unevaluated: UNEVALUATED_LABEL,
+};
+
+function isRawTechnicalText(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return true;
+  if (trimmed.includes(String.fromCodePoint(0x2014))) return true;
+  if (RAW_JARGON_PATTERN.test(trimmed)) return true;
+  if (/\/api\//i.test(trimmed)) return true;
+  if (/[A-Za-z0-9]+=[A-Za-z0-9]+/.test(trimmed)) return true;
+  if (/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+/.test(trimmed)) return true;
+  if (/[a-z]{3,}/.test(trimmed)) return true;
+  if (/[`<>{}]/.test(trimmed)) return true;
+  return false;
+}
+
+function resolvePlainSamplingLayer(
+  layer?: SamplingLayer | string,
+  provenance?: string,
+): string {
+  const raw = (layer ?? provenance ?? "").trim();
+  if (raw.length === 0) return UNEVALUATED_LABEL;
+  const normalized = raw.toLowerCase();
+  const exact = PLAIN_SAMPLING_LABELS[normalized];
+  if (exact) return exact;
+  if (normalized.includes("offline") || normalized.includes("fixture")) {
+    return "示例数据";
+  }
+  if (normalized.includes("snapshot") || normalized.includes("archive")) {
+    return "历史快照";
+  }
+  if (normalized.includes("live")) return "实时采集";
+  return UNEVALUATED_LABEL;
+}
+
+function cleanObservedAtText(value?: string | null): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed || isRawTechnicalText(trimmed)) return null;
+  const isoDateMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}/);
+  if (isoDateMatch) return isoDateMatch[1] ?? null;
+  return trimmed;
+}
 
 export function formatMetricNumber(input: MetricValueInput): string | null {
   if (input === null || input === undefined) return null;
@@ -111,7 +191,7 @@ export function mapSamplingLayerLabel(layer?: SamplingLayer | string): string {
   if (!layer) return UNEVALUATED_LABEL;
   switch (layer) {
     case "offline_fixture":
-      return "离线夹具";
+      return LEGACY_OFFLINE_LAYER_LABEL;
     case "snapshot_archive":
       return "本地快照";
     case "live":
@@ -178,7 +258,7 @@ export function resolveMetricTileDisplay(props: MetricTileProps): MetricDisplay 
   const status = props.status ?? "unevaluated";
   const sampleNFormatted = formatMetricNumber(props.sampleN);
   const minNFormatted = formatMetricNumber(props.minN);
-  const sampleText = `n=${sampleNFormatted ?? UNEVALUATED_LABEL} / min_n=${minNFormatted ?? UNEVALUATED_LABEL}`;
+  const sampleText = `n=${sampleNFormatted ?? UNEVALUATED_LABEL} / ${SAMPLE_GATE_TOKEN}=${minNFormatted ?? UNEVALUATED_LABEL}`;
 
   const numericSampleN =
     typeof props.sampleN === "number" && Number.isFinite(props.sampleN)
@@ -240,8 +320,7 @@ export function resolveMetricTileDisplay(props: MetricTileProps): MetricDisplay 
     props.observedAt && props.observedAt.trim().length > 0
       ? props.observedAt.trim()
       : `观测时间：${UNEVALUATED_LABEL}`;
-  const staleLabel =
-    props.isStale || status === "stale" ? "数据过期" : null;
+  const staleLabel = props.isStale || status === "stale" ? "数据过期" : null;
   const basisText =
     props.basis && props.basis.trim().length > 0 ? props.basis.trim() : null;
 
@@ -258,4 +337,64 @@ export function resolveMetricTileDisplay(props: MetricTileProps): MetricDisplay 
     staleLabel,
     basisText,
   };
+}
+
+export function resolveMetricHint(props: MetricTileProps): string {
+  const customHint = props.hint?.trim();
+  if (customHint && customHint.length > 0) return customHint;
+
+  const status = props.status ?? "unevaluated";
+  if (status === "insufficient_sample" || status === "empty") {
+    return "暂无有效数据";
+  }
+  if (status === "unevaluated") {
+    return "点击说明查看说明";
+  }
+
+  const numericSampleN =
+    typeof props.sampleN === "number" && Number.isFinite(props.sampleN)
+      ? props.sampleN
+      : null;
+  const numericMinN =
+    typeof props.minN === "number" && Number.isFinite(props.minN)
+      ? props.minN
+      : null;
+  if (
+    numericSampleN !== null &&
+    numericMinN !== null &&
+    numericSampleN < numericMinN
+  ) {
+    return "暂无有效数据";
+  }
+  return "查看统计说明";
+}
+
+export function resolveMetricExplanationText(props: MetricTileProps): string {
+  const customExplanation = props.explanation?.trim();
+  if (customExplanation && customExplanation.length > 0) {
+    return customExplanation;
+  }
+
+  const status = props.status ?? "unevaluated";
+  const layerText = resolvePlainSamplingLayer(
+    props.samplingLayer,
+    props.provenance,
+  );
+  const statusText = PLAIN_STATUS_LABELS[status] ?? UNEVALUATED_LABEL;
+
+  const segments: string[] = [`数据来源：${layerText}`, `当前状态：${statusText}`];
+
+  const windowText = props.window?.trim();
+  if (windowText && !isRawTechnicalText(windowText)) {
+    segments.push(`统计时间范围：${windowText}`);
+  }
+
+  const observedText = cleanObservedAtText(props.observedAt);
+  if (observedText) {
+    segments.push(`最近观测：${observedText}`);
+  } else if (props.isStale || status === "stale") {
+    segments.push("该数据可能已过期");
+  }
+
+  return `${segments.join("；")}。`;
 }

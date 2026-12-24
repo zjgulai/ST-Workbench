@@ -12,7 +12,6 @@ import {
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Compass,
   Copy,
   Download,
   Plus,
@@ -37,10 +36,7 @@ import {
   type TopicRadarItem,
   type TopicRadarItemFilters,
 } from "@/lib/api/topic-radar";
-import {
-  getErrorMessage,
-  mapApiErrorToD10State,
-} from "@/lib/api-client";
+import { getErrorMessage, mapApiErrorToD10State } from "@/lib/api-client";
 import {
   APPLICABLE_CATEGORY_OPTIONS,
   DATA_ORIGIN_FILTER_OPTIONS,
@@ -90,7 +86,6 @@ import {
   type TopicRadarTab,
 } from "@/lib/topic-radar";
 import { PageHeader } from "@/components/ui/page-header";
-import { BoundaryStrip } from "@/components/ui/boundary-strip";
 import { InlineMetricSummary } from "@/components/ui/inline-metric-summary";
 import { HorizontalTabs } from "@/components/ui/horizontal-tabs";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
@@ -115,6 +110,26 @@ const DEFAULT_FILTERS: TopicRadarItemFilters = {
   offset: 0,
 };
 
+type TableViewMode = "compact" | "full";
+
+const COMPACT_COLUMNS: readonly Readonly<{ key: string; label: string }>[] = [
+  { key: "hashtag", label: "Hashtag" },
+  { key: "meaning_zh", label: "中文含义" },
+  { key: "country_platform", label: "国家 · 平台" },
+  { key: "primary_volume", label: "话题量" },
+  { key: "heat_trend", label: "趋势" },
+  { key: "usage_priority", label: "使用优先级" },
+  { key: "marketing_channels", label: "适用渠道" },
+  { key: "actions", label: "操作" },
+];
+
+const SOURCE_TYPE_OPTIONS = [
+  { value: "profile_exploration", label: "产品档案挖掘" },
+  { value: "direct_input", label: "原生词直接录入" },
+  { value: "manual", label: "手工录入" },
+  { value: "import", label: "底表导入" },
+];
+
 function stripViewTabSearchParams(search: string): string {
   const params = new URLSearchParams(search);
   params.delete("view");
@@ -122,22 +137,39 @@ function stripViewTabSearchParams(search: string): string {
   return params.toString();
 }
 
-const SOURCE_TYPE_OPTIONS = [
-  { value: "profile_exploration", label: "产品档案挖掘" },
-  { value: "direct_input", label: "原生词直接录入" },
-  { value: "manual", label: "手工沉淀" },
-  { value: "import", label: "底表导入" },
-];
-
-function relevanceVariant(
-  level: string,
-): "success" | "neutral" | "warning" {
-  if (level === "高") return "success";
-  if (level === "低") return "warning";
-  return "neutral";
+function isLiveItem(item: TopicRadarItem): boolean {
+  return (item.data_origin ?? "").trim().startsWith("live_");
 }
 
-function renderCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
+function formatVolumeWithUnit(item: TopicRadarItem): string {
+  const caliber = resolveStatCaliber(item);
+  if (caliber === "不可获取") return "不可获取";
+  const base = formatPrimaryVolume(item);
+  if (base === "未测") return "未测";
+  if (caliber === "帖子量") return `${base} 帖`;
+  if (caliber === "浏览量") return `${base} 次浏览`;
+  if (caliber === "视频量") return `${base} 条视频`;
+  return base;
+}
+
+function dataOriginFilterLabel(value: string | undefined): string {
+  if (!value) return "全部";
+  if (value === "live") return "实时数据";
+  const matched = DATA_ORIGIN_FILTER_OPTIONS.find(
+    (option) => option.value === value,
+  );
+  return matched?.label ?? formatDataOrigin(value);
+}
+
+function trendTextClass(trend: string): string {
+  const variant = trendBadgeVariant(trend);
+  if (variant === "success") return "text-[var(--success-fg)]";
+  if (variant === "info") return "text-[var(--info-fg)]";
+  if (variant === "warning") return "text-[var(--warning-fg)]";
+  return "text-[var(--text-secondary)]";
+}
+
+function renderFullCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
   switch (key) {
     case "hashtag":
       return (
@@ -154,19 +186,17 @@ function renderCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
     case "primary_volume":
       return (
         <span className="tabular-nums font-medium text-[var(--text-primary)]">
-          {formatPrimaryVolume(item)}
+          {formatVolumeWithUnit(item)}
         </span>
       );
-    case "heat_trend":
-      return (
-        <StatusBadge variant={trendBadgeVariant(resolveHeatTrend(item))}>
-          {resolveHeatTrend(item)}
-        </StatusBadge>
-      );
+    case "heat_trend": {
+      const trend = resolveHeatTrend(item);
+      return <span className={trendTextClass(trend)}>{trend}</span>;
+    }
     case "country_code":
       return (
         <span className="font-medium text-[var(--text-primary)]">
-          {resolveCountry(item)}
+          {countryDisplay(resolveCountry(item))}
         </span>
       );
     case "platform":
@@ -175,14 +205,12 @@ function renderCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
           {platformDisplay(item.platform)}
         </span>
       );
-    case "stat_caliber": {
-      const caliber = resolveStatCaliber(item);
+    case "stat_caliber":
       return (
-        <StatusBadge variant={caliber === "不可获取" ? "neutral" : "info"}>
-          {caliber}
-        </StatusBadge>
+        <span className="text-[var(--text-secondary)]">
+          {resolveStatCaliber(item)}
+        </span>
       );
-    }
     case "tag_type":
       return (
         <span className="text-[var(--text-secondary)]">
@@ -201,14 +229,12 @@ function renderCell(item: TopicRadarItem, key: HashtagColumnKey): ReactNode {
           {formatAudienceList(item.target_audiences)}
         </span>
       );
-    case "relevance_level": {
-      const relevance = resolveRelevance(item);
+    case "relevance_level":
       return (
-        <StatusBadge variant={relevanceVariant(relevance)}>
-          {relevance}
-        </StatusBadge>
+        <span className="text-[var(--text-secondary)]">
+          {resolveRelevance(item)}
+        </span>
       );
-    }
     case "usage_priority": {
       const priority = resolveUsagePriority(item);
       return (
@@ -246,6 +272,8 @@ function TopicRadarPageContent() {
   const searchParams = useSearchParams();
   const searchKey = searchParams ? searchParams.toString() : "";
   const queryClient = useQueryClient();
+  const chooserRef = useRef<HTMLDivElement | null>(null);
+
   const [initialState] = useState(() => {
     const parsed = extractInitialFiltersFromSearch(searchKey);
     return {
@@ -262,6 +290,8 @@ function TopicRadarPageContent() {
     initialState.filters,
   );
   const [qInput, setQInput] = useState(initialState.qInput);
+  const [viewMode, setViewMode] = useState<TableViewMode>("compact");
+  const [chooserOpen, setChooserOpen] = useState(false);
   const appliedSearchKeyRef = useRef<string>(searchKey);
   const appliedFilterKeyRef = useRef<string>(
     stripViewTabSearchParams(searchKey),
@@ -333,6 +363,25 @@ function TopicRadarPageContent() {
     }
   }, [searchKey]);
 
+  useEffect(() => {
+    if (!chooserOpen) return;
+    function handlePointerDown(event: MouseEvent): void {
+      if (!chooserRef.current) return;
+      if (!chooserRef.current.contains(event.target as Node)) {
+        setChooserOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key === "Escape") setChooserOpen(false);
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [chooserOpen]);
+
   function handleTabChange(id: string): void {
     const nextTab = normalizeTopicRadarTab(id);
     if (!nextTab) return;
@@ -402,9 +451,14 @@ function TopicRadarPageContent() {
           workspaceItemsQuery.data?.total ?? analyticsQuery.data?.total,
         analytics: analyticsQuery.data,
         networkMode,
-        minN: analyticsQuery.data?.min_n ?? 3,
+        candidateCount: candidatesQuery.data?.total ?? null,
       }),
-    [workspaceItemsQuery.data, analyticsQuery.data, networkMode],
+    [
+      workspaceItemsQuery.data,
+      analyticsQuery.data,
+      candidatesQuery.data?.total,
+      networkMode,
+    ],
   );
 
   const countryOptions = useMemo(() => metaCountryOptions(meta), [meta]);
@@ -482,11 +536,7 @@ function TopicRadarPageContent() {
   );
   const statusOptions = useMemo(
     () =>
-      metaOptionList(meta, "statuses", [
-        "candidate",
-        "monitored",
-        "archived",
-      ]),
+      metaOptionList(meta, "statuses", ["candidate", "monitored", "archived"]),
     [meta],
   );
 
@@ -500,7 +550,7 @@ function TopicRadarPageContent() {
     }) => updateTopicRadarItem(itemId, payload),
     onSuccess: (updated) => {
       setDrawerItem(updated);
-      setDrawerFeedback("已保存 15 列治理属性并同步主底表与分析矩阵");
+      setDrawerFeedback("已保存词条属性并同步词库");
       setDrawerError(null);
       invalidateAll();
     },
@@ -515,7 +565,7 @@ function TopicRadarPageContent() {
     onSuccess: (outcome) => {
       setDrawerItem(outcome.item);
       setDrawerFeedback(
-        `已完成增量刷新：热度变化 ${heatDeltaText(outcome.item.heat_delta)}，近期热度趋势 ${resolveHeatTrend(outcome.item)}，采集运行 ${outcome.run.task_run_id.slice(0, 8)}`,
+        `已完成刷新：热度变化 ${heatDeltaText(outcome.item.heat_delta)}，趋势 ${resolveHeatTrend(outcome.item)}`,
       );
       setDrawerError(null);
       invalidateAll();
@@ -532,7 +582,7 @@ function TopicRadarPageContent() {
     onSuccess: (data) => {
       setBatchResult(data);
       setBatchFeedback(
-        `提交完成：采集运行 ${data.runs.length} 次，新增 ${data.items_created} 条，更新 ${data.items_updated} 条，合并去重 ${data.items_merged} 条`,
+        `提交完成：新增 ${data.items_created} 条，更新 ${data.items_updated} 条，合并去重 ${data.items_merged} 条`,
       );
       setBatchError(null);
       invalidateAll();
@@ -574,6 +624,19 @@ function TopicRadarPageContent() {
     setCopyError(null);
   }
 
+  function openBatchModal(): void {
+    setChooserOpen(false);
+    setBatchResult(null);
+    setBatchFeedback(null);
+    setBatchError(null);
+    setShowBatch(true);
+  }
+
+  function openExploreModal(): void {
+    setChooserOpen(false);
+    setExploreState({ open: true, countryCode: undefined });
+  }
+
   async function handleCopyPackage(): Promise<void> {
     setCopyBusy(true);
     setCopyError(null);
@@ -601,15 +664,15 @@ function TopicRadarPageContent() {
             ? `（按前 ${result.items.length} 条生成，筛选共命中 ${result.total} 条）`
             : "";
         setCopyFeedback(
-          `已复制 ${packageItems.length} 条按优先级排序的原生 Hashtag 选词包${truncatedNote}`,
+          `已复制 ${packageItems.length} 条按优先级排序的 Hashtag${truncatedNote}`,
         );
       } else {
         setCopyFeedback(
-          `当前浏览器不支持自动剪贴板，已生成 ${packageItems.length} 条 Hashtag 选词包：${text.slice(0, 120)}`,
+          `当前浏览器不支持自动剪贴板，已生成 ${packageItems.length} 条 Hashtag：${text.slice(0, 120)}`,
         );
       }
     } catch (error) {
-      setCopyError(`复制选词包失败：${getErrorMessage(error)}`);
+      setCopyError(`复制失败：${getErrorMessage(error)}`);
     } finally {
       setCopyBusy(false);
     }
@@ -661,13 +724,19 @@ function TopicRadarPageContent() {
   const activeFilterSummary = useMemo(() => {
     const entries: string[] = [];
     if (filters.country_code) {
-      entries.push(`适用国家 ${countryDisplay(filters.country_code)}`);
+      entries.push(`国家 ${countryDisplay(filters.country_code)}`);
     }
     if (filters.platform) {
-      entries.push(`社媒平台 ${platformDisplay(filters.platform)}`);
+      entries.push(`平台 ${platformDisplay(filters.platform)}`);
     }
     if (filters.locale) entries.push(`语种 ${filters.locale}`);
-    if (filters.category_line) entries.push(`品类线 ${filters.category_line}`);
+    if (filters.category_line) {
+      const label =
+        categoryLineOptions.find(
+          (option) => option.value === filters.category_line,
+        )?.label ?? filters.category_line;
+      entries.push(`品类线 ${label}`);
+    }
     if (filters.tag_type) entries.push(`标签类型 ${filters.tag_type}`);
     if (filters.usage_priority) {
       entries.push(`使用优先级 ${filters.usage_priority}`);
@@ -690,17 +759,27 @@ function TopicRadarPageContent() {
     }
     if (filters.status) entries.push(`状态 ${formatStatusLabel(filters.status)}`);
     if (filters.freshness_status) {
-      entries.push(`新鲜度 ${filters.freshness_status}`);
+      const label =
+        FRESHNESS_FILTER_OPTIONS.find(
+          (option) => option.value === filters.freshness_status,
+        )?.label ?? "未测";
+      entries.push(`新鲜度 ${label}`);
     }
-    if (filters.source_type) entries.push(`来源 ${filters.source_type}`);
+    if (filters.source_type) {
+      const label =
+        SOURCE_TYPE_OPTIONS.find(
+          (option) => option.value === filters.source_type,
+        )?.label ?? filters.source_type;
+      entries.push(`来源 ${label}`);
+    }
     if (filters.data_origin) {
-      entries.push(`数据来源 ${formatDataOrigin(filters.data_origin)}`);
+      entries.push(`数据来源 ${dataOriginFilterLabel(filters.data_origin)}`);
     }
     if (filters.q) entries.push(`关键词 ${filters.q}`);
     return entries.length > 0
       ? `当前筛选：${entries.join(" · ")}`
-      : "当前筛选：全部词表（未设置筛选条件）";
-  }, [filters]);
+      : "当前筛选：全部词库（未设置筛选条件）";
+  }, [categoryLineOptions, filters]);
 
   const items = itemsQuery.data?.items ?? [];
   const total = itemsQuery.data?.total ?? 0;
@@ -711,15 +790,11 @@ function TopicRadarPageContent() {
 
   const tabs = useMemo(
     () => [
-      {
-        id: "table",
-        label: "Hashtag 地图主底表 (15 列标准台账)",
-        count: itemsQuery.data?.total,
-      },
-      { id: "analytics", label: "基础数据分析与口径对照" },
+      { id: "table", label: "全部词库", count: itemsQuery.data?.total },
+      { id: "analytics", label: "覆盖缺口与平台分布" },
       {
         id: "candidates",
-        label: "候选挖掘与去重筛选池",
+        label: "待筛选候选词",
         count: candidatesQuery.data?.total,
       },
     ],
@@ -729,33 +804,9 @@ function TopicRadarPageContent() {
   return (
     <>
       <PageHeader
-        title="话题雷达"
-        subtitle="欧洲 6 国 + Global 原生语言关键词与 15 列《欧洲社媒 Hashtag 地图及使用指南》标准底表工作台：支持 IG / YT / TT 自动采集、FB 手工沉淀、产品档案挖掘、Excel 原样导入导出与覆盖口径分析。"
-        meta={
-          <>
-            <StatusBadge variant={networkMode === "live" ? "success" : "warning"}>
-              {networkMode === "live" ? "实网采集" : "离线夹具 · 受限样本"}
-            </StatusBadge>
-            <StatusBadge variant="neutral">15 列标准底表</StatusBadge>
-            <StatusBadge variant="info">欧洲 6 国 + Global</StatusBadge>
-          </>
-        }
+        title="Hashtag 词库"
         actions={
           <>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setBatchResult(null);
-                setBatchFeedback(null);
-                setBatchError(null);
-                setShowBatch(true);
-              }}
-            >
-              <Icon icon={Plus} size={14} />
-              批量录入原生词
-            </Button>
             <Button
               type="button"
               variant="secondary"
@@ -767,7 +818,7 @@ function TopicRadarPageContent() {
               }}
             >
               <Icon icon={Upload} size={14} />
-              导入 Excel/CSV 底表
+              导入 Excel
             </Button>
             <Button
               type="button"
@@ -780,64 +831,60 @@ function TopicRadarPageContent() {
               }}
             >
               <Icon icon={Download} size={14} />
-              导出 15 列标准 Excel/CSV
+              导出标准 Excel
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() =>
-                setExploreState({ open: true, countryCode: undefined })
-              }
-            >
-              <Icon icon={Compass} size={14} />
-              基于产品档案挖掘
-            </Button>
+            <div ref={chooserRef} className="relative">
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                aria-haspopup="menu"
+                aria-expanded={chooserOpen}
+                aria-controls="add-tag-menu"
+                onClick={() => setChooserOpen((previous) => !previous)}
+              >
+                <Icon icon={Plus} size={14} />
+                添加 / 挖掘标签
+              </Button>
+              {chooserOpen ? (
+                <div
+                  id="add-tag-menu"
+                  role="menu"
+                  aria-label="添加或挖掘标签"
+                  className="absolute right-0 top-full z-30 mt-1.5 flex w-56 flex-col gap-0.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-1 shadow-[var(--shadow-panel)]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                    onClick={openBatchModal}
+                  >
+                    手动批量添加标签
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-[6px] px-2.5 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
+                    onClick={openExploreModal}
+                  >
+                    从产品档案挖掘
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </>
         }
       />
 
-      <BoundaryStrip
-        items={[
-          {
-            label: "来源模式",
-            value:
-              networkMode === "live"
-                ? "实网采集"
-                : "离线夹具（provider=offline）",
-            tone: networkMode === "live" ? "info" : "warning",
-          },
-          {
-            label: "平台口径",
-            value: "IG 帖子量 / YT·TT 浏览量 / FB 手工维护",
-            tone: "info",
-          },
-          {
-            label: "标准底表",
-            value: "15 列《欧洲社媒 Hashtag 地图及使用指南》",
-            tone: "neutral",
-          },
-          {
-            label: "去重规范",
-            value: "Unicode NFC 保真 · 不做机翻",
-            tone: "neutral",
-          },
-        ]}
-        note="直接录入或由产品档案挖掘原生语言词条；FB 不走自动爬虫，仅作为手工存量沉淀。"
-      />
-
-      <section aria-label="话题雷达核心指标" className="flex flex-col gap-2">
-        <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-          核心指标摘要（7 要素）
-        </h2>
+      <section aria-label="Hashtag 词库核心指标">
         <InlineMetricSummary items={metricTiles} />
       </section>
 
       {metaQuery.isError ? (
         <D10StateBoundary
           state={mapApiErrorToD10State(metaQuery.error)}
-          title="话题雷达元数据读取失败"
-          description="元数据读取失败时不展示伪造枚举与默认口径；这不代表当前工作区没有数据。"
+          title="词库配置读取失败"
+          description="读取失败时不展示伪造枚举与默认口径；这不代表当前工作区没有数据。"
           details={getErrorMessage(metaQuery.error)}
           onRetry={() => void metaQuery.refetch()}
         />
@@ -847,7 +894,7 @@ function TopicRadarPageContent() {
         tabs={tabs}
         value={activeTab}
         onChange={handleTabChange}
-        ariaLabel="话题雷达业务视图切换"
+        ariaLabel="Hashtag 词库视图切换"
       />
 
       {activeTab === "table" ? (
@@ -857,28 +904,70 @@ function TopicRadarPageContent() {
           aria-labelledby="tab-table"
           className="flex flex-col gap-4"
         >
-          <div className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3">
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                  多维组合筛选与选词包
-                </h2>
-                <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  支持按国家、平台、统计口径、11 类标签类型、适用品类、目标人群、相关性、P0 到 P3 优先级、营销渠道、热度趋势、新鲜度与关键词组合过滤；点击任意行打开右侧治理抽屉。
-                </p>
-              </div>
+          <div className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+              <InputField
+                label="关键词搜索"
+                value={qInput}
+                placeholder="输入 #StillenMama 或 吸奶器"
+                onChange={(event) => setQInput(event.target.value)}
+              />
+              <SelectField
+                label="国家"
+                value={filters.country_code ?? ""}
+                onChange={(value) => updateFilter("country_code", value)}
+                options={countryOptions}
+                placeholder="全部国家"
+              />
+              <SelectField
+                label="平台"
+                value={filters.platform ?? ""}
+                onChange={(value) => updateFilter("platform", value)}
+                options={platformOptions}
+                placeholder="全部平台"
+              />
+              <SelectField
+                label="母婴品类"
+                value={filters.applicable_category ?? ""}
+                onChange={(value) =>
+                  updateFilter("applicable_category", value)
+                }
+                options={categoryOptions}
+                placeholder="全部品类"
+              />
+              <SelectField
+                label="优先级 P0~P3"
+                value={filters.usage_priority ?? ""}
+                onChange={(value) => updateFilter("usage_priority", value)}
+                options={priorityOptions}
+                placeholder="全部优先级"
+              />
+              <SelectField
+                label="营销渠道"
+                value={filters.marketing_channel ?? ""}
+                onChange={(value) => updateFilter("marketing_channel", value)}
+                options={channelOptions}
+                placeholder="全部渠道"
+              />
+              <SelectField
+                label="数据来源"
+                value={filters.data_origin ?? ""}
+                onChange={(value) => updateFilter("data_origin", value)}
+                options={DATA_ORIGIN_FILTER_OPTIONS}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="primary"
                   size="sm"
                   onClick={handleCopyPackage}
                   disabled={copyBusy}
                 >
                   <Icon icon={copyBusy ? RefreshCw : Copy} size={14} />
-                  {copyBusy
-                    ? "正在生成选词包"
-                    : "一键复制当前筛选渠道 Hashtag 选词包"}
+                  {copyBusy ? "正在复制" : "复制当前筛选 Hashtag"}
                 </Button>
                 <Button
                   type="button"
@@ -887,15 +976,139 @@ function TopicRadarPageContent() {
                   onClick={resetFilters}
                 >
                   <Icon icon={RotateCcw} size={14} />
-                  重置筛选
+                  重置
                 </Button>
+                <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  复制时自动排除不建议使用，按优先级、相关性、热度排序
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  视图：
+                </span>
+                <div
+                  role="group"
+                  aria-label="视图列数切换"
+                  className="inline-flex items-center gap-0.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-0.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "compact"}
+                    onClick={() => setViewMode("compact")}
+                    className={
+                      viewMode === "compact"
+                        ? "rounded-[4px] bg-[var(--brand-primary)] px-2.5 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-inverse)]"
+                        : "rounded-[4px] px-2.5 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }
+                  >
+                    精简 8 列
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={viewMode === "full"}
+                    onClick={() => setViewMode("full")}
+                    className={
+                      viewMode === "full"
+                        ? "rounded-[4px] bg-[var(--brand-primary)] px-2.5 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-inverse)]"
+                        : "rounded-[4px] px-2.5 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }
+                  >
+                    完整 15 列
+                  </button>
+                </div>
               </div>
             </div>
+
+            <details className="text-[12px] leading-[18px]">
+              <summary className="cursor-pointer text-[var(--text-secondary)]">
+                更多筛选条件
+              </summary>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+                <SelectField
+                  label="语种"
+                  value={filters.locale ?? ""}
+                  onChange={(value) => updateFilter("locale", value)}
+                  options={localeOptions}
+                  placeholder="全部语种"
+                />
+                <SelectField
+                  label="品类线"
+                  value={filters.category_line ?? ""}
+                  onChange={(value) => updateFilter("category_line", value)}
+                  options={categoryLineOptions}
+                  placeholder="全部品类线"
+                />
+                <SelectField
+                  label="标签类型"
+                  value={filters.tag_type ?? ""}
+                  onChange={(value) => updateFilter("tag_type", value)}
+                  options={tagTypeOptions}
+                  placeholder="全部标签类型"
+                />
+                <SelectField
+                  label="热度趋势"
+                  value={filters.heat_trend ?? ""}
+                  onChange={(value) => updateFilter("heat_trend", value)}
+                  options={trendOptions}
+                  placeholder="全部趋势"
+                />
+                <SelectField
+                  label="话题量统计口径"
+                  value={filters.stat_caliber ?? ""}
+                  onChange={(value) => updateFilter("stat_caliber", value)}
+                  options={caliberOptions}
+                  placeholder="全部统计口径"
+                />
+                <SelectField
+                  label="目标人群"
+                  value={filters.target_audience ?? ""}
+                  onChange={(value) => updateFilter("target_audience", value)}
+                  options={audienceOptions}
+                  placeholder="全部目标人群"
+                />
+                <SelectField
+                  label="相关性"
+                  value={filters.relevance_level ?? ""}
+                  onChange={(value) => updateFilter("relevance_level", value)}
+                  options={relevanceOptions}
+                  placeholder="全部相关性"
+                />
+                <SelectField
+                  label="监测状态"
+                  value={filters.status ?? ""}
+                  onChange={(value) => updateFilter("status", value)}
+                  options={statusOptions}
+                  placeholder="全部状态"
+                />
+                <SelectField
+                  label="新鲜度"
+                  value={filters.freshness_status ?? ""}
+                  onChange={(value) =>
+                    updateFilter("freshness_status", value)
+                  }
+                  options={FRESHNESS_FILTER_OPTIONS}
+                  placeholder="全部新鲜度"
+                />
+                <SelectField
+                  label="来源类型"
+                  value={filters.source_type ?? ""}
+                  onChange={(value) => updateFilter("source_type", value)}
+                  options={SOURCE_TYPE_OPTIONS}
+                  placeholder="全部来源"
+                />
+                <SelectField
+                  label="排序方式"
+                  value={filters.sort ?? "priority_desc"}
+                  onChange={(value) => updateFilter("sort", value)}
+                  options={SORT_OPTIONS}
+                />
+              </div>
+            </details>
 
             {copyFeedback ? (
               <p
                 role="status"
-                className="mt-2 rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-[12px] leading-[18px] text-[var(--success-fg)]"
+                className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
               >
                 {copyFeedback}
               </p>
@@ -903,155 +1116,25 @@ function TopicRadarPageContent() {
             {copyError ? (
               <p
                 role="alert"
-                className="mt-2 rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+                className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-[12px] leading-[18px] text-[var(--danger-fg)]"
               >
                 {copyError}
               </p>
             ) : null}
-
-            <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
-              <InputField
-                label="关键词 / 释义 / 负责人搜索"
-                value={qInput}
-                placeholder="输入 #StillenMama 或 吸奶器"
-                onChange={(event) => setQInput(event.target.value)}
-              />
-              <SelectField
-                label="适用国家"
-                value={filters.country_code ?? ""}
-                onChange={(value) => updateFilter("country_code", value)}
-                options={countryOptions}
-                placeholder="全部国家"
-              />
-              <SelectField
-                label="社媒平台"
-                value={filters.platform ?? ""}
-                onChange={(value) => updateFilter("platform", value)}
-                options={platformOptions}
-                placeholder="全部平台"
-              />
-              <SelectField
-                label="语种"
-                value={filters.locale ?? ""}
-                onChange={(value) => updateFilter("locale", value)}
-                options={localeOptions}
-                placeholder="全部语种"
-              />
-              <SelectField
-                label="品类线"
-                value={filters.category_line ?? ""}
-                onChange={(value) => updateFilter("category_line", value)}
-                options={categoryLineOptions}
-                placeholder="全部品类线"
-              />
-              <SelectField
-                label="标签类型（11 类）"
-                value={filters.tag_type ?? ""}
-                onChange={(value) => updateFilter("tag_type", value)}
-                options={tagTypeOptions}
-                placeholder="全部标签类型"
-              />
-              <SelectField
-                label="使用优先级"
-                value={filters.usage_priority ?? ""}
-                onChange={(value) => updateFilter("usage_priority", value)}
-                options={priorityOptions}
-                placeholder="全部优先级"
-              />
-              <SelectField
-                label="近期热度趋势"
-                value={filters.heat_trend ?? ""}
-                onChange={(value) => updateFilter("heat_trend", value)}
-                options={trendOptions}
-                placeholder="全部趋势"
-              />
-              <SelectField
-                label="话题量统计口径"
-                value={filters.stat_caliber ?? ""}
-                onChange={(value) => updateFilter("stat_caliber", value)}
-                options={caliberOptions}
-                placeholder="全部统计口径"
-              />
-              <SelectField
-                label="适用品类"
-                value={filters.applicable_category ?? ""}
-                onChange={(value) => updateFilter("applicable_category", value)}
-                options={categoryOptions}
-                placeholder="全部适用品类"
-              />
-              <SelectField
-                label="目标人群"
-                value={filters.target_audience ?? ""}
-                onChange={(value) => updateFilter("target_audience", value)}
-                options={audienceOptions}
-                placeholder="全部目标人群"
-              />
-              <SelectField
-                label="品牌/品类相关性"
-                value={filters.relevance_level ?? ""}
-                onChange={(value) => updateFilter("relevance_level", value)}
-                options={relevanceOptions}
-                placeholder="全部相关性"
-              />
-              <SelectField
-                label="适用营销渠道"
-                value={filters.marketing_channel ?? ""}
-                onChange={(value) => updateFilter("marketing_channel", value)}
-                options={channelOptions}
-                placeholder="全部营销渠道"
-              />
-              <SelectField
-                label="监测状态"
-                value={filters.status ?? ""}
-                onChange={(value) => updateFilter("status", value)}
-                options={statusOptions}
-                placeholder="全部状态"
-              />
-              <SelectField
-                label="新鲜度状态"
-                value={filters.freshness_status ?? ""}
-                onChange={(value) => updateFilter("freshness_status", value)}
-                options={FRESHNESS_FILTER_OPTIONS}
-                placeholder="全部新鲜度"
-              />
-              <SelectField
-                label="来源类型"
-                value={filters.source_type ?? ""}
-                onChange={(value) => updateFilter("source_type", value)}
-                options={SOURCE_TYPE_OPTIONS}
-                placeholder="全部来源"
-              />
-              <SelectField
-                label="数据来源"
-                value={filters.data_origin ?? ""}
-                onChange={(value) => updateFilter("data_origin", value)}
-                options={DATA_ORIGIN_FILTER_OPTIONS}
-                placeholder="全部数据来源"
-              />
-              <SelectField
-                label="排序方式"
-                value={filters.sort ?? "priority_desc"}
-                onChange={(value) => updateFilter("sort", value)}
-                options={SORT_OPTIONS}
-              />
-            </div>
-            <p className="mt-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              选词包规则：自动排除「不建议使用」，按 P0 到 P3 优先级、相关性、热度依次排序，按 normalized_key 去重后输出空格分隔的原生 #Hashtag 串。
-            </p>
           </div>
 
           {itemsQuery.isLoading ? (
             <D10StateBoundary
               state="loading"
-              title="正在读取 15 列 Hashtag 地图主底表"
-              description="按当前筛选条件请求 /api/topic-radar/items。"
+              title="正在读取 Hashtag 词库"
+              description="正在按当前筛选条件加载词条，请稍候。"
             />
           ) : null}
 
           {itemsQuery.isError ? (
             <D10StateBoundary
               state={mapApiErrorToD10State(itemsQuery.error)}
-              title="主底表读取失败"
+              title="词库读取失败"
               description="无法读取词条列表；这不代表当前工作区没有数据。"
               details={getErrorMessage(itemsQuery.error)}
               onRetry={() => void itemsQuery.refetch()}
@@ -1062,97 +1145,202 @@ function TopicRadarPageContent() {
             <D10StateBoundary
               state="empty"
               title="当前筛选条件下暂无 Hashtag 词条"
-              description="可重置筛选、批量录入原生词、导入标准 Excel 底表，或基于产品档案挖掘新话题。"
+              description="可重置筛选、手动批量添加标签、导入 Excel 底表，或从产品档案挖掘新话题。"
               actionLabel="重置筛选"
               onAction={resetFilters}
             />
           ) : null}
 
           {!itemsQuery.isError && items.length > 0 ? (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
                 <p className="tabular-nums">
-                  共 {total} 条 · 第 {currentPage} / {totalPages} 页 · 每页 {limit} 条
+                  共 {total} 条 · 第 {currentPage} / {totalPages} 页 · 每页{" "}
+                  {limit} 条
                 </p>
-                <p>
-                  点击任意行打开右侧治理抽屉，直接编辑 15 列属性或触发单条增量刷新。
-                </p>
+                <p>点击任意行查看词条详情与编辑属性。</p>
               </div>
+
               <div className="overflow-x-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)]">
-                <table className="w-full min-w-[1760px] border-collapse text-left text-[12px] leading-[18px]">
-                  <caption className="sr-only">
-                    《欧洲社媒 Hashtag 地图及使用指南》15 列标准台账
-                  </caption>
-                  <thead className="bg-[var(--surface-secondary)] text-[var(--text-muted)]">
-                    <tr>
-                      {HASHTAG_COLUMNS.map((column) => (
-                        <th
-                          key={column.key}
-                          scope="col"
-                          className="whitespace-nowrap px-3 py-2.5 font-medium"
-                        >
-                          {column.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((item) => (
-                      <tr
-                        key={item.id}
-                        tabIndex={0}
-                        onClick={() => openDrawer(item)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            openDrawer(item);
-                          }
-                        }}
-                        className="cursor-pointer border-t border-[var(--border-hairline)] align-top hover:bg-[var(--surface-secondary)]"
-                      >
-                        {HASHTAG_COLUMNS.map((column) => (
-                          <td
-                            key={`${item.id}-${column.key}`}
-                            className="px-3 py-2.5 whitespace-nowrap"
+                {viewMode === "compact" ? (
+                  <table className="w-full min-w-[960px] border-collapse text-left text-[13px] leading-[20px]">
+                    <caption className="sr-only">
+                      Hashtag 词库精简 8 列视图
+                    </caption>
+                    <thead className="bg-[var(--surface-secondary)] text-[var(--text-muted)]">
+                      <tr>
+                        {COMPACT_COLUMNS.map((column) => (
+                          <th
+                            key={column.key}
+                            scope="col"
+                            className="whitespace-nowrap px-4 py-3 font-medium"
                           >
-                            {column.key === "hashtag" ? (
-                              <div className="flex flex-wrap items-center gap-2">
-                                {renderCell(item, column.key)}
+                            {column.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((item) => (
+                        <tr
+                          key={item.id}
+                          tabIndex={0}
+                          onClick={() => openDrawer(item)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              openDrawer(item);
+                            }
+                          }}
+                          className="cursor-pointer border-t border-[var(--border-hairline)] align-middle hover:bg-[var(--surface-secondary)]"
+                        >
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                                {formatHashtag(
+                                  item.hashtag_display ?? item.keyword,
+                                )}
+                              </span>
+                              {isLiveItem(item) ? (
                                 <StatusBadge
                                   variant={dataOriginBadgeVariant(
                                     resolveDataOrigin(item),
                                   )}
                                 >
-                                  {formatDataOrigin(resolveDataOrigin(item))}
+                                  实时
                                 </StatusBadge>
-                                <Button
-                                  type="button"
-                                  variant="icon"
-                                  size="sm"
-                                  className="h-6 min-h-[24px] w-6 min-w-[24px] p-0"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/briefs?item_id=${item.id}`);
-                                  }}
-                                  aria-label="立项选题简报"
-                                  title="立项选题简报"
-                                >
-                                  <Icon icon={Plus} size={14} />
-                                </Button>
-                              </div>
-                            ) : (
-                              renderCell(item, column.key)
-                            )}
+                              ) : null}
+                            </div>
                           </td>
+                          <td className="px-4 py-3">
+                            <span className="text-[var(--text-secondary)]">
+                              {formatMeaning(item.meaning_zh)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-[var(--text-secondary)]">
+                            {countryDisplay(resolveCountry(item))} ·{" "}
+                            {toPlatformShortCode(item.platform)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap tabular-nums font-medium text-[var(--text-primary)]">
+                            {formatVolumeWithUnit(item)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={trendTextClass(
+                                resolveHeatTrend(item),
+                              )}
+                            >
+                              {resolveHeatTrend(item)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <StatusBadge
+                              variant={priorityBadgeVariant(
+                                resolveUsagePriority(item),
+                              )}
+                            >
+                              {resolveUsagePriority(item)}
+                            </StatusBadge>
+                          </td>
+                          <td className="px-4 py-3 text-[var(--text-secondary)]">
+                            {formatChannelList(item.marketing_channels)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  router.push(`/briefs?item_id=${item.id}`);
+                                }}
+                              >
+                                写选题
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="tertiary"
+                                size="sm"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openDrawer(item);
+                                }}
+                              >
+                                详情
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full min-w-[1760px] border-collapse text-left text-[12px] leading-[18px]">
+                    <caption className="sr-only">
+                      《欧洲社媒 Hashtag 地图》完整 15 列视图
+                    </caption>
+                    <thead className="bg-[var(--surface-secondary)] text-[var(--text-muted)]">
+                      <tr>
+                        {HASHTAG_COLUMNS.map((column) => (
+                          <th
+                            key={column.key}
+                            scope="col"
+                            className="whitespace-nowrap px-3 py-3 font-medium"
+                          >
+                            {column.label}
+                          </th>
                         ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {items.map((item) => (
+                        <tr
+                          key={item.id}
+                          tabIndex={0}
+                          onClick={() => openDrawer(item)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              openDrawer(item);
+                            }
+                          }}
+                          className="cursor-pointer border-t border-[var(--border-hairline)] align-top hover:bg-[var(--surface-secondary)]"
+                        >
+                          {HASHTAG_COLUMNS.map((column) => (
+                            <td
+                              key={`${item.id}-${column.key}`}
+                              className="px-3 py-3 whitespace-nowrap"
+                            >
+                              {column.key === "hashtag" ? (
+                                <div className="flex items-center gap-2">
+                                  {renderFullCell(item, column.key)}
+                                  <StatusBadge
+                                    variant={dataOriginBadgeVariant(
+                                      resolveDataOrigin(item),
+                                    )}
+                                  >
+                                    {formatDataOrigin(
+                                      resolveDataOrigin(item),
+                                    )}
+                                  </StatusBadge>
+                                </div>
+                              ) : (
+                                renderFullCell(item, column.key)
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  当前展示第 {offset + 1} 至 {Math.min(offset + limit, total)} 条，共 {total} 条
+                  当前展示第 {offset + 1} 至 {Math.min(offset + limit, total)} 条，共{" "}
+                  {total} 条
                 </p>
                 <div className="flex items-center gap-2">
                   <Button
@@ -1311,10 +1499,10 @@ export default function TopicRadarPage() {
           className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-4"
         >
           <p className="text-[14px] leading-[22px] font-semibold text-[var(--text-primary)]">
-            正在加载话题雷达工作台
+            正在加载 Hashtag 词库
           </p>
           <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
-            正在准备 Hashtag 地图主底表、基础数据分析与候选挖掘视图。
+            正在准备全部词库、覆盖缺口与候选词视图。
           </p>
         </section>
       }

@@ -1,80 +1,120 @@
-import type { MetricTileProps } from "@/lib/metric-display";
-import { resolveMetricTileDisplay } from "@/lib/metric-display";
-import { StatusBadge } from "@/components/ui/status-badge";
+"use client";
+
+import { useId, useState } from "react";
+import Link from "next/link";
+import { Info } from "lucide-react";
+import {
+  resolveMetricExplanationText,
+  resolveMetricHint,
+  resolveMetricTileDisplay,
+  type MetricTileProps,
+} from "@/lib/metric-display";
+import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
 export type { MetricTileProps };
 
 /**
- * 7 要素指标瓷砖（#129）。
- * 严禁渲染任何矢量或画布格式的统计图表与迷你图，仅用结构化文本与语义徽标表达。
+ * 三层极简指标卡（#129）：
+ * 1. 顶部：业务指标名称 + 右侧「说明」触发器；
+ * 2. 中部：大号等宽数字与单位；
+ * 3. 底部：单行提示或入口链接。
+ * 统计细节仅在用户点击或聚焦「说明」后展开，不展示图表或画布。
  */
 export function MetricTile({ className, ...props }: MetricTileProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const popoverId = useId();
   const display = resolveMetricTileDisplay(props);
+  const hintText = resolveMetricHint(props);
+  const explanationText = resolveMetricExplanationText(props);
+  const hasCustomExplanation =
+    typeof props.explanation === "string" &&
+    props.explanation.trim().length > 0;
+  const supplementalExplanationText = hasCustomExplanation
+    ? resolveMetricExplanationText({ ...props, explanation: undefined })
+    : null;
 
   return (
     <div
       className={cn(
-        "flex min-w-[220px] flex-1 flex-col gap-2 bg-[var(--canvas)] px-4 py-3",
+        "relative flex min-w-0 flex-1 flex-col gap-0.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-4 py-2.5",
         className,
       )}
+      onBlur={(event) => {
+        const nextTarget = event.relatedTarget;
+        if (nextTarget === null) {
+          setIsOpen(false);
+          return;
+        }
+        if (
+          nextTarget instanceof Node &&
+          !event.currentTarget.contains(nextTarget)
+        ) {
+          setIsOpen(false);
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setIsOpen(false);
+        }
+      }}
     >
-      <div className="flex items-start justify-between gap-2">
-        <span className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
           {props.label}
         </span>
-        <StatusBadge variant={display.statusVariant}>
-          {display.statusLabel}
-        </StatusBadge>
+        <button
+          type="button"
+          role="button"
+          aria-expanded={isOpen}
+          aria-controls={popoverId}
+          className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1 py-0.5 text-[12px] leading-[16px] text-[var(--text-muted)] hover:text-[var(--brand-primary)]"
+          onClick={() => setIsOpen((previous) => !previous)}
+          onFocus={() => setIsOpen(true)}
+        >
+          <Icon icon={Info} size={13} className="shrink-0" />
+          <span>说明</span>
+        </button>
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-1.5">
-        <span className="kpi-value text-[24px] leading-[32px] font-semibold text-[var(--text-primary)]">
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        <span className="kpi-value tabular-nums min-w-0 truncate text-[26px] leading-[30px] font-bold text-[var(--text-primary)]">
           {display.mainValue}
         </span>
         {display.unit ? (
-          <span className="text-[13px] leading-[18px] text-[var(--text-muted)]">
+          <span className="shrink-0 text-[12px] leading-[16px] text-[var(--text-muted)]">
             {display.unit}
           </span>
         ) : null}
       </div>
 
-      <dl className="grid gap-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-        <div className="flex flex-wrap gap-x-1.5">
-          <dt>样本门槛</dt>
-          <dd className="tabular-nums text-[var(--text-secondary)]">
-            {display.sampleText}
-          </dd>
-        </div>
-        <div className="flex flex-wrap gap-x-1.5">
-          <dt>采样层</dt>
-          <dd className="text-[var(--text-secondary)]">
-            {display.samplingLayerLabel}
-          </dd>
-          <span aria-hidden="true">·</span>
-          <dt>观测窗口</dt>
-          <dd className="text-[var(--text-secondary)]">{display.windowText}</dd>
-        </div>
-        <div className="flex flex-wrap gap-x-1.5">
-          <dt>目标口径</dt>
-          <dd className="text-[var(--text-secondary)]">{display.targetText}</dd>
-        </div>
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          <dt>新鲜度</dt>
-          <dd className="text-[var(--text-secondary)]">
-            {display.observedAtText}
-          </dd>
-          {display.staleLabel ? (
-            <StatusBadge variant="warning">{display.staleLabel}</StatusBadge>
+      {props.hintHref ? (
+        <Link
+          href={props.hintHref}
+          className="block truncate text-[12px] leading-[16px] text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--brand-primary)]"
+        >
+          {hintText}
+        </Link>
+      ) : (
+        <p className="m-0 truncate text-[12px] leading-[16px] text-[var(--text-muted)]">
+          {hintText}
+        </p>
+      )}
+
+      {isOpen ? (
+        <div
+          id={popoverId}
+          role="tooltip"
+          className="absolute right-0 top-full z-20 mt-1.5 w-56 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-2.5 text-[12px] leading-[18px] text-[var(--text-secondary)] shadow-[var(--shadow-panel)]"
+        >
+          <p className="m-0">{explanationText}</p>
+          {supplementalExplanationText ? (
+            <p className="mt-1.5 border-t border-[var(--border-hairline)] pt-1.5 text-[var(--text-muted)]">
+              {supplementalExplanationText}
+            </p>
           ) : null}
         </div>
-        {display.basisText ? (
-          <div className="flex flex-wrap gap-x-1.5">
-            <dt>口径说明</dt>
-            <dd className="text-[var(--text-secondary)]">{display.basisText}</dd>
-          </div>
-        ) : null}
-      </dl>
+      ) : null}
     </div>
   );
 }
@@ -103,16 +143,12 @@ export function InlineMetricSummary(props: InlineMetricSummaryProps) {
       <section
         aria-label={ariaLabel}
         className={cn(
-          "flex flex-wrap gap-px overflow-hidden rounded-[8px] border border-[var(--border-hairline)] bg-[var(--border-hairline)]",
+          "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4",
           className,
         )}
       >
         {items.map((item, index) => (
-          <MetricTile
-            key={`${item.label}-${index}`}
-            {...item}
-            className={cn("border-0", item.className)}
-          />
+          <MetricTile key={`${item.label}-${index}`} {...item} />
         ))}
       </section>
     );

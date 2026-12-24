@@ -469,3 +469,51 @@ test("DT-5 and A6: 25 core color tokens exist and five state hues stay >= 15deg 
   assert.match(css, /:focus-visible\s*\{[\s\S]*outline-offset:\s*2px/);
   assert.match(css, /font-variant-numeric:\s*tabular-nums/);
 });
+
+test("Wave UX-1 + UX-3: src/app and src/components contain no linear or radial gradients", () => {
+  const files = [
+    ...walkFiles(APP_DIR, [".ts", ".tsx"]),
+    ...walkFiles(path.join(SRC_DIR, "components"), [".ts", ".tsx"]),
+  ];
+  assert.ok(files.length >= 30, "Expected full-site app/component source files to scan");
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    assert.equal(
+      /linear-gradient|radial-gradient/i.test(source),
+      false,
+      `Gradient found in ${file}`,
+    );
+  }
+});
+
+test("Wave UX-1 + UX-3: src/app and src/components avoid opacity-based disabled styling", () => {
+  const files = [
+    ...walkFiles(APP_DIR, [".ts", ".tsx"]),
+    ...walkFiles(path.join(SRC_DIR, "components"), [".ts", ".tsx"]),
+  ];
+  assert.ok(files.length >= 30, "Expected full-site app/component source files to scan");
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    assert.equal(
+      /disabled:opacity-|opacity-(?:50|60|70|80)\b/.test(source),
+      false,
+      `Opacity-based disabled styling found in ${file}`,
+    );
+  }
+});
+
+test("Wave UX-3: src/app and src/components use design tokens instead of raw hex colors", () => {
+  const files = [
+    ...walkFiles(APP_DIR, [".ts", ".tsx"]),
+    ...walkFiles(path.join(SRC_DIR, "components"), [".ts", ".tsx"]),
+  ];
+  const rawHexPattern = /#[0-9a-fA-F]{3,8}\b/;
+  for (const file of files) {
+    const source = stripCodeComments(readFileSync(file, "utf8"));
+    assert.equal(
+      rawHexPattern.test(source),
+      false,
+      `Raw hex color found in ${file}`,
+    );
+  }
+});

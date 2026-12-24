@@ -297,6 +297,8 @@ export type ViralMechanismCluster = Readonly<{
   related_motifs?: ReadonlyArray<ViralRelatedMotif | string> | null;
   is_high_replicable_low_saturation?: boolean;
   is_seasonal_skewed?: boolean;
+  difficulty_label?: string;
+  recommendation_label?: string;
   status_label?: string;
   summary?: string;
 }>;
@@ -847,6 +849,14 @@ export type TrendWorkbenchOverviewMetrics = Readonly<{
   draft_total?: number;
   locked_draft_count?: number;
   voc_g7_blocked?: boolean;
+  /** 词库词条总数（用于实时数据覆盖率） */
+  topic_radar_total_count?: number;
+  /** 已完成实网采集刷新的词条数 */
+  topic_radar_live_count?: number;
+  /** 当前生效的实网采集供应方标识 */
+  active_topic_provider?: string;
+  /** 当前网络模式（离线 / 受限实网等） */
+  network_mode?: string;
 }>;
 
 export type TrendWorkbenchDecisionQueue = Readonly<{

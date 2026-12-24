@@ -13,14 +13,14 @@ export default function NotFound() {
       </p>
       <h1>页面不存在</h1>
       <p className="text-[14px] leading-[22px] text-[var(--text-secondary)]">
-        该路由不存在或尚未开放。可返回今日起势继续查看证据边界清楚的趋势数据。
+        该页面不存在或尚未开放，可返回今日待办继续查看当前工作区内容。
       </p>
       <Link
         href="/overview"
         className="mt-2 inline-flex min-h-[36px] items-center gap-2 rounded-[6px] bg-[var(--brand-primary)] px-3 py-1.5 text-[13px] leading-[18px] font-medium text-[var(--text-inverse)] hover:bg-[var(--brand-hover)]"
       >
         <Icon icon={Telescope} size={16} />
-        返回今日起势
+        返回今日待办
       </Link>
     </main>
   );

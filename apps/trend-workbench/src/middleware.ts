@@ -37,7 +37,7 @@ function clearAuthCookies(response: NextResponse, secure: boolean): void {
 const HARD_NOT_FOUND_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><title>404 页面不存在</title></head>
-<body><main id="main"><p>404</p><h1>页面不存在</h1><p>该路由不存在或尚未开放。可返回今日起势继续查看趋势数据。</p><a href="/overview">返回今日起势</a></main></body>
+<body><main id="main"><p>404</p><h1>页面不存在</h1><p>该页面不存在或尚未开放，可返回今日待办继续查看当前工作区内容。</p><a href="/overview">返回今日待办</a></main></body>
 </html>`;
 
 export async function middleware(request: NextRequest) {

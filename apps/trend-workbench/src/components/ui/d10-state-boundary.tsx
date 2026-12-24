@@ -159,7 +159,8 @@ export function D10StateBoundary({
             sampleFormatted !== null ||
             minNFormatted !== null ? (
               <p className="mt-2 text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                当前样本量 n={sampleFormatted ?? "未测"} / min_n={minNFormatted ?? "未测"}
+                当前样本 {sampleFormatted ?? "未测"} 条
+                {minNFormatted !== null ? ` · 统计门槛：${minNFormatted} 条` : ""}
                 {reason ? ` · 原因：${reason}` : ""}
               </p>
             ) : null}

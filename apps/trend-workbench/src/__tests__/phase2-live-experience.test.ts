@@ -33,7 +33,7 @@ import {
 const SRC_DIR = fileURLToPath(new URL("../", import.meta.url));
 const EM_DASH = String.fromCodePoint(0x2014);
 
-test("Phase 2 data origin labels, badges and URL filter parsing stay compatible", () => {
+test("Phase 2 data origin labels, badges and URL filter parsing stay plain-language compatible", () => {
   assert.deepEqual(Object.keys(DATA_ORIGIN_LABELS), [
     "offline_fixture",
     "live_hybrid",
@@ -41,13 +41,23 @@ test("Phase 2 data origin labels, badges and URL filter parsing stay compatible"
     "live_monid",
     "manual_import",
   ]);
-  assert.equal(formatDataOrigin("offline_fixture"), "离线种子");
-  assert.equal(formatDataOrigin("live_hybrid"), "实网 · 混合校验");
-  assert.equal(formatDataOrigin("live_tikhub"), "实网 · TikHub");
-  assert.equal(formatDataOrigin("live_monid"), "实网 · Monid");
-  assert.equal(formatDataOrigin("manual_import"), "手工沉淀");
-  assert.equal(formatDataOrigin(null), "离线种子");
+  assert.equal(formatDataOrigin("offline_fixture"), "系统示例");
+  assert.equal(formatDataOrigin("live_hybrid"), "实时采集");
+  assert.equal(formatDataOrigin("live_tikhub"), "实时采集");
+  assert.equal(formatDataOrigin("live_monid"), "实时采集");
+  assert.equal(formatDataOrigin("manual_import"), "手工导入");
+  assert.equal(formatDataOrigin(null), "系统示例");
   assert.equal(formatDataOrigin("custom_origin"), "custom_origin");
+
+  for (const label of Object.values(DATA_ORIGIN_LABELS)) {
+    for (const forbidden of ["离线", "实网", "夹具", "TikHub", "Monid"]) {
+      assert.equal(
+        label.includes(forbidden),
+        false,
+        `Data origin label must stay plain-language, found "${forbidden}" in "${label}"`,
+      );
+    }
+  }
 
   assert.equal(resolveDataOrigin({ data_origin: "live_hybrid" }), "live_hybrid");
   assert.equal(resolveDataOrigin({ data_origin: null }), "offline_fixture");
@@ -59,13 +69,32 @@ test("Phase 2 data origin labels, badges and URL filter parsing stay compatible"
   assert.equal(dataOriginBadgeVariant("offline_fixture"), "info");
   assert.equal(dataOriginBadgeVariant("manual_import"), "neutral");
 
-  assert.equal(DATA_ORIGIN_FILTER_OPTIONS.length, 5);
+  assert.equal(DATA_ORIGIN_FILTER_OPTIONS.length, 4);
+  assert.deepEqual(DATA_ORIGIN_FILTER_OPTIONS, [
+    { value: "", label: "全部" },
+    { value: "live", label: "实时数据" },
+    { value: "offline_fixture", label: "示例数据" },
+    { value: "manual_import", label: "手工导入" },
+  ]);
 
   const parsed = extractInitialFiltersFromSearch(
     "?data_origin=live_hybrid&platform=instagram",
   );
   assert.equal(parsed.filters.data_origin, "live_hybrid");
   assert.equal(parsed.filters.platform, "instagram");
+
+  const liveBucket = extractInitialFiltersFromSearch("?data_origin=live");
+  assert.equal(liveBucket.filters.data_origin, "live");
+
+  const offlineBucket = extractInitialFiltersFromSearch(
+    "?data_origin=offline_fixture",
+  );
+  assert.equal(offlineBucket.filters.data_origin, "offline_fixture");
+
+  const manualBucket = extractInitialFiltersFromSearch(
+    "?data_origin=manual_import",
+  );
+  assert.equal(manualBucket.filters.data_origin, "manual_import");
 
   const invalid = extractInitialFiltersFromSearch("?data_origin=bogus");
   assert.equal(invalid.filters.data_origin, undefined);
@@ -286,21 +315,59 @@ test("structured 429 daily_quota_reached maps to D10 quota_reached", () => {
   assert.equal(mapApiErrorToD10State(plain), "error");
 });
 
-test("Phase 2 UI source wires live engines, provenance drawer and Exa native expand", () => {
+test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, profiles, watchlist and Exa hooks", () => {
   const read = (...segments: string[]): string =>
     readFileSync(path.join(SRC_DIR, ...segments), "utf8");
 
   const sourcesComponent = read("components", "sources", "sources-workbench.tsx");
-  assert.ok(sourcesComponent.includes("实网三引擎配额账本与余额监控"));
-  assert.ok(sourcesComponent.includes("刷新上游余额探针"));
-  assert.ok(sourcesComponent.includes("今日调用:"));
-  assert.ok(sourcesComponent.includes("单次限价 / 日预算上限"));
+  assert.ok(sourcesComponent.includes("数据连接与今日额度"));
+  assert.ok(sourcesComponent.includes("三平台实时数据"));
+  assert.ok(sourcesComponent.includes("欧洲母语社区拓词"));
+  assert.ok(sourcesComponent.includes("Instagram 总量与备用通道"));
+  assert.ok(sourcesComponent.includes("今日已用次数 / 每日上限"));
+  assert.ok(sourcesComponent.includes("账户剩余可用余额"));
+  assert.ok(sourcesComponent.includes("刷新余额"));
   assert.ok(sourcesComponent.includes("tabular-nums"));
   assert.ok(sourcesComponent.includes("formatQuotaUsage"));
   assert.ok(sourcesComponent.includes("probeSourceBalances"));
   assert.ok(sourcesComponent.includes("live-engine-card-"));
   assert.ok(sourcesComponent.includes("D10StateBoundary"));
   assert.ok(sourcesComponent.includes("mapApiErrorToD10State"));
+  assert.ok(sourcesComponent.includes("Hashtag 词库"));
+  assert.ok(sourcesComponent.includes("实时采集已开启"));
+  assert.ok(sourcesComponent.includes("示例数据模式"));
+  assert.ok(sourcesComponent.includes("用户痛点参考"));
+  assert.ok(sourcesComponent.includes("热门视频参考"));
+  assert.ok(sourcesComponent.includes("历史样本库"));
+  assert.ok(sourcesComponent.includes("展开高级系统组件诊断（仅供研发运维排查）"));
+  assert.ok(sourcesComponent.includes("AdvancedDiagnostics"));
+  assert.equal(
+    /<details\b[^>]*\bopen(?=\s|=|>)/.test(sourcesComponent),
+    false,
+    "Advanced diagnostics details must be collapsed by default",
+  );
+  for (const forbidden of [
+    "实网三引擎配额账本与余额监控",
+    "刷新上游余额探针",
+    "今日调用:",
+    "OFFLINE_COLLECTORS",
+    "runtime_gate",
+    "decision_contract",
+  ]) {
+    assert.equal(
+      sourcesComponent.includes(forbidden),
+      false,
+      `Legacy engineering jargon must leave default sources screen: ${forbidden}`,
+    );
+  }
+  const advancedDiagnostics = read(
+    "components",
+    "sources",
+    "advanced-diagnostics.tsx",
+  );
+  assert.ok(advancedDiagnostics.includes("AdvancedDiagnostics"));
+  assert.ok(advancedDiagnostics.includes("decision_contract"));
+  assert.ok(advancedDiagnostics.includes("runtime_gate"));
 
   const trendApi = read("lib", "api", "trend-workbench.ts");
   assert.ok(trendApi.includes("/api/trend-workbench/sources/probe-balances"));
@@ -316,36 +383,95 @@ test("Phase 2 UI source wires live engines, provenance drawer and Exa native exp
   assert.ok(topicApi.includes("sample_posts"));
 
   const drawer = read("components", "topic-radar", "hashtag-drawer.tsx");
-  assert.ok(drawer.includes("统计口径溯源说明"));
-  assert.ok(drawer.includes("实网热门样本与共现标签"));
-  assert.ok(drawer.includes("未采集实网样本（点击单条立即刷新获取）"));
+  assert.ok(drawer.includes("核心话题量"));
+  assert.ok(drawer.includes("近期热门原帖样本（Top 5）"));
+  assert.ok(drawer.includes("暂未采集热门原帖，点击立即刷新获取"));
   assert.ok(drawer.includes("sanitizeSamplePosts"));
   assert.ok(drawer.includes("sanitizeDisplayText"));
   assert.ok(drawer.includes("数据来源："));
+  assert.ok(drawer.includes("D10StateBoundary"));
 
   const topicPage = read("app", "(workbench)", "topic-radar", "page.tsx");
+  assert.ok(topicPage.includes('title="Hashtag 词库"'));
+  assert.ok(topicPage.includes("导入 Excel"));
+  assert.ok(topicPage.includes("导出标准 Excel"));
+  assert.ok(topicPage.includes("添加 / 挖掘标签"));
+  assert.ok(topicPage.includes("手动批量添加标签"));
+  assert.ok(topicPage.includes("从产品档案挖掘"));
+  assert.ok(topicPage.includes("全部词库"));
+  assert.ok(topicPage.includes("覆盖缺口与平台分布"));
+  assert.ok(topicPage.includes("待筛选候选词"));
+  assert.ok(topicPage.includes("复制当前筛选 Hashtag"));
+  assert.ok(topicPage.includes("精简 8 列"));
+  assert.ok(topicPage.includes("完整 15 列"));
+  assert.ok(topicPage.includes("中文含义"));
+  assert.ok(topicPage.includes("国家 · 平台"));
+  assert.ok(topicPage.includes("使用优先级"));
+  assert.ok(topicPage.includes("适用渠道"));
   assert.ok(topicPage.includes('label="数据来源"'));
   assert.ok(topicPage.includes("DATA_ORIGIN_FILTER_OPTIONS"));
   assert.ok(topicPage.includes("dataOriginBadgeVariant"));
-  assert.ok(topicPage.includes("updateFilter(\"data_origin\""));
+  assert.ok(topicPage.includes("formatDataOrigin"));
+  assert.ok(topicPage.includes("resolveDataOrigin"));
+  assert.ok(topicPage.includes('updateFilter("data_origin"'));
+  assert.ok(topicPage.includes("InlineMetricSummary"));
+  assert.ok(topicPage.includes("HorizontalTabs"));
+  assert.ok(topicPage.includes("PageHeader"));
 
   const watchlistPage = read("app", "(workbench)", "watchlist", "page.tsx");
+  assert.ok(watchlistPage.includes("定时更新管理"));
   assert.ok(watchlistPage.includes("dataOriginBadgeVariant"));
   assert.ok(watchlistPage.includes("resolveDataOrigin"));
+  assert.ok(watchlistPage.includes("手工维护（不支持自动抓取）"));
+  assert.ok(watchlistPage.includes("当前话题量"));
+  assert.ok(watchlistPage.includes("上次更新时间"));
+  assert.ok(watchlistPage.includes("自动更新状态"));
 
   const candidatePool = read("components", "topic-radar", "candidate-pool.tsx");
   assert.ok(candidatePool.includes("dataOriginBadgeVariant"));
+  assert.ok(candidatePool.includes("formatDataOrigin"));
+
+  const profilesPage = read("app", "(workbench)", "profiles", "page.tsx");
+  for (const label of [
+    "产品档案",
+    "人群",
+    "产品品类",
+    "用户痛点",
+    "使用场景",
+    "核心卖点",
+    "检索三平台热门标签",
+    "Exa 母语社区拓词",
+  ]) {
+    assert.ok(profilesPage.includes(label), `Expected profiles label: ${label}`);
+  }
 
   for (const file of [
-    read("app", "(workbench)", "profiles", "page.tsx"),
+    profilesPage,
     read("components", "topic-radar", "explore-modal.tsx"),
   ]) {
-    assert.ok(file.includes("Exa 母语语境语义拓词"));
-    assert.ok(file.includes("当前离线模式未启用实网语义拓词"));
+    assert.ok(file.includes("Exa 母语社区拓词"));
+    assert.ok(file.includes("示例数据模式"));
+    assert.ok(file.includes("母语社区拓词"));
     assert.ok(file.includes("expandTopicRadarProfileWithExa"));
     assert.ok(file.includes("sanitizeExaCandidates"));
     assert.ok(file.includes("sanitizeExaEvidence"));
     assert.ok(file.includes("D10StateBoundary"));
-    assert.ok(file.includes("一键送入话题雷达采集"));
+    assert.ok(file.includes("一键送入词库采集"));
+    assert.equal(file.includes("话题雷达"), false);
+    assert.equal(file.includes("Exa 母语语境语义拓词"), false);
+    assert.equal(file.includes("当前离线模式未启用实网语义拓词"), false);
   }
+
+  const importExportModals = read(
+    "components",
+    "topic-radar",
+    "import-export-modals.tsx",
+  );
+  assert.ok(importExportModals.includes("保留法语/德语重音符号"));
+  const keywordBatchModal = read(
+    "components",
+    "topic-radar",
+    "keyword-batch-modal.tsx",
+  );
+  assert.ok(keywordBatchModal.includes("开启每日定时更新"));
 });

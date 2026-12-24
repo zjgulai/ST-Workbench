@@ -20,7 +20,6 @@ import {
   metaOptionList,
   parseHashtagInput,
   platformDisplay,
-  toPlatformShortCode,
 } from "@/lib/topic-radar";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Button } from "@/components/ui/button";
@@ -30,10 +29,10 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Icon } from "@/components/ui/icon";
 
 const PLATFORM_CHOICES = [
-  { value: "instagram", label: "IG · Instagram（自动采集帖子量）" },
-  { value: "youtube", label: "YT · YouTube（自动采集浏览量）" },
-  { value: "tiktok", label: "TT · TikTok（自动采集浏览量）" },
-  { value: "facebook", label: "FB · Facebook（手工沉淀，不走爬虫）" },
+  { value: "instagram", label: "Instagram（自动采集帖子量）" },
+  { value: "youtube", label: "YouTube（自动采集浏览量）" },
+  { value: "tiktok", label: "TikTok（自动采集浏览量）" },
+  { value: "facebook", label: "Facebook（仅手工维护）" },
 ];
 
 const STATUS_CHOICES = [
@@ -148,7 +147,7 @@ export function KeywordBatchModal({
   function handleSubmit(): void {
     setLocalError(null);
     if (parsedHashtags.length === 0) {
-      setLocalError("请至少输入一条原生语言关键词或 Hashtag（如 #StillenMama）");
+      setLocalError("请至少输入一条当地语言关键词或 Hashtag（如 #StillenMama）");
       return;
     }
     if (platforms.length === 0) {
@@ -180,8 +179,8 @@ export function KeywordBatchModal({
     <OverlayPanel
       open={open}
       onClose={onClose}
-      title="批量录入原生语言关键词"
-      description="不做中文机翻，直接录入欧洲各市场原生语言关键词或 Hashtag；IG / YT / TT 提交后自动采集，FB 沉淀为手工维护记录。"
+      title="手动批量添加标签"
+      description="直接录入欧洲各市场的本地语言关键词或 Hashtag；Instagram、YouTube、TikTok 提交后自动采集，Facebook 仅作为手工记录保存。"
       widthClassName="max-w-[900px]"
       footer={
         <>
@@ -199,41 +198,44 @@ export function KeywordBatchModal({
               ? "正在提交与采集"
               : hasAutoPlatform
                 ? "提交并自动采集"
-                : "提交沉淀 FB 手工词条"}
+                : "提交并保存 Facebook 手工词条"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
         <TextareaField
-          label="原生关键词 / Hashtag（每行或逗号分隔）"
+          label="当地语言关键词 / Hashtag（每行或逗号分隔）"
           value={keywordsRaw}
           onChange={(event) => setKeywordsRaw(event.target.value)}
           placeholder={"#StillenMama\n#Milchpumpe\n#KarmieniePiersią"}
-          hint={`已识别 ${parsedHashtags.length} 条去重 Hashtag；保留 ä ö ü ß 与波兰语 ł ą ę ś ć ó ż ź 等原生字符。`}
+          hint={`已识别 ${parsedHashtags.length} 条去重 Hashtag；保留德语、法语、波兰语等本地语言的重音符号。`}
         />
         {parsedHashtags.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             {parsedHashtags.slice(0, 16).map((hashtag) => (
-              <StatusBadge key={hashtag} variant="info">
+              <span
+                key={hashtag}
+                className="rounded-[4px] bg-[var(--info-bg)] px-2 py-1 font-mono text-[12px] leading-[18px] text-[var(--info-fg)]"
+              >
                 {formatHashtag(hashtag)}
-              </StatusBadge>
+              </span>
             ))}
             {parsedHashtags.length > 16 ? (
-              <StatusBadge variant="neutral">
+              <span className="rounded-[4px] bg-[var(--surface-secondary)] px-2 py-1 text-[12px] leading-[18px] text-[var(--text-muted)] tabular-nums">
                 另有 {parsedHashtags.length - 16} 条
-              </StatusBadge>
+              </span>
             ) : null}
           </div>
         ) : null}
 
-        <section className="grid gap-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 sm:grid-cols-2">
+        <section className="grid gap-3 sm:grid-cols-2">
           <SelectField
             label="目标国家"
             value={countryCode}
             onChange={setCountryCode}
             options={countryOptions}
-            hint={`自动映射语种 locale：${derivedLocale}`}
+            hint={`自动匹配语言：${derivedLocale}`}
           />
           <SelectField
             label="品类线"
@@ -260,26 +262,27 @@ export function KeywordBatchModal({
               ))}
             </div>
             <p className="mt-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              自动口径：IG 帖子量 / YT 与 TT 浏览量；FB 不走自动爬虫，强制关闭自动更新。
+              统计方式：Instagram 记录帖子量，YouTube 与 TikTok
+              记录浏览量；Facebook 仅手工维护，不参与自动更新。
             </p>
           </div>
         </section>
 
         <section className="grid gap-3 sm:grid-cols-2">
           <SelectField
-            label="标签类型（列 8）"
+            label="标签类型"
             value={tagType}
             onChange={setTagType}
             options={tagTypeOptions}
           />
           <SelectField
-            label="使用优先级（列 12）"
+            label="使用优先级"
             value={usagePriority}
             onChange={setUsagePriority}
             options={priorityOptions}
           />
           <SelectField
-            label="品牌/品类相关性（列 11）"
+            label="品牌/品类相关性"
             value={relevanceLevel}
             onChange={setRelevanceLevel}
             options={relevanceOptions}
@@ -291,19 +294,19 @@ export function KeywordBatchModal({
             options={STATUS_CHOICES}
           />
           <InputField
-            label="标签含义（列 2，可选）"
+            label="标签含义（可选）"
             value={meaningZh}
             placeholder="未标注"
             onChange={(event) => setMeaningZh(event.target.value)}
           />
           <InputField
-            label="负责人（列 15，可选）"
+            label="负责人（可选）"
             value={ownerName}
             placeholder="未指派"
             onChange={(event) => setOwnerName(event.target.value)}
           />
           <InputField
-            label="Top N 保留上限"
+            label="每个关键词保留上限"
             type="number"
             min={1}
             max={200}
@@ -312,14 +315,14 @@ export function KeywordBatchModal({
           />
           <div className="flex flex-col justify-end gap-1.5">
             <CheckboxChip
-              label="开启每日自动更新（24h 周期，FB 自动关闭）"
+              label="开启每日定时更新"
               checked={autoUpdateEnabled}
               onChange={setAutoUpdateEnabled}
               disabled={!hasAutoPlatform}
             />
             {hasFacebook ? (
               <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                FB 记录仅作为手工存量沉淀，不进入自动调度。
+                Facebook 词条仅作为手工记录保存，不参与每日定时更新。
               </p>
             ) : null}
           </div>
@@ -327,7 +330,7 @@ export function KeywordBatchModal({
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            适用品类（列 9，多选）
+            适用品类（可多选）
           </p>
           <div className="flex flex-wrap gap-1.5">
             {categoryOptions.map((option) => (
@@ -347,7 +350,7 @@ export function KeywordBatchModal({
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            目标人群（列 10，多选）
+            目标人群（可多选）
           </p>
           <div className="flex flex-wrap gap-1.5">
             {audienceOptions.map((option) => (
@@ -367,7 +370,7 @@ export function KeywordBatchModal({
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            适用营销渠道（列 13，多选）
+            适用营销渠道（可多选）
           </p>
           <div className="flex flex-wrap gap-1.5">
             {channelOptions.map((option) => (
@@ -388,7 +391,7 @@ export function KeywordBatchModal({
         {localError ? (
           <p
             role="alert"
-            className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
           >
             {localError}
           </p>
@@ -396,7 +399,7 @@ export function KeywordBatchModal({
         {errorText ? (
           <p
             role="alert"
-            className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
           >
             {errorText}
           </p>
@@ -404,18 +407,21 @@ export function KeywordBatchModal({
         {feedback ? (
           <p
             role="status"
-            className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+            className="rounded-[6px] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
           >
             {feedback}
           </p>
         ) : null}
         {result ? (
-          <section className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]">
-            <p className="font-medium text-[var(--text-primary)]">
-              提交结果：采集运行 {result.runs.length} 次 · 新增 {result.items_created} 条 · 更新 {result.items_updated} 条 · 合并去重 {result.items_merged} 条 · 跳过 {result.items_skipped} 条 · Top N 归档 {result.retention_archived} 条
+          <section className="rounded-[6px] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]">
+            <p className="tabular-nums font-medium text-[var(--text-primary)]">
+              提交结果：采集 {result.runs.length} 次 · 新增{" "}
+              {result.items_created} 条 · 更新 {result.items_updated} 条 ·
+              合并去重 {result.items_merged} 条 · 跳过 {result.items_skipped}{" "}
+              条 · 超出上限归档 {result.retention_archived} 条
             </p>
             {result.runs.length > 0 ? (
-              <ul className="mt-2 flex flex-col gap-1">
+              <ul className="mt-2 flex flex-col gap-1.5">
                 {result.runs.map((run) => (
                   <li
                     key={`${run.task_run_id}-${run.platform}`}
@@ -443,7 +449,7 @@ export function KeywordBatchModal({
               </ul>
             ) : (
               <p className="mt-1 text-[var(--text-muted)]">
-                本次仅沉淀手工维护记录（Facebook 不走自动采集）。
+                本次仅保存手工维护记录（Facebook 不支持自动采集）。
               </p>
             )}
           </section>

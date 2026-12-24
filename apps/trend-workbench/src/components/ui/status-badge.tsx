@@ -39,7 +39,7 @@ export function StatusBadge({
     <span
       title={title}
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9999px] border px-2.5 py-0.5 text-[12px] leading-[18px] font-medium",
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-[9999px] border px-2.5 py-1 text-[12px] leading-[18px] font-medium",
         variant === "numeric" && "tabular-nums",
         VARIANT_CLASSES[variant],
         className,

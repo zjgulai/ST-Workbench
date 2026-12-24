@@ -46,13 +46,19 @@ import {
   selectHashtagPackageItems,
   toPlatformShortCode,
 } from "../lib/topic-radar.ts";
-import { resolveMetricTileDisplay } from "../lib/metric-display.ts";
+import {
+  resolveMetricExplanationText,
+  resolveMetricHint,
+  resolveMetricTileDisplay,
+} from "../lib/metric-display.ts";
 import {
   buildChannelMatrix,
   describeCaliberGroup,
   diagnoseChannel,
   getMatrixCellBadge,
+  getMatrixCellTone,
   sortCaliberGroups,
+  summarizeAnalyticsBoundary,
 } from "../lib/topic-radar-analytics.ts";
 import type {
   AnalyticsSummary,
@@ -111,6 +117,7 @@ function makeItem(overrides: Partial<TopicRadarItem> = {}): TopicRadarItem {
     usage_priority: "P0必须使用",
     marketing_channels: ["红人营销", "UGC"],
     owner_name: "林岚",
+    data_origin: "offline_fixture",
     previous_primary_volume: 10000,
     freshness_status: "fresh",
     stale_hours: 2,
@@ -388,12 +395,40 @@ test("hashtag package excludes unadvised items, ranks priority/relevance/heat an
   );
 });
 
-test("In one metric tiles stay honest offline and compute live growth when live", () => {
+test("Topic radar 4 KPI tiles use plain language, live data counts and honest A2 empty states", () => {
   const items = [
-    makeItem({ id: "1", usage_priority: "P0必须使用", auto_update_enabled: true, primary_volume: 1200, previous_primary_volume: 1000 }),
-    makeItem({ id: "2", usage_priority: "P1重点推荐", auto_update_enabled: true, primary_volume: 800, previous_primary_volume: 700 }),
-    makeItem({ id: "3", usage_priority: "P2灵活选用", auto_update_enabled: false, primary_volume: 300, previous_primary_volume: 300 }),
-    makeItem({ id: "4", platform: "facebook", usage_priority: "P0必须使用", auto_update_enabled: false, primary_volume: 500, previous_primary_volume: 500 }),
+    makeItem({
+      id: "1",
+      usage_priority: "P0必须使用",
+      auto_update_enabled: true,
+      primary_volume: 1200,
+      previous_primary_volume: 1000,
+      data_origin: "live_tikhub",
+    }),
+    makeItem({
+      id: "2",
+      usage_priority: "P1重点推荐",
+      auto_update_enabled: true,
+      primary_volume: 800,
+      previous_primary_volume: 700,
+      data_origin: "offline_fixture",
+    }),
+    makeItem({
+      id: "3",
+      usage_priority: "P2灵活选用",
+      auto_update_enabled: false,
+      primary_volume: 300,
+      previous_primary_volume: 300,
+      data_origin: "manual_import",
+    }),
+    makeItem({
+      id: "4",
+      platform: "facebook",
+      usage_priority: "P0必须使用",
+      auto_update_enabled: false,
+      primary_volume: 500,
+      previous_primary_volume: 500,
+    }),
   ];
   const analytics = {
     total: 4,
@@ -404,6 +439,8 @@ test("In one metric tiles stay honest offline and compute live growth when live"
       min_n: 3,
       core_no_gap_cells: 12,
       core_total_cells: 48,
+      covered_cells: 12,
+      gap_cells: 36,
     },
     tag_type_priority_matrix: {
       column_totals: {
@@ -416,32 +453,78 @@ test("In one metric tiles stay honest offline and compute live growth when live"
     },
   } as unknown as AnalyticsSummary;
 
-  const offlineTiles = buildTopicRadarMetricTiles({
+  const tiles = buildTopicRadarMetricTiles({
     workspaceItems: items,
     analytics,
     networkMode: "offline",
     minN: 3,
+    candidateCount: 5,
   });
-  assert.equal(offlineTiles.length, 4);
-  assert.equal(offlineTiles[0]?.label, "P0/P1 核心可用词占比");
-  assert.equal(offlineTiles[0]?.numerator, 3);
-  assert.equal(offlineTiles[0]?.denominator, 4);
-  assert.equal(offlineTiles[2]?.numerator, 2);
-  assert.equal(offlineTiles[2]?.denominator, 3);
-  assert.equal(offlineTiles[3]?.label, LIVE_CROSS_PERIOD_METRIC_LABEL);
-  assert.equal(offlineTiles[3]?.status, "unevaluated");
-  const offlineGrowth = resolveMetricTileDisplay(offlineTiles[3]!);
-  assert.equal(offlineGrowth.mainValue, "未测");
+  assert.equal(tiles.length, 4);
+  assert.deepEqual(
+    tiles.map((tile) => tile.label),
+    [
+      "P0/P1 核心可用词",
+      "实时数据已更新",
+      "6 国×品类已覆盖网格",
+      "待筛选新候选词",
+    ],
+  );
+  assert.equal(LIVE_CROSS_PERIOD_METRIC_LABEL, "跨周期话题量增速");
+  assert.equal(tiles[0]?.numerator, 3);
+  assert.equal(tiles[0]?.denominator, 4);
+  assert.equal(tiles[1]?.numerator, 1);
+  assert.equal(tiles[1]?.denominator, 4);
+  assert.equal(tiles[1]?.status, "live");
+  assert.equal(tiles[1]?.samplingLayer, "live");
+  assert.equal(tiles[2]?.numerator, 12);
+  assert.equal(tiles[2]?.denominator, 48);
+  assert.equal(tiles[3]?.value, 5);
+  assert.equal(tiles[3]?.unit, "条");
 
-  const liveTiles = buildTopicRadarMetricTiles({
-    workspaceItems: items,
-    analytics,
-    networkMode: "live",
+  for (const tile of tiles) {
+    const hint = resolveMetricHint(tile);
+    assert.ok(hint.length > 0 && hint.length <= 16, `Hint too long: ${hint}`);
+    const explanation = resolveMetricExplanationText(tile);
+    assert.ok(explanation.length > 0);
+    for (const forbidden of [
+      "/api/",
+      "min_n",
+      "offline_fixture",
+      "auto_update_enabled=",
+      "夹具",
+      "实网",
+      "stale_hours",
+      "freshness_status",
+      "next_scheduled_at",
+    ]) {
+      assert.equal(
+        hint.includes(forbidden),
+        false,
+        `Metric hint leaks jargon "${forbidden}": ${hint}`,
+      );
+      assert.equal(
+        explanation.includes(forbidden),
+        false,
+        `Metric explanation leaks jargon "${forbidden}": ${explanation}`,
+      );
+    }
+    const display = resolveMetricTileDisplay(tile);
+    assert.equal(display.mainValue.includes(EM_DASH), false);
+  }
+
+  const emptyTiles = buildTopicRadarMetricTiles({
+    workspaceItems: [],
+    analytics: null,
+    networkMode: "offline",
     minN: 3,
   });
-  assert.equal(liveTiles[3]?.status, "live");
-  const liveGrowth = resolveMetricTileDisplay(liveTiles[3]!);
-  assert.equal(liveGrowth.mainValue, "+12.0");
+  assert.equal(emptyTiles.length, 4);
+  for (const missingIndex of [2, 3]) {
+    const missingDisplay = resolveMetricTileDisplay(emptyTiles[missingIndex]!);
+    assert.equal(missingDisplay.mainValue, "未测");
+    assert.equal(missingDisplay.mainValue.includes(EM_DASH), false);
+  }
 });
 
 test("Profile, watchlist and analytics helper matrices enforce sample boundaries and ordering", () => {
@@ -485,9 +568,19 @@ test("Profile, watchlist and analytics helper matrices enforce sample boundaries
   ];
   const profileTiles = buildProfileMetricTiles({ profiles, themesCount: 12 });
   assert.equal(profileTiles.length, 4);
+  assert.deepEqual(
+    profileTiles.map((tile) => tile.label),
+    [
+      "工作区产品档案数",
+      "覆盖目标国家数",
+      "原生语种词素条目数",
+      "当前档案可探索主题数",
+    ],
+  );
   assert.equal(profileTiles[0]?.value, 2);
   assert.equal(profileTiles[1]?.numerator, 2);
   assert.equal(profileTiles[2]?.value, 8);
+  assert.equal(profileTiles[3]?.value, 12);
 
   const watchTiles = buildWatchlistMetricTiles({
     items: [
@@ -497,14 +590,71 @@ test("Profile, watchlist and analytics helper matrices enforce sample boundaries
     ],
   });
   assert.equal(watchTiles.length, 4);
+  assert.deepEqual(
+    watchTiles.map((tile) => tile.label),
+    [
+      "重点监测话题数",
+      "已启用自动更新条目数",
+      "已超新鲜度窗口条目数",
+      "P0/P1 核心可用词池",
+    ],
+  );
   assert.equal(watchTiles[0]?.numerator, 2);
   assert.equal(watchTiles[1]?.numerator, 2);
   assert.equal(watchTiles[1]?.denominator, 2);
   assert.equal(watchTiles[2]?.value, 1);
+  assert.equal(watchTiles[3]?.numerator, 3);
+  assert.equal(watchTiles[3]?.denominator, 3);
+
+  for (const tile of [...profileTiles, ...watchTiles]) {
+    const hint = resolveMetricHint(tile);
+    assert.ok(hint.length > 0 && hint.length <= 16, `Hint too long: ${hint}`);
+    const explanation = resolveMetricExplanationText(tile);
+    assert.ok(explanation.length > 0);
+    for (const forbidden of [
+      "/api/",
+      "min_n",
+      "auto_update_enabled",
+      "stale_hours",
+      "freshness_status",
+      "next_scheduled_at",
+      "offline_fixture",
+      "实网",
+      "夹具",
+    ]) {
+      assert.equal(
+        explanation.includes(forbidden),
+        false,
+        `Plain metric explanation leaks jargon "${forbidden}": ${explanation}`,
+      );
+    }
+  }
 
   assert.equal(getMatrixCellBadge("covered").label, "已覆盖");
   assert.equal(getMatrixCellBadge("thin").label, "样本不足");
-  assert.equal(getMatrixCellBadge("gap").label, "0 词缺口");
+  assert.equal(getMatrixCellBadge("gap").label, "缺词 · 去补充");
+  assert.equal(getMatrixCellBadge("mystery").label, "未测");
+  assert.equal(getMatrixCellTone("covered"), "success");
+  assert.equal(getMatrixCellTone("thin"), "warning");
+  assert.equal(getMatrixCellTone("gap"), "danger");
+  assert.equal(getMatrixCellTone("mystery"), "neutral");
+
+  const boundarySummary = {
+    total: 4,
+    country_category_matrix: {
+      covered_cells: 12,
+      gap_cells: 36,
+    },
+  } as unknown as AnalyticsSummary;
+  assert.equal(
+    summarizeAnalyticsBoundary(boundarySummary),
+    "全量词条 4 条 · 已覆盖 12 格 · 缺词 36 格",
+  );
+  assert.equal(summarizeAnalyticsBoundary(null), "尚待读取分析数据");
+  const boundaryText = summarizeAnalyticsBoundary(boundarySummary);
+  for (const forbidden of ["min_n", "离线夹具", "实网", "夹具"]) {
+    assert.equal(boundaryText.includes(forbidden), false);
+  }
 
   const coverage: ChannelCoverage = {
     dataset: "channel_coverage",

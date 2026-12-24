@@ -5,7 +5,7 @@
     uv run python -m data_intelligence_hub.scripts.seed_topic_radar --no-collect
 
 默认在 COLLECTION_NETWORK_MODE=offline 下也能完成采集：
-三个平台采集器按确定性离线夹具产出 RawRecord 并聚合为监测清单，
+三个平台采集器按确定性样例数据产出 RawRecord 并聚合为监测清单，
 同时沉淀覆盖欧洲 6 国 + Global 的 15 列标准底表（含 FB 手工维护边界与完整治理属性）。
 """
 
@@ -1118,8 +1118,8 @@ async def _ensure_project(session: AsyncSession, workspace: Workspace) -> Projec
         return project
     project = Project(
         workspace_id=workspace.id,
-        name="欧洲话题雷达",
-        description="Europe multilingual topic radar collections",
+        name="欧洲母婴选词档案",
+        description="Europe multilingual mother-and-baby keyword samples",
         domain="social",
         status="active",
         owner_id=workspace.owner_id,
@@ -1222,8 +1222,8 @@ DEMO_TREND_BRIEFS: tuple[dict[str, Any], ...] = (
         "applicable_categories": ["吸奶器"],
         "marketing_channels": ["红人营销", "UGC", "社媒广告"],
         "trend_signal_summary": (
-            "德国哺乳期话题 #Milchpumpe 与 #StillenMama 在离线话题夹具中热度靠前，"
-            "职场妈妈夜间哺乳时间紧、身体不适是核心痛点，配合真实实证机制 F8 切入。"
+            "德国哺乳期话题 #Milchpumpe 与 #StillenMama 在当前话题样本中热度靠前，"
+            "职场妈妈夜间哺乳时间紧、身体不适是核心痛点，适合通过真实使用过程切入。"
         ),
         "hook_three_seconds": (
             "职场妈妈夜里吸奶又慢又不舒服？前 3 秒用真实体感切入夜间哺乳痛点。"
@@ -1234,15 +1234,15 @@ DEMO_TREND_BRIEFS: tuple[dict[str, Any], ...] = (
         ),
         "compliance_redlines": [
             "独立隔离展示当地披露标签 Anzeige / Werbung",
-            "不引用 G7 阻断的情绪占比（g7_status=BLOCKED, metric_rows=0）",
+            "不引用未经验证的整体情绪占比或满意度百分比",
             "不宣称医疗疗效或预防疾病",
             "无自动发布，须人工复选锁稿",
         ],
         "recommended_format": "30 秒三段式口播（00-03s 钩子 / 03-20s 场景 / 20-30s 互动）",
-        "evidence_grade": "Pre-G7 离线夹具 + 受限快照（待人工拍板）",
+        "evidence_grade": "话题样本与评论摘录（待人工审核）",
         "counterevidence_note": (
-            "VOC run-20261029-v2 为 G7 阻断的受限快照且主题偏向孕产承托；"
-            "话题声量来自离线夹具，不能外推为全网真实热度。"
+            "评论样本的主题偏向孕产承托；"
+            "话题声量仅来自当前样本，不能外推为全网真实热度。"
         ),
         "status": "pending_approval",
         "create_draft": False,
@@ -1271,14 +1271,15 @@ DEMO_TREND_BRIEFS: tuple[dict[str, Any], ...] = (
         ),
         "compliance_redlines": [
             "独立隔离展示 Collaboration commerciale",
-            "不引用 G7 阻断情绪占比或虚构满意度",
+            "不引用未经验证的整体情绪占比或虚构满意度",
             "不替代医生诊断或临床建议",
             "无自动发布",
         ],
-        "recommended_format": "30 秒双身份对比口播（00-03s / 03-20s / 20-30s）",
-        "evidence_grade": "Pre-G7 离线夹具 + 受限快照（待人工签认）",
+        "recommended_format": "30 秒双账号对比口播（00-03s / 03-20s / 20-30s）",
+        "evidence_grade": "话题样本与评论摘录（待人工签认）",
         "counterevidence_note": (
-            "爆款机制样本为 2026-10 非随机本地快照且含万圣节偏态，VOC 定量情绪占比已被 G7 阻断。"
+            "内容样本采集于 2026 年 10 月，且含万圣节时段偏态；"
+            "评论样本不支持整体情绪占比结论。"
         ),
         "status": "converted_to_draft",
         "create_draft": True,
@@ -1308,14 +1309,15 @@ DEMO_TREND_BRIEFS: tuple[dict[str, Any], ...] = (
         ),
         "compliance_redlines": [
             "独立隔离展示 Publicidad",
-            "不引用 G7 阻断情绪占比或疗效宣称",
+            "不引用未经验证的整体情绪占比或疗效宣称",
             "不宣称预防或治疗任何疾病",
             "无自动发布",
         ],
         "recommended_format": "30 秒教程口播 + 场景特写（00-03s / 03-20s / 20-30s）",
-        "evidence_grade": "Pre-G7 离线夹具 + 受限快照（待人工签认）",
+        "evidence_grade": "话题样本与评论摘录（待人工签认）",
         "counterevidence_note": (
-            "VOC 样本来自跨平台受限快照，两条原声分属不同 frame，严禁跨 frame 合并计算比例。"
+            "评论样本来自不同平台的有限摘录，两条原声对应不同内容场景，"
+            "不应合并计算人群比例。"
         ),
         "status": "converted_to_draft",
         "create_draft": True,
@@ -1345,12 +1347,12 @@ DEMO_TREND_BRIEFS: tuple[dict[str, Any], ...] = (
         ),
         "compliance_redlines": [
             "独立隔离展示 Współpraca reklamowa",
-            "不引用 G7 阻断情绪占比或虚构比例",
+            "不引用未经验证的整体情绪占比或虚构比例",
             "须在成人看护下按说明书使用，不作医疗宣称",
             "无自动发布",
         ],
         "recommended_format": "30 秒实测对比口播（00-03s / 03-20s / 20-30s）",
-        "evidence_grade": "Pre-G7 离线夹具 + 受限快照（已演示锁稿）",
+        "evidence_grade": "话题样本与评论摘录（已演示锁稿）",
         "counterevidence_note": (
             "样例草稿用于演示人工复选锁稿状态；所有事实锚点仅来自波兰产品档案五维原生词素。"
         ),
@@ -1368,7 +1370,7 @@ async def _seed_demo_trend_briefs(
     project_id: Any,
     now: datetime,
 ) -> dict[str, int]:
-    """幂等写入 4 条演示选题简报与双身份草稿（含 1 条待拍板、1 条已锁稿）。"""
+    """幂等写入 4 条演示选题简报与双账号草稿（含 1 条待审核、1 条已锁稿）。"""
     from data_intelligence_hub.models.trend_workbench import (
         TrendContentBrief,
         TrendIdentityDraft,
@@ -1544,7 +1546,7 @@ async def _seed_demo_trend_briefs(
                 status=target_status,
                 rejection_reason=None,
                 approval_note=(
-                    "演示种子：已完成人工拍板并转双身份草稿"
+                    "演示种子：已完成人工审核并转双账号草稿"
                     if target_status == "converted_to_draft"
                     else None
                 ),
@@ -1925,7 +1927,7 @@ async def seed_topic_radar(
             )
         await session.commit()
 
-        # 幂等写入演示选题简报与双身份草稿（--no-collect 同样执行）。
+        # 幂等写入演示选题简报与双账号草稿（--no-collect 同样执行）。
         demo_stats = await _seed_demo_trend_briefs(
             session, workspace, project_id=project.id, now=now
         )

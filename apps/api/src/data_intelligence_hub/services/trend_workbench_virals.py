@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -14,237 +15,272 @@ from data_intelligence_hub.services.trend_workbench_boundary import build_eviden
 logger = logging.getLogger(__name__)
 
 # Three-act video structure templates customized for families F1..F10
+# Three-act video structure templates customized for families F1..F10
 _THREE_ACT_TEMPLATES: dict[str, list[dict[str, Any]]] = {
     "F1": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "建立认知错位与视觉/人设预期反差，阻断快速下滑",
-            "visual_direction": "开场展示极具反差感的前后对比或意料之外的尴尬/打脸情境",
-            "script_cue": "「你以为当妈之后肚子是这样托的？现实其实是...」",
-            "evidence_anchor": (
-                "反差反转机制在语料中非万圣节播放中位数达 260 万，有效提升前 3 秒留存率"
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "开场先抛出和常识相反的一幕，让人愣一下停住下滑",
+            "visual_direction": "先拍孕妈托着腰艰难起身的狼狈画面，镜头一转变成轻松快走的前后对比",
+            "script_cue": "「以为孕晚期只能扶着腰慢慢挪？我昨天还这样，今天就…」",
+            "evidence_anchor": "288 条样本里反差开场平均播放约 260 万，第一眼就能抓住注意力",
+        },
+        {
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "把反差背后的真实难受说透，让人点头认同",
+            "visual_direction": (
+                "特写传统托腹带一坐下就卷边、勒出红印的细节，"
+                "再切到分段承托贴合腰腹的画面"
             ),
+            "script_cue": (
+                "「普通带子一坐下就往上卷，勒得饭都吃不下，"
+                "换成分段托住后腰和小腹才真的松口气」"
+            ),
+            "evidence_anchor": "评论区最常见的就是卷边、勒肉、托不住的抱怨，和画面一一对应",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "揭示反差背后的真实物理困境与解决方案",
-            "visual_direction": "动态展示传统做法的问题 vs 科学承托结构，特写力学承托细节",
-            "script_cue": "「普通托腹带一坐下就勒肉卷边，但换上人体工学分段承托之后...」",
-            "evidence_anchor": "承接用户自发吐槽的卷边与勒肉痛点，完成从反差到产品价值的过渡",
-        },
-        {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "给出轻松解脱的结局，激发评论区互动与购买诉求",
-            "visual_direction": "孕妈轻松站立/散步的释然笑脸，配合清晰的行动号召提示",
-            "script_cue": "「卸掉腰部铅球压力的快乐谁懂？链接放左下角了」",
-            "evidence_anchor": "转化高意向评论需求，引导合规购买去向",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "给出轻松出门的结局，顺势引导评论和查看链接",
+            "visual_direction": "孕妈轻松散步的笑脸镜头，右下角压一条简短的型号提示",
+            "script_cue": "「卸掉腰上那袋米的快乐谁懂？型号和尺码我放在评论区了」",
+            "evidence_anchor": "高赞评论里很多人直接问哪款、怎么买，结尾正好接住",
         },
     ],
     "F2": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "制造信息差悬念与视线遮蔽，激发好奇心",
-            "visual_direction": "第一视角 (POV) 遮挡镜头或展示未知包裹/神秘装置，倒计时蓄力",
-            "script_cue": "「千万别在孕 6 个月前打开这个盒子，除非你的腰已经...」",
-            "evidence_anchor": "悬念揭秘类高可复刻率 40.8%，非万圣播放中位 270 万，适合高收益爆款",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "先不给答案，用遮挡和提问把人留在前 3 秒",
+            "visual_direction": "第一视角挡住镜头，手里拿着一个还没拆的包裹，画面上倒计时 3 秒",
+            "script_cue": "「孕中期别急着买托腹带，先看完这个再决定」",
+            "evidence_anchor": "悬念类视频在样本里高可复用比例约 41%，非万圣节播放中位数约 270 万",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "层层剥开悬念，展示意想不到的减重黑科技",
-            "visual_direction": "逐步展示穿戴后的奇妙变化，配合夸张表情或直观的悬吊测试",
-            "script_cue": "「看起来只是一条带子，戴上的那一秒整个人被托起来了」",
-            "evidence_anchor": "满足评论区求证心理，建立产品功能可信度",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "解开悬念，用直观对比让人看到托举效果",
+            "visual_direction": "拉近镜头展示戴上后肚子被稳稳托起的对比，配合真人惊讶表情",
+            "script_cue": "「看着只是一条带子，扣上的瞬间腰上像有人替我托了一把」",
+            "evidence_anchor": "评论区大量追问到底是什么、怎么用，说明悬念方向踩中了需求",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "彻底揭晓答案并提供复刻/获取方式",
-            "visual_direction": "给出正面全景与使用前后对比卡片，提示点击查看详情",
-            "script_cue": "「想知道具体型号和怎么选码的，看置顶第一条」",
-            "evidence_anchor": "对接评论区问出处/求链接核心意图",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "完整收尾，把好奇转成行动",
+            "visual_direction": "正面全景加前后对比字幕条，提示点开置顶评论",
+            "script_cue": "「想知道牌子和尺码怎么选，看置顶第一条就够了」",
+            "evidence_anchor": "评论高频追问链接和型号，结尾给明确出口",
         },
     ],
     "F3": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "精准击中孕产身份痛点与脆弱情绪，形成情绪嘴替",
-            "visual_direction": "特写孕晚期妈妈疲惫撑腰或艰难起身的真实生活抓拍",
-            "script_cue": "「孕 32 周只有自己知道，每走一步腰和耻骨有多酸」",
-            "evidence_anchor": "情绪共鸣在非万圣语料播放中位 280 万，位列情绪类最高中位数",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用真实疲惫的画面击中同阶段孕妈，让人一眼觉得说的就是我",
+            "visual_direction": "特写孕晚期妈妈扶着腰慢慢起身、深吸一口气的真实日常抓拍",
+            "script_cue": "「孕 32 周才懂，每走一步腰和耻骨都在提醒我别硬撑」",
+            "evidence_anchor": "这类真实情绪开场在样本里播放中位数约 280 万，是共鸣类里最高的一档",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "共情接纳与温暖关怀，引入温柔物理治愈力量",
-            "visual_direction": "伴侣或自我关怀的温情穿戴过程，面料亲肤与透气微距",
-            "script_cue": "「不要硬扛，给沉甸甸的肚子一个温暖的拥抱和支撑」",
-            "evidence_anchor": "对齐母婴群体情感抚慰与真实生理支持双重诉求",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "接住情绪，再自然带出能帮上忙的办法",
+            "visual_direction": "伴侣帮忙扣好托腹带、手摸面料柔软细节的近景，氛围安静温暖",
+            "script_cue": "「不用一直咬牙硬扛，给沉甸甸的肚子一个稳稳的拥抱」",
+            "evidence_anchor": "评论里高频出现我也是、看哭了，说明情绪说到了心坎里",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "升华自我犒劳与爱意表达，促成暖心互动",
-            "visual_direction": "安稳舒适休息画面，呼吁妈妈们对自己好一点",
-            "script_cue": "「转发给你那个正在孕晚期熬日子的好闺蜜/老公吧」",
-            "evidence_anchor": "激发自然转发与社交裂变，放大品牌好感度",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "升华到爱自己，也鼓励转给身边的人",
+            "visual_direction": "妈妈安稳靠坐休息的画面，字幕引导转发给孕妈朋友或老公",
+            "script_cue": "「转给那个正在孕晚期熬日子的姐妹，也提醒自己对自己好一点」",
+            "evidence_anchor": "共鸣类评论里转发和艾特好友的意愿明显更高",
         },
     ],
     "F4": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "借势季节节点或家庭节日心智抢跑流量",
-            "visual_direction": "结合应季生活场景或节日家庭出游准备，快速切入",
-            "script_cue": "「下周带娃出游/换季出行，孕妈包里必须备上的救命好物」",
-            "evidence_anchor": "节点借势需剔除万圣节偏态，聚焦常青节日与出行场景",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用大家正在准备的时间节点切入，让人觉得现在就该看",
+            "visual_direction": "出门前整理待产包或旅行箱的画面，快速切到应季户外场景",
+            "script_cue": "「下周带娃出门，孕妈包里这三样真的不能少」",
+            "evidence_anchor": "节点类内容在样本里数量最多，但要避开万圣节这类短期热点",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "展示户外或节日场景下长时间站立走动的承托保障",
-            "visual_direction": "在户外、商场、草坪等动态场景中展示自如活动与轻盈体态",
-            "script_cue": "「别人走半小时就喊累，你戴着它逛一下午依然轻松」",
-            "evidence_anchor": "凸显活动兼容性与稳定性核心特征",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "把节日出行里的真实累点说清楚，再给出承托方案",
+            "visual_direction": "商场、公园里孕妈逛一会儿就扶腰，戴上托腹带后步伐变轻的对比",
+            "script_cue": "「别人逛一下午还精神，我走半小时肚子就坠得想坐下」",
+            "evidence_anchor": "评论常集中在假期带娃出行和换季穿搭，场景对得上",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "提醒节前备货或限时出行福利",
-            "visual_direction": "整齐打包收纳与随身携带特写，引导节前下单",
-            "script_cue": "「趁着假期前赶紧备一条，安心享受亲子时光」",
-            "evidence_anchor": "利用时间紧迫感促进决策转化",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "用清晰的备货提醒促成决定",
+            "visual_direction": "托腹带叠好放进随身包的特写，配节日倒数字幕",
+            "script_cue": "「趁放假前备一条，整个假期都能安心带娃出门」",
+            "evidence_anchor": "节点内容评论里问链接和时效的占比高",
         },
     ],
     "F5": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "制造社交货币与互动指令，引发群体归属感",
-            "visual_direction": "抛出引起激辩的育儿/孕期行为问句，绿幕或分屏对比",
-            "script_cue": "「测测你的孕期忍痛段位！第3条中招的一定要举手」",
-            "evidence_anchor": "社交裂变类在非万圣语料中具备 44.0% 高可复刻率",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用身份认同和互动提问把人拉进评论区",
+            "visual_direction": "分屏对比两种孕妈日常，配大字提问「你中了几条」",
+            "script_cue": "「测测你的孕期忍痛段位，中了两条以上的举手」",
+            "evidence_anchor": "这类互动提问在样本里可复用性高，评论区参与意愿强",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "展现典型妈妈行为图鉴，强化同类认同",
-            "visual_direction": "快速列举 3 种典型孕妈日常神操作，穿插轻松幽默音效",
-            "script_cue": "「大家都在偷用的孕期减重偷懒神器，原来是这个」",
-            "evidence_anchor": "激发评论区对号入座与互助交流",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "让人边笑边点头，顺手说出自己的经历",
+            "visual_direction": "快切 3 个典型孕期名场面，配轻快音效和字幕卡",
+            "script_cue": "「弯腰捡东西要分三步，坐着起身先扶桌，晚上翻身像打仗」",
+            "evidence_anchor": "共鸣评论里高频出现太真实了、我也是，说明话题有群体基础",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "下达明确评论/@好友指令",
-            "visual_direction": "定格趣味金句并指引评论区",
-            "script_cue": "「@ 你家准爸爸来看看，这就是你最近总喊腰疼的原因」",
-            "evidence_anchor": "撬动二次人际传播与商业线索沉淀",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "给出明确的互动指令，让内容继续扩散",
+            "visual_direction": "定格一句趣味金句，箭头指向评论区",
+            "script_cue": "「@你家那位来看看，这就是我最近总扶着腰的原因」",
+            "evidence_anchor": "社交互动结尾更容易带来评论和转发",
         },
     ],
     "F6": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "用极简实操干货与降门槛承诺锁定收藏",
-            "visual_direction": "大字标题居中「新手孕妈必看：3步正确穿戴托腹带指南」",
-            "script_cue": "「90% 的人都戴错了！3 个动作让托腹带支撑力翻倍」",
-            "evidence_anchor": "教程实用类具备 71.0% 超高可复刻率，是常青带货最高确定性资产",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用实用承诺换收藏，让人觉得不看完会错过",
+            "visual_direction": "大字标题居中「新手孕妈必看：3 步戴对托腹带」，背景是真人演示",
+            "script_cue": "「九成孕妈第一步就戴错了，3 个动作让支撑力翻倍」",
+            "evidence_anchor": "教程类在样本里可复用比例约 71%，是最稳的常青内容方向",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "标准化 SOP 动作演示，拆解穿戴与调节细节",
-            "visual_direction": "慢动作特写：后腰对齐、底腹斜向45度提拉、辅助带微调",
-            "script_cue": "「第一步贴合下腰，第二步向上45度托住底腹，第三步收紧侧带」",
-            "evidence_anchor": "解决用户自述的穿戴难与松垮问题，提供确定性价值",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "把方法讲到能照着做，降低行动门槛",
+            "visual_direction": "慢动作特写：后腰对齐、向上托住小腹、贴好侧边魔术贴",
+            "script_cue": "「第一步贴住后腰，第二步从下往上托住肚子，第三步收紧侧带」",
+            "evidence_anchor": "评论里常问怎么戴、位置在哪，正好用步骤回答",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "提醒收藏备用并附带选码建议",
-            "visual_direction": "总结回顾清单画面，附带尺码对照小贴士",
-            "script_cue": "「先收藏防止需要时找不到，尺码选择建议在评论区」",
-            "evidence_anchor": "转化高收藏率并引导精准尺寸咨询",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "促成收藏和评论咨询",
+            "visual_direction": "画面出现总结清单和尺码对照小贴士",
+            "script_cue": "「先收藏免得找不到，尺码怎么选我写在评论区了」",
+            "evidence_anchor": "教程视频收藏率高，评论区多集中在尺码和穿法",
         },
     ],
     "F7": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "利用视觉奇观、高密度卡点或 ASMR 瞬间吸睛",
-            "visual_direction": "魔术贴撕拉的爽脆原声 (ASMR) 或微距面料回弹测试",
-            "script_cue": "「听听这个魔术贴的咬合声！超强抓力怎么动都不松」",
-            "evidence_anchor": "视听感官类在非万圣语料沉淀 117 条视频，视觉冲击力极强",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "靠画面和声音让人先停下来",
+            "visual_direction": "特写魔术贴撕开的声音和面料回弹的慢镜头，画面干净利落",
+            "script_cue": "「先听这个声音，魔术贴撕开的那一刻就知道有多牢」",
+            "evidence_anchor": "这类强感官开场在样本里有 117 条视频，停留表现稳定",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "高频视听节奏展示产品材质与工艺质感",
-            "visual_direction": "踩点快剪：透气孔透光测试、水洗不卷边测试、弹力拉伸测试",
-            "script_cue": "「蜂窝透气孔瞬间排汗，加宽鱼骨软胶条完全贴合脊柱」",
-            "evidence_anchor": "用直观感官实验代替抽象文字说教",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "用看得见的测试代替一堆参数",
+            "visual_direction": "快剪透气孔透光、水洗不卷边、拉伸回弹三个小测试",
+            "script_cue": "「透气孔能透光，洗过不卷边，拉一拉马上回弹」",
+            "evidence_anchor": "用户最在意闷汗、卷边和松垮，实验画面正好对上",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "丝滑收尾并展示整体高级质感",
-            "visual_direction": "整齐叠放或无痕穿搭展示，配合轻快卡点收尾",
-            "script_cue": "「夏日无痕透气托腹带，给孕期最舒服的质感体验」",
-            "evidence_anchor": "打消闷热与异物感顾虑，促成冲动下单",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "打消闷汗顾虑，留下质感印象",
+            "visual_direction": "衣服里穿好后的无痕效果，叠放整齐收尾",
+            "script_cue": "「夏天贴身穿也不闷，外面套件连衣裙完全看不出来」",
+            "evidence_anchor": "评论里透气、隐形是高频关注点",
         },
     ],
     "F8": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "去滤镜真实记录或专业背书开场，立住可信度",
-            "visual_direction": "无美颜原生镜头，物理称重对比或专业理疗师/助产士视角",
-            "script_cue": "「实测：带上托腹带后，腰椎受力到底减少了多少斤？」",
-            "evidence_anchor": "真实实证类非万圣样本量虽小但具备极高信服力与高收益潜力",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用真人真事的记录感让人愿意看下去",
+            "visual_direction": "原生镜头，孕妈提着拉力计或站在体重秤旁，背景是普通客厅",
+            "script_cue": "「实测一下，戴上托腹带以后腰上的受力到底少了多少」",
+            "evidence_anchor": "这类实测视频样本不多，但评论信任度和收藏都很高",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "客观数据与直观力学证据呈现",
-            "visual_direction": "拉力计读数变化、孕肚托举位移对比、长时间佩戴真实磨损记录",
-            "script_cue": "「用拉力计实测，腹部直接减负近 30%，腰椎压力明显释放」",
-            "evidence_anchor": "满足高知高要求用户对力学原理与物理真实性的检验诉求",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "把腰背负担变轻这件事讲得看得见",
+            "visual_direction": "拉力计读数变化、托起孕肚的位移对比、久站一天后的真实状态",
+            "script_cue": "「拉力计读数从 12 斤降到 7 斤，腰上那一下真的轻了」",
+            "evidence_anchor": "高要求用户爱看数据和过程，评论区常请求复测细节",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "基于实测得出客观中肯选品建议",
-            "visual_direction": "总结实测优缺点表格，给出适用人群画像",
-            "script_cue": "「孕中晚期、双胎或需要久站的妈妈，实测首选这一款」",
-            "evidence_anchor": "建立长期品牌权威度与购买信任",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "用中肯结论建立长期信任",
+            "visual_direction": "画面列出实测优缺点和适合孕周，不夸大",
+            "script_cue": "「孕中晚期、双胎或需要久站的妈妈，可以先试这款」",
+            "evidence_anchor": "理性和实话实说的结尾更容易获得收藏转发",
         },
     ],
     "F9": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "建立第一人称人物任务与日常剧情冲突",
-            "visual_direction": "孕妈要在 30 分钟内完成产检、做饭、接大宝等多重任务",
-            "script_cue": "「当一个挺着 8 个月肚子的妈妈，今天必须独自挑战这 3 件事」",
-            "evidence_anchor": "叙事冲突类将产品无缝植入真实母婴日常挑战中",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用第一视角的任务和冲突留住观众",
+            "visual_direction": "孕妈站在门口看手机清单，字幕出现今天要独自完成的 3 件事",
+            "script_cue": "「挺着 8 个月的肚子，今天必须一个人搞定这 3 件事」",
+            "evidence_anchor": "有任务和冲突的开场，在样本里追看完成度的比例更高",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "任务推进中的体力危机与托腹带关键助力",
-            "visual_direction": "剧情推演中突遇腰酸体力不支，换上承托带后顺利解决困难",
-            "script_cue": "「走到一半腰快断了，幸好包里带了它，戴上瞬间满血复活」",
-            "evidence_anchor": "场景化展现产品在复杂真实动态下的续航支持",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "在真实波折里展示产品怎么救场",
+            "visual_direction": "超市走到一半扶腰喘气，从包里拿出托腹带戴好后继续走",
+            "script_cue": "「走到一半腰快断了，幸好包里带了它，扣上瞬间缓过劲」",
+            "evidence_anchor": "评论常追剧情后续，也会问包里装的是哪款",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "挑战完成与暖心感悟，自然种草",
-            "visual_direction": "一家人温馨同框或自我犒赏时光，情绪落点饱满",
-            "script_cue": "「做坚强的妈妈，也要学会用好工具善待自己」",
-            "evidence_anchor": "达成剧情闭环与自然生活方式渗透",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "用故事收尾，自然带出产品",
+            "visual_direction": "回家后和宝宝家人同框的轻松画面",
+            "script_cue": "「当妈要坚强，也要学会用对工具帮自己一把」",
+            "evidence_anchor": "完整故事结尾更容易看完并留下好印象",
         },
     ],
     "F10": [
         {
-            "stage": "00-03s 黄金钩子",
-            "goal": "抛出认知盲区、谣言辟谣或争议性观点吸引驻足",
-            "visual_direction": "大红叉标贴在传统老旧观念上，主播严肃表情直击盲区",
-            "script_cue": "「有人说托腹带会勒到宝宝？今天彻底说清楚这个大误区」",
-            "evidence_anchor": "争议猎奇类在语料中有效激发评论区正反方对撞讨论",
+            "stage": "0-3 秒怎么抓人",
+            "time_range": "0-3 秒",
+            "goal": "用反常识问题和严肃表达让人停下来听",
+            "visual_direction": "屏幕左侧打一个大红叉，对着老旧说法，主播直视镜头",
+            "script_cue": "「有人说托腹带会勒到宝宝，今天把这件事说清楚」",
+            "evidence_anchor": "这类辟谣开场容易引出正反讨论，评论量高",
         },
         {
-            "stage": "03-18s 痛点展开与转折",
-            "goal": "科普解剖人体工学结构，科学澄清争议",
-            "visual_direction": "结合骨骼图示与分段托举演示，说明力是托在骨盆和后腰而不是肚子上",
-            "script_cue": "「科学托腹是从耻骨下方兜住，不仅不压腹部，反而帮子宫减压」",
-            "evidence_anchor": "化解用户对安全性的底层顾虑，树立专业标杆",
+            "stage": "3-15 秒怎么讲痛点",
+            "time_range": "3-15 秒",
+            "goal": "解开安全顾虑，用结构示意讲明白",
+            "visual_direction": "骨盆和后腰的简易示意图，配合手持托腹带演示受力位置",
+            "script_cue": "「正确托腹是从小腹下方兜住，力落在骨盆和后腰，不压肚子」",
+            "evidence_anchor": "评论里关于安全性和会不会压到宝宝的疑问最多，这里逐一回应",
         },
         {
-            "stage": "18-30s 交付与行动转化",
-            "goal": "引导理性选品与评论区交流体会",
-            "visual_direction": "展示权威设计认证或医用级选材标签",
-            "script_cue": "「你孕期听到过最离谱的建议是什么？评论区聊聊」",
-            "evidence_anchor": "激活评论区大量真实用户自发讨论与科普裂变",
+            "stage": "15-30 秒怎么给方案",
+            "time_range": "15-30 秒",
+            "goal": "用讨论感维持热度",
+            "visual_direction": "展示材质和认证标签，镜头回到主播",
+            "script_cue": "「你孕期听过最离谱的建议是什么，评论区聊聊」",
+            "evidence_anchor": "争议类评论多且自发科普多，结尾开放提问能延续讨论",
         },
     ],
 }
@@ -349,6 +385,102 @@ def _load_virals_files(viral_dir: Path, report_dir: Path) -> dict[str, Any]:
     return res
 
 
+_DIFFICULTY_LABELS: dict[str, str] = {
+    "F1": "需要出镜演技",
+    "F2": "需要后期剪辑",
+    "F3": "上手容易",
+    "F4": "需要家庭场景配合",
+    "F5": "上手容易",
+    "F6": "需要实拍演示",
+    "F7": "需要后期剪辑",
+    "F8": "需要专业测评",
+    "F9": "需要出镜演技",
+    "F10": "需要实拍演示",
+}
+
+_COMMENT_CLUSTER_PLAIN: dict[str, str] = {
+    "where_to_buy": "很多人在问去哪里买",
+    "link_request": "评论区在求链接",
+    "community_validation": "不少人有同样感受",
+    "product_or_object_name": "大家在问是什么产品",
+    "howto": "大家在问怎么用",
+    "size": "大家在问尺码怎么选",
+    "normal_or_safe": "大家关心安不安全",
+    "ai_authenticity": "有人好奇是不是实拍",
+    "song_name": "有人在问背景音乐",
+    "price": "有人在问价格",
+    "age_months": "有人在问适合多大月龄",
+    "ship_restock": "有人在问发货和补货",
+}
+
+_HOOK_OPENINGS: dict[str, str] = {
+    "F1": "前 3 秒先拍一组强烈对比：围绕「{theme}」先展示手忙脚乱的一幕，再切到立刻变轻松的瞬间",
+    "F2": "前 3 秒先不露结果，用手挡住关键道具并抛出一句钩子，用「{theme}」场景留住人",
+    "F3": "前 3 秒直接抓拍「{theme}」里最真实的疲惫表情，用一句心里话让同阶段妈妈停下",
+    "F4": "前 3 秒借「{theme}」的现成节点切入，先亮出应景道具或出行清单",
+    "F5": "前 3 秒抛出一个让人想对号入座的提问，把「{theme}」里的典型日常做成对比画面",
+    "F6": "前 3 秒直接亮出步骤标题，告诉观众看这条就能学会「{theme}」里的做法",
+    "F7": "前 3 秒用特写和原声先抓住感官，把「{theme}」里最舒服的动作或声音放在最前",
+    "F8": "前 3 秒不加滤镜直接实测，先展示「{theme}」里的真实场景和手上的称重工具",
+    "F9": "前 3 秒交代主角和任务，把「{theme}」里的日常挑战压缩成一句第一人称开场",
+    "F10": "前 3 秒抛出常见误区或反常识问题，用「{theme}」里的真实做法把观众拉进讨论",
+}
+
+_HOOK_FOLLOWUPS: tuple[str, ...] = (
+    "接着用实拍画面告诉观众怎么做到。",
+    "再用一句反差台词勾住好奇心。",
+    "画面要给清楚前后变化，别急着讲参数。",
+    "让观众先看到结果，再跟着镜头看过程。",
+    "节奏保持干脆，把最有冲击的一帧放最前。",
+    "结尾留一个问题，方便评论区接话。",
+)
+
+
+def _sanitize_viral_copy(text: str) -> str:
+    cleaned = (
+        text.replace("snapshot_only", "本地归档")
+        .replace("abi_migtest", "本地样本")
+        .replace("generation_available=false", "暂不支持自动生成")
+        .replace("generation_available", "自动生成状态")
+        .replace("TTL", "有效期")
+        .replace("hashtag", "话题标签")
+        .replace("top 20", "前 20 条")
+        .replace("top20", "前 20 条")
+        .replace("每个 tag 取", "每个标签取")
+    )
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _build_hook_3s_suggestion(video: dict[str, Any], fid: str, used: set[str]) -> str:
+    theme_tags = [str(t) for t in (video.get("theme_tags") or []) if str(t).strip()]
+    motifs = [str(m) for m in (video.get("motifs") or []) if str(m).strip()]
+    hashtag = str(video.get("hashtag") or "").lstrip("#").strip()
+    theme = (
+        theme_tags[0]
+        if theme_tags
+        else (motifs[0] if motifs else (hashtag or "母婴日常"))
+    )
+    opening_template = _HOOK_OPENINGS.get(fid, _HOOK_OPENINGS["F1"])
+    opening = opening_template.format(theme=theme)
+    video_id = str(video.get("video_id") or "")
+    base_index = sum(ord(ch) for ch in (video_id or hashtag or theme)) % len(
+        _HOOK_FOLLOWUPS
+    )
+    for offset in range(len(_HOOK_FOLLOWUPS)):
+        candidate = f"{opening}，{_HOOK_FOLLOWUPS[(base_index + offset) % len(_HOOK_FOLLOWUPS)]}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+    for suffix in ("这条视频的开场节奏", "同类高赞视频的开头", "评论区最想看的画面"):
+        candidate = f"{opening}，可以参考{suffix}，先拍最抓眼的一秒再往下讲。"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+    candidate = f"{opening}，参考视频 {video_id[-4:]} 的开场处理。"
+    used.add(candidate)
+    return candidate
+
+
 def _fuse_mechanisms(
     mech_data: dict[str, Any],
     repl_data: dict[str, Any],
@@ -425,33 +557,51 @@ def _fuse_mechanisms(
             and non_h_median >= 2350000
         )
         if is_seasonal_skewed:
-            status_label = "季节偏态隔离"
-            summary_desc = "万圣节极端流量偏态集中，全年选题应剥离季节性噪声，专注常青母婴场景。"
-        elif is_high_repl_low_sat:
-            status_label = "高可复刻低饱和"
+            status_label = "节日热点偏多"
             summary_desc = (
-                "兼具高复刻确定性与供需蓝海空间，非万圣中位播放突出，推荐作为下周优先发力方向。"
+                "这条拍法在万圣节期间播放明显偏高，平时选题要把它从常青内容里剔除，专注常规母婴场景。"
+            )
+        elif is_high_repl_low_sat:
+            status_label = "优先尝试"
+            summary_desc = (
+                "同类型拍法好借鉴、同类内容还没挤满，非节日视频播放也很稳，适合作为下周优先拍的方向。"
             )
         elif ro_count >= 2:
-            status_label = "红海密集竞争"
+            status_label = "竞争激烈"
             summary_desc = (
-                "同质化供给高度集中，建议避开普通模板二创，叠加独特真实痛点或差异化视觉钩子。"
+                "做同类模板的人已经很多，别照搬普通拍法，最好换上自己的真实痛点或更有记忆点的开场。"
             )
         elif high_share >= 0.55:
-            status_label = "高可复刻常青"
+            status_label = "容易复刻"
             summary_desc = (
-                "高可复刻占比领先但非万圣中位播放偏低，"
-                "适合以低成本 SOP 稳定产出并叠加强情绪或悬念钩子提效。"
+                "这类拍法上手门槛低、可批量拍，但平时播放偏中等，适合按固定模板稳定更新，再用强情绪或悬念加一点提升。"
             )
         elif ro_count == 1 or hs_count >= 2:
-            status_label = "常青稳健支撑"
-            summary_desc = "表现稳健的母婴经典机制，适合配合教程或痛点种草稳定产出。"
+            status_label = "稳定好用"
+            summary_desc = (
+                "这类拍法是母婴内容里的常青款，表现稳定，适合搭配教程或真实痛点种草持续拍。"
+            )
         elif wi_count >= 3:
-            status_label = "待观察小样本"
-            summary_desc = "高潜力细分交叉单元样本量暂不足 (n<8)，建议小成本打样测试验证。"
+            status_label = "样本偏少"
+            summary_desc = "这套组合目前拍的人还不多，样本量偏小，建议先低成本试拍几条看看效果。"
         else:
-            status_label = "常青稳健支撑"
-            summary_desc = "表现稳健的母婴经典机制，适合配合教程或痛点种草稳定产出。"
+            status_label = "稳定好用"
+            summary_desc = (
+                "这类拍法是母婴内容里的常青款，表现稳定，适合搭配教程或真实痛点种草持续拍。"
+            )
+
+        if is_seasonal_skewed:
+            recommendation_label = "节日热点"
+        elif is_high_repl_low_sat:
+            recommendation_label = "优先尝试"
+        elif ro_count >= 2 or wi_count >= 3:
+            recommendation_label = "谨慎跟拍"
+        elif high_share >= 0.55 or ro_count == 1 or hs_count >= 2:
+            recommendation_label = "值得试拍"
+        else:
+            recommendation_label = "稳健常青"
+
+        difficulty_label = _DIFFICULTY_LABELS.get(fid, "上手容易")
 
         # Related top motifs (structured objects for frontend)
         f_matrix_cells = [
@@ -505,6 +655,8 @@ def _fuse_mechanisms(
             "related_motifs": related_motifs,
             "status_label": status_label,
             "summary": summary_desc,
+            "difficulty_label": difficulty_label,
+            "recommendation_label": recommendation_label,
             "is_high_replicable_low_saturation": is_high_repl_low_sat,
             "is_seasonal_skewed": is_seasonal_skewed,
         }
@@ -554,7 +706,7 @@ async def get_virals_summary(
                 sample_n=0,
                 min_n=30,
                 window="N/A",
-                caveats=["Viral pipeline artifacts not found or unconfigured."],
+                caveats=["示例数据未配置，暂无热门视频样本"],
             ),
             "sample_overview": {},
             "seasonality_warning": {},
@@ -597,10 +749,12 @@ async def get_virals_summary(
         "source_status": manifest_data.get("source_status", "snapshot_only"),
         "generation_available": False,
         "generation_reason_code": "source_not_connected",
-        "title": manifest_data.get("title", "下周拍什么：288 条母婴爆款的选题报告"),
-        "summary": manifest_data.get("summary", ""),
+        "title": _sanitize_viral_copy(
+            manifest_data.get("title", "下周拍什么：288 条母婴爆款的选题报告")
+        ),
+        "summary": _sanitize_viral_copy(manifest_data.get("summary", "")),
         "generated_at": manifest_data.get("generated_at", "2026-10-31T00:00:00Z"),
-        "sampling": data_scope.get("sampling", "392 个 hashtag × 43 天，每个 tag 取榜单 top20"),
+        "sampling": "392 个话题标签 × 43 天，每个标签取榜单前 20 条",
     }
 
     seasonality_warning = {
@@ -614,8 +768,8 @@ async def get_virals_summary(
         "high_tier_total": 116,
         "high_tier_non_halloween": 71,
         "note": (
-            "语料中万圣节内容占比 22.2%，播放中位数为 320 万，存在明显季节性偏态；"
-            "生产分析已将 224 条非万圣节常青视频独立隔离计算。"
+            "这 288 条视频里有 22.2% 是万圣节内容，播放中位数为 320 万，节日热度明显偏高；"
+            "后续常青分析只按 224 条非万圣节视频来算。"
         ),
     }
 
@@ -657,15 +811,14 @@ async def get_virals_summary(
         data_mode="snapshot_archive",
         sample_n=288,
         min_n=30,
-        window="2026-10-01..2026-10-28（abi_migtest 本地快照）",
+        window="2026-10-01..2026-10-28 本地归档快照",
         caveats=[
-            "非随机全量抽样（392 个母婴 hashtag × 43 天 top20 样本）",
-            "包含 22.2% 万圣节偏态，已做非万圣节 (224条) 隔离统计",
-            "snapshot_only：数据源尚未接入生产流，generation_available=false",
-            "TTL 过期提醒：基于 2026-10-31 快照静态分析",
-            "peak_play 为观察期峰值，不代表终身总播放；机制相关性不构成直接因果",
+            "样本不是全量抓取，来自 392 个母婴话题标签 × 43 天，每个标签取榜单前 20 条",
+            "含 22.2% 万圣节视频，已单独用 224 条非万圣节视频统计",
+            "数据来自 2026-10-31 的本地归档，不是实时更新",
+            "播放量为观察期峰值，不代表视频总播放；拍法只是参考，不是必然爆款保证",
         ],
-        basis="insight_pipeline/tiktok_viral",
+        basis="2026-10-31 本地归档样本",
         observed_at=manifest_data.get("generated_at", "2026-10-31T00:00:00Z"),
         ttl_days=14,
         is_stale=True,
@@ -712,7 +865,7 @@ async def get_viral_mechanism_detail(
                 sample_n=0,
                 min_n=30,
                 window="N/A",
-                caveats=["Viral pipeline artifacts not found or unconfigured."],
+                caveats=["示例数据未配置，暂无热门视频样本"],
             ),
         }
 
@@ -764,34 +917,33 @@ async def get_viral_mechanism_detail(
     matching_videos.sort(key=lambda x: (x[0], x[1]), reverse=True)
     top_videos_raw = [x[2] for x in matching_videos[:6]]
 
-    representative_videos = [
-        {
-            "video_id": v.get("video_id"),
-            "peak_play": v.get("peak_play"),
-            "hashtag": v.get("hashtag"),
-            "tier": v.get("tier"),
-            "rule": v.get("rule"),
-            "reason": v.get("reason"),
-            "theme_tags": v.get("theme_tags", []),
-            "motifs": v.get("motifs", []),
-            "seasonal_halloween": v.get("seasonal_halloween", False),
-            "ip_risk": v.get("ip_risk", False),
-            "ip_terms": v.get("ip_terms", []),
-            "brand_terms": v.get("brand_terms", []),
-            "caption": v.get("caption", ""),
-            "caption_excerpt": (v.get("caption", "")[:120] + "...")
-            if len(v.get("caption", "")) > 120
-            else v.get("caption", ""),
-            "hook_3s_suggestion": (
-                f"结合 {v.get('hashtag', '')} 真实场景，"
-                f"前 3 秒以「{v.get('reason', '')[:20]}...」为视觉锚点"
-            ),
-            "hook_quote": v.get("caption", "")[:80]
-            if v.get("caption")
-            else f"Trending #{v.get('hashtag', '')}",
-        }
-        for v in top_videos_raw
-    ]
+    representative_videos: list[dict[str, Any]] = []
+    used_hooks: set[str] = set()
+    for v in top_videos_raw:
+        representative_videos.append(
+            {
+                "video_id": v.get("video_id"),
+                "peak_play": v.get("peak_play"),
+                "hashtag": v.get("hashtag"),
+                "tier": v.get("tier"),
+                "rule": v.get("rule"),
+                "reason": v.get("reason"),
+                "theme_tags": v.get("theme_tags", []),
+                "motifs": v.get("motifs", []),
+                "seasonal_halloween": v.get("seasonal_halloween", False),
+                "ip_risk": v.get("ip_risk", False),
+                "ip_terms": v.get("ip_terms", []),
+                "brand_terms": v.get("brand_terms", []),
+                "caption": v.get("caption", ""),
+                "caption_excerpt": (v.get("caption", "")[:120] + "...")
+                if len(v.get("caption", "")) > 120
+                else v.get("caption", ""),
+                "hook_3s_suggestion": _build_hook_3s_suggestion(v, fid, used_hooks),
+                "hook_quote": v.get("caption", "")[:80]
+                if v.get("caption")
+                else f"Trending #{v.get('hashtag', '')}",
+            }
+        )
 
     # Linked real verbatim comments from comments.json
     comm_data = files.get("comments.json", {})
@@ -836,6 +988,9 @@ async def get_viral_mechanism_detail(
                 if not txt or txt in seen_texts:
                     continue
                 seen_texts.add(txt)
+                cluster_plain = _COMMENT_CLUSTER_PLAIN.get(
+                    str(c.get("cluster")), "不少人有同样感受"
+                )
                 cluster_comments.append(
                     {
                         "comment_id": str(
@@ -848,8 +1003,7 @@ async def get_viral_mechanism_detail(
                         "video_caption": ex.get("video_caption"),
                         "source_kind": f"question_cluster:{c.get('cluster')}",
                         "resonance_criterion": (
-                            f"用户在 {ex.get('hashtag')} 视频下高频发问，"
-                            f"属于 {c.get('cluster')} 强意图互动"
+                            f"这条视频下{cluster_plain}，互动意愿很强"
                         ),
                         "_origin_rank": 0,
                     }
@@ -874,7 +1028,7 @@ async def get_viral_mechanism_detail(
             "hashtag": ex.get("hashtag"),
             "video_caption": ex.get("video_caption"),
             "source_kind": "top_liked_distribution",
-            "resonance_criterion": "语料高赞评论原声：反映广泛母婴人群对该话题的高共鸣反馈",
+            "resonance_criterion": "这条热评点赞很高，说出了很多妈妈对这个话题的共同感受",
             "_origin_rank": 1,
         }
         fallback_top.append(entry)
@@ -910,7 +1064,9 @@ async def get_viral_mechanism_detail(
                 "country_label": item["country_label"],
                 "locale": item["locale"],
                 "category_fit": item["category_fit"],
-                "shooting_advice": f"【{target_mech.get('name')}】{item['shooting_advice']}",
+                "shooting_advice": (
+                    f"借鉴「{target_mech.get('name')}」的拍法：{item['shooting_advice']}"
+                ),
                 "disclosure_label": item["disclosure_label"],
             }
         )
@@ -938,13 +1094,16 @@ async def get_viral_mechanism_detail(
         data_mode="snapshot_archive",
         sample_n=target_mech.get("n_videos", 0),
         min_n=8,
-        window="2026-10-01..2026-10-28（abi_migtest 本地快照）",
+        window="2026-10-01..2026-10-28 本地归档快照",
         caveats=[
-            f"本机制族 ({fid}) 样本量基于 288 条母婴爆款库分类映射",
-            "三大幕结构与欧洲六国适配为基于真实语料证据的工程推演，实拍需结合具体产品合规复核",
-            "引用评论为 abi_migtest 语料库真实无损原声，严禁人工伪造",
+            (
+                f"这一类拍法来自 288 条高互动母婴视频的归类，"
+                f"本类参考视频 {target_mech.get('n_videos', 0)} 条"
+            ),
+            "三段拍法和欧洲六国建议是根据样本整理的参考，实拍时请结合具体产品做合规复核",
+            "评论均来自真实公开评论，原样引用，不做修改",
         ],
-        basis="insight_pipeline/tiktok_viral",
+        basis="2026-10-31 本地归档样本",
         observed_at="2026-10-31T00:00:00Z",
         ttl_days=14,
         is_stale=True,

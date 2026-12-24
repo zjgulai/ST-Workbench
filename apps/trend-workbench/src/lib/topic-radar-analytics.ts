@@ -19,6 +19,15 @@ export type MatrixCellBadge = Readonly<{
   variant: "success" | "warning" | "danger" | "neutral" | "info";
 }>;
 
+export type MatrixCellTone = "success" | "warning" | "danger" | "neutral";
+
+export function getMatrixCellTone(status: string): MatrixCellTone {
+  if (status === "covered") return "success";
+  if (status === "thin") return "warning";
+  if (status === "gap") return "danger";
+  return "neutral";
+}
+
 export function getMatrixCellBadge(status: string): MatrixCellBadge {
   if (status === "covered") {
     return { label: "已覆盖", variant: "success" };
@@ -27,9 +36,9 @@ export function getMatrixCellBadge(status: string): MatrixCellBadge {
     return { label: "样本不足", variant: "warning" };
   }
   if (status === "gap") {
-    return { label: "0 词缺口", variant: "danger" };
+    return { label: "缺词 · 去补充", variant: "danger" };
   }
-  return { label: status || "未测", variant: "neutral" };
+  return { label: "未测", variant: "neutral" };
 }
 
 export type ChannelMatrixRow = Readonly<{
@@ -86,7 +95,7 @@ export function diagnoseChannel(channel: ChannelCoverageItem): ChannelDiagnosis 
     return {
       label: "样本不足",
       variant: "neutral",
-      detail: `渠道词数 ${channel.total_count} 条低于分析样本门槛，仅作结构参考`,
+      detail: "当前词条较少，仅作结构参考",
     };
   }
   if (channel.has_tag_type_imbalance) {
@@ -96,14 +105,14 @@ export function diagnoseChannel(channel: ChannelCoverageItem): ChannelDiagnosis 
       variant: "warning",
       detail:
         missing.length > 0
-          ? `缺少核心词型：${missing}`
-          : "核心词型储备不均衡",
+          ? `缺少常用词型：${missing}`
+          : "常用词型储备不均衡",
     };
   }
   return {
     label: "核心词型均衡",
     variant: "success",
-    detail: "核心 6 类词型均有储备",
+    detail: "常用词型均有储备",
   };
 }
 
@@ -117,7 +126,10 @@ export function formatCaliberMetric(
 }
 
 export function formatRisingRatio(group: PlatformCaliberGroup): string {
-  if (group.rising_trend_ratio === null || group.rising_trend_ratio === undefined) {
+  if (
+    group.rising_trend_ratio === null ||
+    group.rising_trend_ratio === undefined
+  ) {
     return "样本不足";
   }
   return `${(group.rising_trend_ratio * 100).toFixed(1)}%`;
@@ -158,7 +170,7 @@ const FALLBACK_SPECS: PlatformCaliberSpec[] = [
     primary_field: "post_count",
     secondary_field: "avg_engagement",
     collection_mode: "auto_offline",
-    boundary_note: "IG 自动采集主口径为关联帖子量，辅口径为平均互动量",
+    boundary_note: "Instagram 自动采集以关联帖子量为主，平均互动量为辅",
   },
   {
     short_code: "TT",
@@ -168,7 +180,7 @@ const FALLBACK_SPECS: PlatformCaliberSpec[] = [
     primary_field: "view_count",
     secondary_field: "publish_count",
     collection_mode: "auto_offline",
-    boundary_note: "TT 自动采集主口径为话题累计播放量，辅口径为发布视频量",
+    boundary_note: "TikTok 自动采集以话题累计播放量为主，发布视频量为辅",
   },
   {
     short_code: "YT",
@@ -178,7 +190,7 @@ const FALLBACK_SPECS: PlatformCaliberSpec[] = [
     primary_field: "view_count",
     secondary_field: "video_count",
     collection_mode: "auto_offline",
-    boundary_note: "YT 自动采集主口径为关联视频播放量，辅口径为关联视频发布量",
+    boundary_note: "YouTube 自动采集以关联视频播放量为主，发布视频量为辅",
   },
   {
     short_code: "FB",
@@ -188,7 +200,7 @@ const FALLBACK_SPECS: PlatformCaliberSpec[] = [
     primary_field: "manual_primary",
     secondary_field: "manual_secondary",
     collection_mode: "manual_only",
-    boundary_note: "FB 不走自动爬虫出网，仅支持底表手工录入或导入维护",
+    boundary_note: "Facebook 仅支持手工录入或导入维护",
   },
 ];
 
@@ -211,7 +223,10 @@ export function buildPlatformSpecRows(
   }
   return entries
     .map((spec) => ({
-      platformCode: spec.short_code || PLATFORM_SHORT_CODES[spec.display_name.toLowerCase()] || "未测",
+      platformCode:
+        spec.short_code ||
+        PLATFORM_SHORT_CODES[spec.display_name.toLowerCase()] ||
+        "未测",
       platform: spec.display_name.toLowerCase(),
       displayName: spec.display_name,
       primaryCaliber: spec.primary_caliber,
@@ -248,9 +263,12 @@ export function sortCaliberGroups(
 export function summarizeAnalyticsBoundary(
   summary: AnalyticsSummary | null | undefined,
 ): string {
-  if (!summary) return "尚待读取分析聚合";
-  const mode = summary.network_mode === "live" ? "实网模式" : "离线夹具模式";
-  return `全量词条 ${summary.total} 条 · min_n=${summary.min_n} · ${mode}`;
+  if (!summary) return "尚待读取分析数据";
+  const total = formatCount(summary.total) ?? "未测";
+  const matrix = summary.country_category_matrix;
+  const covered = formatCount(matrix?.covered_cells) ?? "未测";
+  const gaps = formatCount(matrix?.gap_cells) ?? "未测";
+  return `全量词条 ${total} 条 · 已覆盖 ${covered} 格 · 缺词 ${gaps} 格`;
 }
 
 export function findCountryRow(

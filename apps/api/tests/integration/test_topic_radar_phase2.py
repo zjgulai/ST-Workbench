@@ -679,8 +679,27 @@ async def test_sources_registry_phase2_and_probe_balances_cache(
     registry = registry_resp.json()
     phase2 = registry["phase2_live_engines"]
     assert phase2["active_topic_provider"] == "offline"
+    assert phase2["configured_topic_provider"] == "offline"
+    assert phase2["network_mode"] == "offline"
+    assert phase2["usage_date"]
     engines = {entry["provider"]: entry for entry in phase2["engines"]}
     assert set(engines) == {"tikhub", "exa", "monid"}
+    required_engine_fields = {
+        "provider",
+        "label",
+        "used_calls",
+        "daily_call_limit",
+        "cost_usd",
+        "max_cost_per_call_usd",
+        "daily_budget_usd",
+        "state",
+        "state_label",
+        "key_configured",
+        "balance_checked_at",
+    }
+    for engine in engines.values():
+        assert required_engine_fields <= set(engine)
+        assert isinstance(engine["label"], str) and engine["label"]
     assert engines["tikhub"]["state"] == "offline_blocked"
     assert engines["monid"]["daily_budget_usd"] == 1.0
     assert engines["monid"]["max_cost_per_call_usd"] == 0.05
@@ -816,3 +835,100 @@ def test_no_secret_placeholders_in_phase2_module_constants() -> None:
     assert settings.topic_radar_provider in {"offline", "live_hybrid", "tikhub", "monid"}
     assert not settings.monid_api_key or isinstance(settings.monid_api_key, str)
     assert datetime.now(UTC).year >= 2026
+
+
+@pytest.mark.asyncio
+async def test_items_data_origin_live_bucket_and_exact_filters(
+    client: AsyncClient,
+) -> None:
+    session_factory = client.session_factory  # type: ignore[attr-defined]
+    workspace_id = client.workspace_id  # type: ignore[attr-defined]
+    origins = [
+        "live_tikhub",
+        "live_monid",
+        "live_hybrid",
+        "offline_fixture",
+        "manual_import",
+    ]
+    async with session_factory() as session:
+        for index, origin in enumerate(origins):
+            session.add(
+                TopicRadarItem(
+                    workspace_id=workspace_id,
+                    platform="instagram",
+                    locale="fr-FR",
+                    category_line="mother_baby",
+                    word_type="product",
+                    keyword=f"#OriginBucket{index}",
+                    normalized_key=f"originbucket{index}",
+                    seed_keyword=f"#OriginBucket{index}",
+                    source_type="direct_input",
+                    status="active",
+                    auto_update_enabled=False,
+                    primary_volume=1000 + index,
+                    primary_unit="posts",
+                    secondary_volume=100,
+                    secondary_unit="interactions",
+                    heat_score=50.0,
+                    raw_metrics={"post_count": 1000 + index},
+                    data_origin=origin,
+                    country_code="FR",
+                    stat_caliber="帖子量",
+                )
+            )
+        await session.commit()
+
+    live_resp = await client.get(
+        "/api/topic-radar/items", params={"data_origin": "live", "limit": 50}
+    )
+    assert live_resp.status_code == 200, live_resp.text
+    live_body = live_resp.json()
+    assert live_body["total"] == 3
+    assert {item["data_origin"] for item in live_body["items"]} == {
+        "live_tikhub",
+        "live_monid",
+        "live_hybrid",
+    }
+
+    exact_live = await client.get(
+        "/api/topic-radar/items",
+        params={"data_origin": "live_tikhub", "limit": 50},
+    )
+    assert exact_live.status_code == 200, exact_live.text
+    assert exact_live.json()["total"] == 1
+    assert exact_live.json()["items"][0]["data_origin"] == "live_tikhub"
+
+    offline = await client.get(
+        "/api/topic-radar/items",
+        params={"data_origin": "offline_fixture", "limit": 50},
+    )
+    assert offline.status_code == 200, offline.text
+    assert offline.json()["total"] == 1
+    assert offline.json()["items"][0]["data_origin"] == "offline_fixture"
+
+    manual = await client.get(
+        "/api/topic-radar/items",
+        params={"data_origin": "manual_import", "limit": 50},
+    )
+    assert manual.status_code == 200, manual.text
+    assert manual.json()["total"] == 1
+    assert manual.json()["items"][0]["data_origin"] == "manual_import"
+
+    live_export = await client.get(
+        "/api/topic-radar/items/export",
+        params={"format": "json", "data_origin": "live"},
+    )
+    assert live_export.status_code == 200, live_export.text
+    export_body = live_export.json()
+    assert export_body["count"] == 3
+    assert {item["data_origin"] for item in export_body["items"]} == {
+        "live_tikhub",
+        "live_monid",
+        "live_hybrid",
+    }
+
+    invalid = await client.get(
+        "/api/topic-radar/items", params={"data_origin": "bogus_origin"}
+    )
+    assert invalid.status_code == 400
+    assert "data_origin must be one of" in invalid.json()["detail"]

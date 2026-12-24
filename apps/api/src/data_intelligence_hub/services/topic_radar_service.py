@@ -1969,10 +1969,17 @@ def _build_item_statement(
             TopicRadarItem.source_type == filters.source_type.strip()
         )
     if filters.data_origin is not None:
-        statement = statement.where(
-            TopicRadarItem.data_origin
-            == _validate_data_origin(filters.data_origin.strip())
-        )
+        requested_origin = filters.data_origin.strip()
+        if requested_origin == "live":
+            # 前端"实时数据"桶：匹配 live_hybrid / live_tikhub / live_monid。
+            statement = statement.where(
+                TopicRadarItem.data_origin.like("live\\_%", escape="\\")
+            )
+        else:
+            statement = statement.where(
+                TopicRadarItem.data_origin
+                == _validate_data_origin(requested_origin)
+            )
     if filters.freshness_status is not None:
         freshness = filters.freshness_status.strip().lower()
         cutoff = datetime.now(UTC) - timedelta(hours=AUTO_UPDATE_INTERVAL_HOURS)

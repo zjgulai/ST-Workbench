@@ -57,6 +57,38 @@ const EXPECTED_XLSX_COLUMNS = [
 const EXPECTED_DATA_VALIDATION_COLUMNS = ["D", "E", "F", "G", "H", "K", "L"];
 const EXPECTED_DATA_VALIDATION_COUNT = EXPECTED_DATA_VALIDATION_COLUMNS.length;
 
+const EXPECTED_ROUTE_H1 = {
+  "/overview": "今日待办",
+  "/topic-radar": "Hashtag 词库",
+  "/virals": "热门视频拍法参考",
+  "/voc": "用户痛点原声",
+  "/briefs": "选题单",
+  "/drafts": "脚本草稿",
+  "/profiles": "产品档案",
+  "/watchlist": "定时更新管理",
+  "/sources": "数据连接与今日额度",
+};
+const BANNED_OLD_UI_COPY = [
+  "G7 定量情绪占比锁定为未测",
+  "离线夹具",
+  "abi_migtest",
+  "snapshot_only",
+  "7 要素",
+  "FC-01",
+  "多身份草稿",
+  "话题雷达",
+];
+const VOC_TEMPLATE_BANNED_PHRASES = [
+  "用户自述孕期腰腹重力承载压力",
+  "核心物理诉求聚焦于",
+  "具备第一人称完整佩戴体验",
+];
+const VOC_SUMMARY_BANNED_JARGON = /离线夹具|G7 BLOCKED|7 要素/;
+const OVERVIEW_DISPLAY_BANNED_JARGON =
+  /离线夹具|G7 BLOCKED|7 要素|trend_content_briefs|trend_identity_drafts/;
+// 使用 useSearchParams + Suspense 的客户端页在 SSR 阶段可能只输出 loading fallback。
+const SSR_H1_OPTIONAL_ROUTES = new Set(["/topic-radar", "/briefs", "/drafts"]);
+
 const PROTECTED_ROUTES = [
   "/overview",
   "/topic-radar",
@@ -164,6 +196,136 @@ function decodeXmlEntities(text) {
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
     .replace(/&amp;/g, "&");
+}
+
+function stripScriptsAndCollapsedDetails(html) {
+  let result = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
+  result = result.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+  let searchFrom = 0;
+  while (searchFrom < result.length) {
+    const openIdx = result.toLowerCase().indexOf("<details", searchFrom);
+    if (openIdx === -1) break;
+    const tagRe = /<\/?details\b[^>]*>/gi;
+    tagRe.lastIndex = openIdx;
+    let depth = 0;
+    let endIdx = -1;
+    let match;
+    while ((match = tagRe.exec(result)) !== null) {
+      if (match[0].startsWith("</")) {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = match.index + match[0].length;
+          break;
+        }
+      } else {
+        depth += 1;
+      }
+    }
+    if (endIdx === -1) break;
+    result = result.slice(0, openIdx) + result.slice(endIdx);
+    searchFrom = openIdx;
+  }
+  return result;
+}
+
+function extractH1Text(html) {
+  const match = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
+  if (!match) return null;
+  return match[1]
+    .replace(/<[^>]*>/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function collectOverviewDisplayStrings(payload) {
+  const strings = [];
+  const add = (value) => {
+    if (typeof value === "string" && value.trim().length > 0) strings.push(value);
+  };
+  const addFields = (obj, fields) => {
+    if (!obj || typeof obj !== "object") return;
+    for (const field of fields) add(obj[field]);
+  };
+  const queue = payload?.decision_queue;
+  if (queue && typeof queue === "object") {
+    for (const item of Array.isArray(queue.high_heat_unbriefed_hashtags)
+      ? queue.high_heat_unbriefed_hashtags
+      : []) {
+      addFields(item, [
+        "keyword",
+        "hashtag_display",
+        "meaning_zh",
+        "usage_priority",
+        "heat_trend",
+        "country_code",
+        "platform",
+      ]);
+    }
+    for (const item of Array.isArray(queue.pending_briefs) ? queue.pending_briefs : []) {
+      addFields(item, ["title", "status", "country_code", "locale"]);
+    }
+    for (const item of Array.isArray(queue.pending_drafts) ? queue.pending_drafts : []) {
+      addFields(item, [
+        "title",
+        "brief_title",
+        "status",
+        "country_code",
+        "locale",
+        "checklist_progress",
+      ]);
+    }
+    for (const item of Array.isArray(queue.stale_watched_items)
+      ? queue.stale_watched_items
+      : []) {
+      addFields(item, [
+        "keyword",
+        "hashtag_display",
+        "country_code",
+        "platform",
+        "freshness_status",
+      ]);
+    }
+  }
+  for (const item of Array.isArray(payload?.voc_highlights) ? payload.voc_highlights : []) {
+    addFields(item, [
+      "pain_mechanism_criterion",
+      "reusable_hook_3s",
+      "quote",
+      "text",
+      "title",
+      "platform",
+      "source",
+    ]);
+  }
+  for (const item of Array.isArray(payload?.viral_low_saturation_mechanisms)
+    ? payload.viral_low_saturation_mechanisms
+    : []) {
+    addFields(item, [
+      "name",
+      "definition",
+      "summary",
+      "status_label",
+      "difficulty_label",
+      "recommendation_label",
+    ]);
+  }
+  for (const item of Array.isArray(payload?.profile_coverage) ? payload.profile_coverage : []) {
+    addFields(item, [
+      "name",
+      "product_name",
+      "country_code",
+      "locale",
+      "sub_category",
+      "coverage_status",
+    ]);
+  }
+  return strings;
 }
 
 function extractZipEntry(buf, targetSuffix) {
@@ -397,6 +559,49 @@ async function main() {
     return `schema_head=${schema}`;
   });
 
+  await check(
+    "Authenticated SSR 9 routes -> 200 + plain h1 + no banned old UI copy",
+    async () => {
+      assert(cookieHeader, "missing auth cookie from login step");
+      const missingH1 = [];
+      const mismatchedH1 = [];
+      const bannedHits = [];
+      for (const [route, expectedH1] of Object.entries(EXPECTED_ROUTE_H1)) {
+        const res = await fetch(`${BASE_URL}${route}`, {
+          redirect: "manual",
+          headers: { Cookie: cookieHeader, Accept: "text/html" },
+        });
+        assert(res.status === 200, `GET ${route} expected 200, got ${res.status}`);
+        const html = await res.text();
+        const visibleHtml = stripScriptsAndCollapsedDetails(html);
+        for (const banned of BANNED_OLD_UI_COPY) {
+          if (visibleHtml.includes(banned)) {
+            bannedHits.push(`${route}:${banned}`);
+          }
+        }
+        const h1 = extractH1Text(visibleHtml);
+        if (h1 === null) {
+          if (!SSR_H1_OPTIONAL_ROUTES.has(route)) missingH1.push(route);
+        } else if (h1 !== expectedH1) {
+          mismatchedH1.push(`${route}:${h1}`);
+        }
+      }
+      assert(
+        bannedHits.length === 0,
+        `SSR HTML contains banned old UI copy: ${bannedHits.slice(0, 5).join("; ")}`,
+      );
+      assert(
+        missingH1.length === 0,
+        `SSR HTML missing expected h1 on: ${missingH1.join(", ")}`,
+      );
+      assert(
+        mismatchedH1.length === 0,
+        `SSR HTML h1 mismatch: ${mismatchedH1.join("; ")}`,
+      );
+      return "9 routes 200, plain h1 verified, zero banned old UI copy";
+    },
+  );
+
   await check("GET /api/topic-radar/items?limit=10 -> 200", async () => {
     const res = await fetch(`${BASE_URL}/api/topic-radar/items?limit=10`, {
       headers: { Cookie: cookieHeader },
@@ -507,6 +712,206 @@ async function main() {
     );
     return `n_videos=${nVideos}`;
   });
+
+  await check(
+    "GET /api/trend-workbench/voc/records -> 423 natural summaries + unique reusable hooks",
+    async () => {
+      const pageSize = 200;
+      const allRecords = [];
+      let offset = 0;
+      let total = null;
+      for (let pageIdx = 0; pageIdx < 10; pageIdx += 1) {
+        const res = await fetch(
+          `${BASE_URL}/api/trend-workbench/voc/records?limit=${pageSize}&offset=${offset}`,
+          { headers: { Cookie: cookieHeader } },
+        );
+        assert(res.status === 200, `expected 200 at offset=${offset}, got ${res.status}`);
+        const data = await res.json();
+        if (total === null && typeof data.total === "number") {
+          total = data.total;
+        }
+        const records = Array.isArray(data.records) ? data.records : [];
+        assert(records.length > 0, `voc records page offset=${offset} returned empty`);
+        allRecords.push(...records);
+        offset += records.length;
+        if (total !== null && allRecords.length >= total) break;
+        if (records.length < pageSize) break;
+      }
+      assert(
+        total === EXPECTED_VOC_CANONICAL_RECORDS,
+        `expected voc records total=${EXPECTED_VOC_CANONICAL_RECORDS}, got ${total}`,
+      );
+      assert(
+        allRecords.length === EXPECTED_VOC_CANONICAL_RECORDS,
+        `expected fetched ${EXPECTED_VOC_CANONICAL_RECORDS} voc records, got ${allRecords.length}`,
+      );
+      const seenIds = new Set();
+      const hooks = [];
+      for (const [idx, record] of allRecords.entries()) {
+        assert(record && typeof record === "object", `record[${idx}] invalid`);
+        const id = String(record.canonical_id || "");
+        assert(id.length > 0, `record[${idx}] missing canonical_id`);
+        assert(!seenIds.has(id), `duplicate canonical_id ${id}`);
+        seenIds.add(id);
+        const pain =
+          typeof record.pain_mechanism_criterion === "string"
+            ? record.pain_mechanism_criterion.trim()
+            : "";
+        const hook =
+          typeof record.reusable_hook_3s === "string"
+            ? record.reusable_hook_3s.trim()
+            : "";
+        assert(pain.length > 0, `record ${id} pain_mechanism_criterion empty`);
+        assert(hook.length > 0, `record ${id} reusable_hook_3s empty`);
+        for (const phrase of VOC_TEMPLATE_BANNED_PHRASES) {
+          assert(
+            !pain.includes(phrase),
+            `record ${id} pain_mechanism_criterion contains template phrase: ${phrase}`,
+          );
+          assert(
+            !hook.includes(phrase),
+            `record ${id} reusable_hook_3s contains template phrase: ${phrase}`,
+          );
+        }
+        const summaryText = `${pain} ${hook}`;
+        assert(
+          !VOC_SUMMARY_BANNED_JARGON.test(summaryText),
+          `record ${id} summary contains banned jargon: ${summaryText}`,
+        );
+        hooks.push(hook);
+      }
+      const uniqueHooks = new Set(hooks);
+      assert(
+        uniqueHooks.size === allRecords.length,
+        `reusable_hook_3s unique=${uniqueHooks.size} != records=${allRecords.length}`,
+      );
+      return `records=${allRecords.length}, unique_hooks=${uniqueHooks.size}, zero template phrases`;
+    },
+  );
+
+  await check(
+    "GET /api/trend-workbench/virals/summary + mechanisms/F1 -> plain labels, 3-act stages, natural hooks/comments",
+    async () => {
+      const summaryRes = await fetch(`${BASE_URL}/api/trend-workbench/virals/summary`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(summaryRes.status === 200, `expected 200, got ${summaryRes.status}`);
+      const summary = await summaryRes.json();
+      const mechanisms = Array.isArray(summary.mechanisms) ? summary.mechanisms : [];
+      assert(mechanisms.length > 0, "virals summary mechanisms empty");
+      for (const [idx, mechanism] of mechanisms.entries()) {
+        const name = String(mechanism?.name || mechanism?.cluster_id || `mechanism[${idx}]`);
+        const difficultyLabel =
+          typeof mechanism?.difficulty_label === "string"
+            ? mechanism.difficulty_label.trim()
+            : "";
+        const recommendationLabel =
+          typeof mechanism?.recommendation_label === "string"
+            ? mechanism.recommendation_label.trim()
+            : "";
+        assert(
+          difficultyLabel.length > 0,
+          `mechanism ${name} missing difficulty_label`,
+        );
+        assert(
+          recommendationLabel.length > 0,
+          `mechanism ${name} missing recommendation_label`,
+        );
+        const summaryText =
+          typeof mechanism?.summary === "string" ? mechanism.summary.trim() : "";
+        assert(summaryText.length > 0, `mechanism ${name} summary empty`);
+        assert(
+          !VOC_SUMMARY_BANNED_JARGON.test(summaryText),
+          `mechanism ${name} summary contains banned jargon: ${summaryText}`,
+        );
+        if (typeof mechanism?.status_label === "string" && mechanism.status_label.trim()) {
+          assert(
+            !VOC_SUMMARY_BANNED_JARGON.test(mechanism.status_label),
+            `mechanism ${name} status_label contains banned jargon: ${mechanism.status_label}`,
+          );
+        }
+      }
+      const f1 = mechanisms.find((entry) => {
+        const id = String(entry?.cluster_id || entry?.family_id || entry?.id || "").toUpperCase();
+        return id === "F1";
+      });
+      assert(f1, "virals summary missing F1 mechanism");
+
+      const detailRes = await fetch(`${BASE_URL}/api/trend-workbench/virals/mechanisms/F1`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(detailRes.status === 200, `expected 200, got ${detailRes.status}`);
+      const detail = await detailRes.json();
+      const threeAct = Array.isArray(detail.three_act_structure)
+        ? detail.three_act_structure
+        : [];
+      const stages = threeAct.map((segment) => String(segment?.stage || "").trim());
+      assert(
+        stages.length === 3,
+        `F1 three_act_structure expected 3 segments, got ${stages.length}`,
+      );
+      assert(
+        JSON.stringify(stages) ===
+          JSON.stringify(["0-3 秒怎么抓人", "3-15 秒怎么讲痛点", "15-30 秒怎么给方案"]),
+        `F1 three_act_structure stages mismatch: ${stages.join("/")}`,
+      );
+
+      const reps = Array.isArray(detail.representative_videos)
+        ? detail.representative_videos
+        : [];
+      assert(reps.length > 0, "F1 representative_videos empty");
+      for (const [idx, video] of reps.entries()) {
+        const hook =
+          typeof video?.hook_3s_suggestion === "string"
+            ? video.hook_3s_suggestion.trim()
+            : "";
+        assert(hook.length > 0, `F1 representative_videos[${idx}] hook_3s_suggestion empty`);
+        assert(
+          !hook.includes("为视觉锚点"),
+          `F1 representative_videos[${idx}] hook_3s_suggestion contains template: ${hook}`,
+        );
+        assert(
+          !VOC_SUMMARY_BANNED_JARGON.test(hook),
+          `F1 representative_videos[${idx}] hook_3s_suggestion contains banned jargon`,
+        );
+      }
+
+      const comments = Array.isArray(detail.linked_comments) ? detail.linked_comments : [];
+      assert(comments.length > 0, "F1 linked_comments empty");
+      for (const [idx, comment] of comments.entries()) {
+        const text = typeof comment?.text === "string" ? comment.text.trim() : "";
+        assert(text.length > 0, `F1 linked_comments[${idx}] text empty`);
+        if (typeof comment?.resonance_criterion === "string") {
+          assert(
+            !VOC_SUMMARY_BANNED_JARGON.test(comment.resonance_criterion),
+            `F1 linked_comments[${idx}] resonance_criterion contains banned jargon`,
+          );
+        }
+      }
+      return `mechanisms=${mechanisms.length}, F1 stages=3 exact, reps=${reps.length}, comments=${comments.length}`;
+    },
+  );
+
+  await check(
+    "GET /api/trend-workbench/overview -> direct-display text plain (no banned jargon)",
+    async () => {
+      const res = await fetch(`${BASE_URL}/api/trend-workbench/overview`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const data = await res.json();
+      const displayStrings = collectOverviewDisplayStrings(data);
+      assert(displayStrings.length > 0, "overview direct-display strings empty");
+      const hits = displayStrings.filter((text) =>
+        OVERVIEW_DISPLAY_BANNED_JARGON.test(text),
+      );
+      assert(
+        hits.length === 0,
+        `overview direct-display text contains banned jargon: ${hits.slice(0, 3).join(" | ")}`,
+      );
+      return `display_strings=${displayStrings.length}, zero banned jargon`;
+    },
+  );
 
   await check("GET /api/trend-workbench/briefs + md export -> 200", async () => {
     const res = await fetch(`${BASE_URL}/api/trend-workbench/briefs`, {

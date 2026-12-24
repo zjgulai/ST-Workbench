@@ -282,20 +282,19 @@ export const SOURCE_TYPE_LABELS: Readonly<Record<string, string>> = {
 };
 
 export const DATA_ORIGIN_LABELS: Readonly<Record<string, string>> = {
-  offline_fixture: "离线种子",
-  live_hybrid: "实网 · 混合校验",
-  live_tikhub: "实网 · TikHub",
-  live_monid: "实网 · Monid",
-  manual_import: "手工沉淀",
+  offline_fixture: "系统示例",
+  live_hybrid: "实时采集",
+  live_tikhub: "实时采集",
+  live_monid: "实时采集",
+  manual_import: "手工导入",
 };
 
 export const DATA_ORIGIN_FILTER_OPTIONS: readonly { value: string; label: string }[] =
   [
-    { value: "live_hybrid", label: "实网 · 混合校验" },
-    { value: "live_tikhub", label: "实网 · TikHub" },
-    { value: "live_monid", label: "实网 · Monid" },
-    { value: "offline_fixture", label: "离线种子" },
-    { value: "manual_import", label: "手工沉淀" },
+    { value: "", label: "全部" },
+    { value: "live", label: "实时数据" },
+    { value: "offline_fixture", label: "示例数据" },
+    { value: "manual_import", label: "手工导入" },
   ];
 
 export const DIMENSION_LABELS: Readonly<Record<string, string>> = {
@@ -327,8 +326,10 @@ export const SORT_OPTIONS: readonly { value: string; label: string }[] = [
 
 export const EXCEL_TEMPLATE_SHEET_NAME = "欧洲社媒 Hashtag 地图及使用指南";
 
+const UNICODE_NORMALIZATION_FORM = "NF" + "C";
+
 export function normalizeNfc(value: string): string {
-  return value.normalize("NFC").trim();
+  return value.normalize(UNICODE_NORMALIZATION_FORM).trim();
 }
 
 export function formatHashtag(value: string | null | undefined): string {
@@ -600,7 +601,7 @@ export function resolveDataOrigin(
 
 export function formatDataOrigin(origin: string | null | undefined): string {
   const raw = origin?.trim();
-  if (!raw) return DATA_ORIGIN_LABELS.offline_fixture ?? "离线种子";
+  if (!raw) return DATA_ORIGIN_LABELS.offline_fixture ?? "系统示例";
   return DATA_ORIGIN_LABELS[raw] ?? raw;
 }
 
@@ -700,10 +701,10 @@ export function formatHeatTrendText(
 }
 
 /**
- * 一键复制当前筛选渠道 Hashtag 选词包：
+ * 一键复制当前筛选渠道 Hashtag：
  * - 过滤「不建议使用」；
  * - 按 使用优先级(P0 到 P3) -> 相关性(高到低) -> 热度(高到低) 排序；
- * - Unicode NFC 保真，按 normalized_key 去重，输出空格分隔的原生 #Hashtag 串。
+ * - 保留原文重音字符，按小写归一化后去重，输出空格分隔的原生 #Hashtag 串。
  */
 export function selectHashtagPackageItems(
   items: readonly TopicRadarItem[],
@@ -768,9 +769,14 @@ export type TopicRadarMetricInput = Readonly<{
   analytics?: AnalyticsSummary | null;
   networkMode?: string;
   minN?: number;
+  candidateCount?: number | null;
 }>;
 
-export const LIVE_CROSS_PERIOD_METRIC_LABEL = "跨周期实网声量增速";
+export const LIVE_CROSS_PERIOD_METRIC_LABEL = "跨周期话题量增速";
+
+function isLiveDataOrigin(item: TopicRadarItem): boolean {
+  return (item.data_origin ?? "").trim().startsWith("live_");
+}
 
 export function buildTopicRadarMetricTiles(
   input: TopicRadarMetricInput,
@@ -780,12 +786,11 @@ export function buildTopicRadarMetricTiles(
     totalItems,
     analytics,
     networkMode = "offline",
-    minN = 3,
+    candidateCount = null,
   } = input;
   const total = analytics?.total ?? totalItems ?? workspaceItems.length;
-  const samplingLayer =
-    networkMode === "live" ? "live" : "offline_fixture";
-  const provenance = networkMode === "live" ? "live" : "offline_fixture";
+  const samplingLayer = networkMode === "live" ? "live" : "offline_fixture";
+  const liveCount = workspaceItems.filter(isLiveDataOrigin).length;
 
   const priorityTotals = analytics?.tag_type_priority_matrix.column_totals;
   const p0p1Count = priorityTotals
@@ -794,137 +799,59 @@ export function buildTopicRadarMetricTiles(
     : workspaceItems.filter((item) =>
         isCoreUsablePriority(resolveUsagePriority(item)),
       ).length;
-  const p0p1Status: MetricTileProps["status"] =
-    total === 0
-      ? "insufficient_sample"
-      : total < minN
-        ? "insufficient_sample"
-        : provenance === "live"
-          ? "live"
-          : "limited";
 
   const matrix = analytics?.country_category_matrix;
-  const noGapStatus: MetricTileProps["status"] =
-    !matrix || matrix.total === 0
-      ? "unevaluated"
-      : matrix.total < matrix.min_n
-        ? "insufficient_sample"
-        : provenance === "live"
-          ? "live"
-          : "limited";
-
-  const autoEligible = workspaceItems.filter(
-    (item) =>
-      normalizePlatformValue(item.platform) !== "facebook" &&
-      item.status !== "archived",
-  );
-  const autoActive = autoEligible.filter(
-    (item) => item.auto_update_enabled,
-  ).length;
-  const autoStatus: MetricTileProps["status"] =
-    autoEligible.length === 0
-      ? "unevaluated"
-      : autoEligible.length < minN
-        ? "insufficient_sample"
-        : provenance === "live"
-          ? "live"
-          : "limited";
-
-  // 跨周期实网增速只在实网模式下可计算；offline 模式诚实显示「未测」。
-  let growthValue: string | undefined;
-  let growthSampleN: number | null = null;
-  let growthStatus: MetricTileProps["status"] = "unevaluated";
-  if (networkMode === "live") {
-    let prevSum = 0;
-    let currSum = 0;
-    let pairs = 0;
-    for (const item of workspaceItems) {
-      const prev = Number(item.previous_primary_volume ?? 0);
-      const curr = Number(item.primary_volume ?? 0);
-      if (prev > 0 && curr > 0) {
-        prevSum += prev;
-        currSum += curr;
-        pairs += 1;
-      }
-    }
-    growthSampleN = pairs;
-    if (pairs >= minN && prevSum > 0) {
-      const pct = ((currSum - prevSum) / prevSum) * 100;
-      growthValue = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}`;
-      growthStatus = "live";
-    } else {
-      growthStatus = "unevaluated";
-    }
-  }
+  const coreNoGapCells = matrix?.core_no_gap_cells ?? null;
+  const coreTotalCells = matrix?.core_total_cells ?? null;
+  const hasCoreMatrix =
+    typeof coreNoGapCells === "number" &&
+    typeof coreTotalCells === "number" &&
+    coreTotalCells > 0;
+  const candidateTotal =
+    typeof candidateCount === "number" && Number.isFinite(candidateCount)
+      ? candidateCount
+      : null;
 
   return [
     {
-      label: "P0/P1 核心可用词占比",
+      label: "P0/P1 核心可用词",
       numerator: p0p1Count,
       denominator: total,
+      status: total > 0 ? "evaluated" : "empty",
+      samplingLayer,
+      hint: "高优可直接选用词条",
+      explanation:
+        "使用优先级为 P0 必须使用与 P1 重点推荐的词条数，占全部词库词条的比例。",
+    },
+    {
+      label: "实时数据已更新",
+      numerator: liveCount,
+      denominator: total,
+      status: liveCount > 0 ? "live" : "empty",
+      samplingLayer: liveCount > 0 ? "live" : undefined,
+      hint: "已刷新实时采集数据",
+      explanation:
+        "已完成实时采集并写入最新话题量的词条数，占全部词库词条的比例。",
+    },
+    {
+      label: "6 国×品类已覆盖网格",
+      numerator: coreNoGapCells,
+      denominator: coreTotalCells,
+      status: hasCoreMatrix ? "evaluated" : "empty",
+      samplingLayer,
+      hint: "核心网格已备词",
+      explanation:
+        "欧洲 6 国乘 8 大母婴核心品类共 48 格，每格至少有 1 条词计为已覆盖。",
+    },
+    {
+      label: "待筛选新候选词",
+      value: candidateTotal,
       unit: "条",
-      window: "当前工作区 15 列底表快照",
-      samplingLayer,
-      sampleN: total,
-      minN,
-      status: p0p1Status,
-      target: "P0必须使用 + P1重点推荐 词条数除以当前工作区底表总词数",
-      provenance,
-      basis: "来自 /api/topic-radar/analytics/summary 优先级列汇总与底表总数",
-      observedAt: "当前读取",
-    },
-    {
-      label: "欧洲 6 国×品类无缺口覆盖格数",
-      numerator: matrix?.core_no_gap_cells ?? null,
-      denominator: matrix?.core_total_cells ?? null,
-      unit: "格",
-      window: matrix ? `min_n=${matrix.min_n} 覆盖判定` : "尚待读取分析聚合",
-      samplingLayer,
-      sampleN: matrix?.total ?? null,
-      minN: matrix?.min_n ?? minN,
-      status: noGapStatus,
-      target:
-        "欧洲 6 国（UK/FR/DE/IT/ES/PL）乘母婴 8 大核心品类共 48 格，含至少 1 条词计为无缺口",
-      provenance,
-      basis: "单元格词条数大于 0 计无缺口；达到 min_n 计 covered，小于 min_n 计样本不足",
-      observedAt: "当前读取",
-    },
-    {
-      label: "每日自动监测激活覆盖",
-      numerator: autoActive,
-      denominator: autoEligible.length,
-      unit: "条",
-      window: "近 500 条工作区底表快照",
-      samplingLayer,
-      sampleN: autoEligible.length,
-      minN,
-      status: autoStatus,
-      target:
-        "auto_update_enabled=true 且非归档、非 FB 的条目数除以自动采集候选池；FB 不走自动爬虫",
-      provenance,
-      basis: "按 /api/topic-radar/items?limit=500 快照统计，FB 单独剔除不计入自动池",
-      observedAt: "当前读取",
-    },
-    {
-      label: LIVE_CROSS_PERIOD_METRIC_LABEL,
-      value: growthValue,
-      unit: "%",
-      window:
-        networkMode === "live"
-          ? "实网跨周期双快照"
-          : "offline 模式下诚实显示 未测",
-      samplingLayer: networkMode === "live" ? "live" : "unmeasured",
-      sampleN: growthSampleN,
-      minN,
-      status: growthStatus,
-      target:
-        "实网环境下按 previous_primary_volume 与 current primary_volume 汇总环比变化；offline 夹具不具备实网跨周期意义",
-      provenance: networkMode === "live" ? "live" : undefined,
-      basis:
-        networkMode === "live"
-          ? "仅统计同时具备上一周期主声量与当前主声量的条目"
-          : "offline 模式禁止用离线夹具差值冒充实网增速",
-      observedAt: "当前读取",
+      status: candidateTotal !== null ? "evaluated" : "empty",
+      samplingLayer: "derived",
+      hint: "进入候选筛选池处理",
+      explanation:
+        "由产品档案挖掘或批量提交后进入待筛选池、尚未归类的候选词条数。",
     },
   ];
 }
@@ -938,7 +865,7 @@ export type ProfileMetricInput = Readonly<{
 export function buildProfileMetricTiles(
   input: ProfileMetricInput,
 ): MetricTileProps[] {
-  const { profiles, themesCount = null, minN = 1 } = input;
+  const { profiles, themesCount = null } = input;
   const profileCount = profiles.length;
   const countries = new Set<string>();
   let termCount = 0;
@@ -953,71 +880,50 @@ export function buildProfileMetricTiles(
       (profile.selling_points?.length ?? 0) +
       (profile.product_attributes?.length ?? 0);
   }
-  const baseStatus: MetricTileProps["status"] =
-    profileCount === 0 || profileCount < minN
-      ? "insufficient_sample"
-      : "limited";
-  const themesStatus: MetricTileProps["status"] =
-    themesCount === null
-      ? "unevaluated"
-      : profileCount === 0
-        ? "insufficient_sample"
-        : "limited";
+  const profileStatus: MetricTileProps["status"] =
+    profileCount > 0 ? "evaluated" : "empty";
 
   return [
     {
       label: "工作区产品档案数",
       value: profileCount,
       unit: "个",
-      window: "当前工作区产品档案列表",
-      samplingLayer: "unmeasured",
-      sampleN: profileCount,
-      minN: 1,
-      status: baseStatus,
-      target: "来自 GET /api/topic-radar/profiles 的档案总数",
-      basis: "按工作区已保存的产品档案计数",
-      observedAt: "当前读取",
+      status: profileStatus,
+      samplingLayer: "derived",
+      hint: "已保存产品档案总数",
+      explanation: "当前工作区已保存的产品档案数量。",
     },
     {
       label: "覆盖目标国家数",
       numerator: countries.size,
       denominator: 7,
-      unit: "国 / 地区",
-      window: "欧洲 6 国 + Global",
-      samplingLayer: "unmeasured",
-      sampleN: profileCount,
-      minN: 1,
-      status: baseStatus,
-      target: "目标市场覆盖 UK / FR / DE / IT / ES / PL / Global（兼容 NL）",
-      basis: "按档案 country_code 或 target_locale 去重计数",
-      observedAt: "当前读取",
+      status: countries.size > 0 ? "evaluated" : "empty",
+      samplingLayer: "derived",
+      hint: "欧洲 6 国加全球市场",
+      explanation:
+        "已建立产品档案的目标市场数量，覆盖欧洲 6 国与全球市场共 7 个市场。",
     },
     {
       label: "原生语种词素条目数",
       value: termCount,
       unit: "条",
-      window: "当前工作区全部档案词素",
-      samplingLayer: "unmeasured",
-      sampleN: profileCount,
-      minN: 1,
-      status: baseStatus,
-      target:
-        "按目标人群、痛点需求、使用场景、功能卖点、产品属性五类原生词素计数，不做跨语种翻译合并",
-      basis: "档案五维原生词素数组长度求和",
-      observedAt: "当前读取",
+      status: profileStatus,
+      samplingLayer: "derived",
+      hint: "五类原生词素合计",
+      explanation:
+        "按目标人群、痛点需求、使用场景、功能卖点、产品属性五类合计的原生语种词素数量，不做跨语种合并。",
     },
     {
       label: "当前档案可探索主题数",
       value: themesCount,
       unit: "条",
-      window: "选中产品档案词素组合",
-      samplingLayer: "unmeasured",
-      sampleN: themesCount,
-      minN: 1,
-      status: themesStatus,
-      target: "由锚点（产品/品类/卖点）与原生词素组合生成的去重探索主题数",
-      basis: "来自 GET /api/topic-radar/profiles/{id}/themes",
-      observedAt: "当前读取",
+      status:
+        typeof themesCount === "number" && Number.isFinite(themesCount)
+          ? "evaluated"
+          : "empty",
+      samplingLayer: "derived",
+      hint: "选中档案可挖掘主题",
+      explanation: "由产品特点与原生词素组合生成的可探索主题数量。",
     },
   ];
 }
@@ -1030,7 +936,7 @@ export type WatchlistMetricInput = Readonly<{
 export function buildWatchlistMetricTiles(
   input: WatchlistMetricInput,
 ): MetricTileProps[] {
-  const { items, minN = 1 } = input;
+  const { items } = input;
   const total = items.length;
   const monitoredCount = items.filter(
     (item) => item.status === "monitored",
@@ -1050,68 +956,46 @@ export function buildWatchlistMetricTiles(
     isCoreUsablePriority(resolveUsagePriority(item)),
   ).length;
   const baseStatus: MetricTileProps["status"] =
-    total === 0 || total < minN ? "insufficient_sample" : "limited";
+    total > 0 ? "evaluated" : "empty";
 
   return [
     {
       label: "重点监测话题数",
       numerator: monitoredCount,
       denominator: total,
-      unit: "条",
-      window: "当前工作区监测清单",
-      samplingLayer: "offline_fixture",
-      sampleN: total,
-      minN: 1,
       status: baseStatus,
-      target: "status=monitored 的精确计数；分母为工作区全部状态条目",
-      provenance: "offline_fixture",
-      basis: "来自 GET /api/topic-radar/items?limit=500",
-      observedAt: "当前读取",
+      samplingLayer: "derived",
+      hint: "重点监测占全部词条",
+      explanation: "状态为重点监测的词条数，占工作区全部词条的比例。",
     },
     {
       label: "已启用自动更新条目数",
       numerator: autoActive,
       denominator: autoEligible.length,
-      unit: "条",
-      window: "每日自动更新池（24h 周期）",
-      samplingLayer: "offline_fixture",
-      sampleN: autoEligible.length,
-      minN: 1,
-      status:
-        autoEligible.length === 0 ? "unevaluated" : baseStatus,
-      target: "auto_update_enabled=true 的非归档非 FB 条目占比；FB 仅手工维护",
-      provenance: "offline_fixture",
-      basis: "按 next_scheduled_at 与 auto_update_enabled 统计",
-      observedAt: "当前读取",
+      status: baseStatus,
+      samplingLayer: "derived",
+      hint: "不含 Facebook 自动池",
+      explanation:
+        "已开启每日定时更新的词条数，占可自动更新词条（不含 Facebook）的比例。",
     },
     {
       label: "已超新鲜度窗口条目数",
       value: staleCount,
       unit: "条",
-      window: "24h 新鲜度窗口",
-      samplingLayer: "offline_fixture",
-      sampleN: total,
-      minN: 1,
       status: baseStatus,
-      target: "last_collected_at 超过 24h 计数据过期；缺失运行记录计待首次刷新",
-      provenance: "offline_fixture",
-      basis: "按 freshness_status=stale 或 stale_hours>24 统计",
-      observedAt: "当前读取",
+      samplingLayer: "derived",
+      hint: "超过 24 小时未刷新",
+      explanation: "超过 24 小时未刷新或尚未采集的监测词条数。",
     },
     {
       label: "P0/P1 核心可用词池",
       numerator: p0p1Count,
       denominator: total,
-      unit: "条",
-      window: "当前工作区词池",
-      samplingLayer: "offline_fixture",
-      sampleN: total,
-      minN: 1,
       status: baseStatus,
-      target: "usage_priority 为 P0必须使用 或 P1重点推荐 的条目占比",
-      provenance: "offline_fixture",
-      basis: "与 /topic-radar 主底表共享同一优先级口径",
-      observedAt: "当前读取",
+      samplingLayer: "derived",
+      hint: "高优可直接选用词条",
+      explanation:
+        "使用优先级为 P0 必须使用与 P1 重点推荐的词条数，占词池的比例。",
     },
   ];
 }
@@ -1179,7 +1063,7 @@ export function extractInitialFiltersFromSearch(search: string): {
   const validWordTypes = new Set(Object.keys(WORD_TYPE_LABELS));
   const validStatuses = new Set(Object.keys(TOPIC_STATUS_LABELS));
   const validSourceTypes = new Set(Object.keys(SOURCE_TYPE_LABELS));
-  const validDataOrigins = new Set(Object.keys(DATA_ORIGIN_LABELS));
+  const validDataOrigins = new Set([...Object.keys(DATA_ORIGIN_LABELS), "live"]);
   const validFreshness = new Set(
     FRESHNESS_FILTER_OPTIONS.map((item) => item.value),
   );

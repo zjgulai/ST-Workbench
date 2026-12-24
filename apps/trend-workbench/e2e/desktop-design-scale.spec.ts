@@ -1,7 +1,19 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const FOOTER_IRON_LAW =
-  "证据边界铁律：离线夹具与受限样本不等于全网真相 · 机器输出趋势判据与多身份草稿，最终选题与发布须经人工拍板";
+  "欧洲母婴社媒选词与脚本工作台 · 平台数据供选词排期参考，发布前请核对当地广告规范";
+
+const EXPECTED_H1_BY_ROUTE: Readonly<Record<string, string>> = {
+  "/overview": "今日待办",
+  "/topic-radar": "Hashtag 词库",
+  "/virals": "热门视频拍法参考",
+  "/voc": "用户痛点原声",
+  "/briefs": "选题单",
+  "/drafts": "脚本草稿",
+  "/profiles": "产品档案",
+  "/watchlist": "定时更新管理",
+  "/sources": "数据连接与今日额度",
+};
 
 const SHELL_ROUTES = [
   "/overview",
@@ -13,6 +25,36 @@ const SHELL_ROUTES = [
   "/profiles",
   "/watchlist",
   "/sources",
+] as const;
+
+const EXPECTED_NAV_LABELS = [
+  "今日待办",
+  "Hashtag 词库",
+  "热门视频参考",
+  "用户痛点原声",
+  "选题单",
+  "脚本草稿",
+  "产品档案",
+  "定时更新",
+  "数据连接与额度",
+] as const;
+
+/** UX-3 全站可见正文禁词表（默认页面可见文本，不含默认折叠的诊断区）。 */
+const BANNED_JARGON_TERMS = [
+  "G7",
+  "G7 BLOCKED",
+  "metric_rows",
+  "7 要素",
+  "离线夹具",
+  "冻结快照",
+  "话题雷达",
+  "多身份",
+  "abi_migtest",
+  "snapshot_only",
+  "source_status",
+  "FC-01",
+  "replicability 评估层",
+  "replicability",
 ] as const;
 
 const EMOJI_REGEX =
@@ -32,8 +74,8 @@ const FORBIDDEN_SYMBOLS = [
 
 async function loginAsDemo(page: Page): Promise<void> {
   const email = process.env.E2E_DEMO_EMAIL;
-  const password = process.env.E2E_DEMO_PASSWORD;
-  if (!email || !password) {
+  const demoPassword = process.env.E2E_DEMO_PASSWORD;
+  if (!email || !demoPassword) {
     throw new Error(
       "缺少 E2E_DEMO_EMAIL 或 E2E_DEMO_PASSWORD 环境变量，请通过 scripts/run-e2e.mjs 运行 E2E。",
     );
@@ -41,13 +83,13 @@ async function loginAsDemo(page: Page): Promise<void> {
 
   await page.goto("/login", { waitUntil: "domcontentloaded" });
   await page.locator("#login-email").fill(email);
-  await page.locator("#login-password").fill(password);
+  await page.locator("#login-password").fill(demoPassword);
   await page.getByRole("button", { name: "登录", exact: true }).click();
 
   await expect
     .poll(() => new URL(page.url()).pathname, { timeout: 20_000 })
     .toBe("/overview");
-  await expect(page.locator("#main h1")).toHaveText("今日起势");
+  await expect(page.locator("#main h1")).toHaveText("今日待办");
 }
 
 async function waitForPageSettled(page: Page): Promise<void> {
@@ -65,11 +107,21 @@ async function waitForPageSettled(page: Page): Promise<void> {
 async function assertShellDesignScale(page: Page): Promise<void> {
   const sidebar = page.locator('aside[aria-label="主导航边栏"]');
   const topbar = page.locator("header.sticky");
-  const footer = page.locator('footer[aria-label="证据边界铁律"]');
+  const footer = page.locator('footer[aria-label="页脚说明"]');
 
   await expect(sidebar).toBeVisible();
   await expect(topbar).toBeVisible();
   await expect(footer).toBeVisible();
+
+  await expect(
+    sidebar.getByText("欧洲母婴社媒工作台", { exact: true }),
+  ).toBeVisible();
+  for (const label of EXPECTED_NAV_LABELS) {
+    await expect(sidebar.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(
+    topbar.getByText(/实时采集中|示例数据模式/).first(),
+  ).toBeVisible();
 
   const expandedBox = await sidebar.boundingBox();
   expect(expandedBox, "主导航边栏展开态应有布局盒模型").not.toBeNull();
@@ -80,7 +132,7 @@ async function assertShellDesignScale(page: Page): Promise<void> {
   expect(Math.round(topbarBox!.height)).toBe(56);
 
   const footerBox = await footer.boundingBox();
-  expect(footerBox, "底部证据边界铁律栏应有布局盒模型").not.toBeNull();
+  expect(footerBox, "底部说明栏应有布局盒模型").not.toBeNull();
   expect(Math.round(footerBox!.height)).toBe(32);
   await expect(footer).toHaveText(FOOTER_IRON_LAW);
   const footerText = (await footer.innerText()).trim();
@@ -137,6 +189,13 @@ async function assertNoForbiddenContent(page: Page, route: string): Promise<void
     ).toBe(false);
   }
 
+  for (const term of BANNED_JARGON_TERMS) {
+    expect(
+      bodyText.includes(term),
+      `路由 ${route} 可见正文出现禁用术语「${term}」`,
+    ).toBe(false);
+  }
+
   const canvasCount = await page.locator("#main canvas").count();
   expect(
     canvasCount,
@@ -145,6 +204,54 @@ async function assertNoForbiddenContent(page: Page, route: string): Promise<void
 }
 
 test.describe.configure({ mode: "serial" });
+
+test("桌面端 /overview 首屏信息密度：核心指标与首条待办在 1440x900 首屏可见", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginAsDemo(page);
+  await waitForPageSettled(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  const main = page.locator("#main");
+  await expect(main).not.toContainText("证据边界铁律");
+  await expect(main).not.toContainText("7 要素");
+  await expect(main.locator('[role="note"]')).toHaveCount(0);
+
+  const kpiSection = page.locator('#main section[aria-label="今日核心数字"]');
+  await expect(kpiSection).toBeVisible();
+  const kpiCards = kpiSection.locator(
+    'section[aria-label="核心指标摘要"] > div',
+  );
+  await expect(kpiCards).toHaveCount(4);
+  for (let index = 0; index < 4; index += 1) {
+    const card = kpiCards.nth(index);
+    await expect(card).toBeVisible();
+    const box = await card.boundingBox();
+    expect(box, `第 ${index + 1} 张 KPI 卡片应有布局盒模型`).not.toBeNull();
+    expect(box!.height, `第 ${index + 1} 张 KPI 卡片高度应 <= 96px`).toBeLessThanOrEqual(
+      96,
+    );
+  }
+
+  const kpiBox = await kpiSection.boundingBox();
+  expect(kpiBox, "核心指标区块应有布局盒模型").not.toBeNull();
+  expect(kpiBox!.y).toBeGreaterThanOrEqual(0);
+  expect(kpiBox!.y + kpiBox!.height).toBeLessThanOrEqual(900);
+
+  const prioritySection = page.locator(
+    '#main section[aria-label="优先处理事项"]',
+  );
+  await expect(prioritySection).toBeVisible();
+  const firstTodo = prioritySection
+    .locator('[role="tabpanel"] li')
+    .first();
+  await expect(firstTodo).toBeVisible();
+  const firstTodoBox = await firstTodo.boundingBox();
+  expect(firstTodoBox, "首条待办事项应有布局盒模型").not.toBeNull();
+  expect(firstTodoBox!.y).toBeGreaterThanOrEqual(0);
+  expect(firstTodoBox!.y + firstTodoBox!.height).toBeLessThanOrEqual(900);
+});
 
 test("桌面端设计尺度、9 个主路由完整巡检与 /dashboard 404 门禁", async ({
   page,
@@ -169,6 +276,7 @@ test("桌面端设计尺度、9 个主路由完整巡检与 /dashboard 404 门�
 
       const h1Count = await page.locator("#main h1").count();
       expect(h1Count, `路由 ${route} 的 #main 内必须恰好有 1 个 h1`).toBe(1);
+      await expect(mainHeading).toHaveText(EXPECTED_H1_BY_ROUTE[route]);
 
       await assertNoForbiddenContent(page, route);
 

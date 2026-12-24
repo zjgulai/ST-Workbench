@@ -41,7 +41,7 @@ export function InputField({
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          "min-h-[36px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-3 py-2 text-[14px] leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60",
+          "min-h-[36px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-3 py-2 text-[14px] leading-[22px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:border-[var(--border-hairline)] disabled:bg-[var(--neutral-bg)] disabled:text-[var(--text-muted)]",
           error ? "border-[var(--danger-fg)]" : undefined,
           className,
         )}

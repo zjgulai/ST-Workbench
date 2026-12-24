@@ -11,10 +11,10 @@ export default function DraftsPage() {
           className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-4"
         >
           <p className="text-[14px] leading-[22px] font-semibold text-[var(--text-primary)]">
-            正在加载多身份草稿工作台
+            正在加载脚本草稿
           </p>
           <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
-            正在准备双身份草稿列表与 1:1 并排对照编辑器。
+            正在准备两份脚本与定稿核对区。
           </p>
         </section>
       }

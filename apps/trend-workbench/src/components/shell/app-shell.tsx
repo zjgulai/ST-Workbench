@@ -78,7 +78,7 @@ export function AppShell({ children }: AppShellProps) {
         </main>
 
         <footer
-          aria-label="证据边界铁律"
+          aria-label="页脚说明"
           className="flex h-[32px] shrink-0 items-center border-t border-[var(--border-hairline)] bg-[var(--surface-secondary)] px-4"
         >
           <p

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Plus, RefreshCw, Save } from "lucide-react";
+import { Archive, Plus, RefreshCw, Save } from "lucide-react";
 import type {
   ItemUpdatePayload,
   TopicRadarItem,
@@ -21,13 +21,13 @@ import {
   formatCategoryList,
   formatChannelList,
   formatCount,
+  formatDataOrigin,
   formatDataUpdatedAt,
   formatFreshnessLabel,
   formatHashtag,
   formatMeaning,
   formatOwner,
   formatPrimaryVolume,
-  freshnessBadgeVariant,
   heatDeltaText,
   isCoreUsablePriority,
   metaCountryOptions,
@@ -36,18 +36,14 @@ import {
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
-  dataOriginBadgeVariant,
-  formatDataOrigin,
   resolveDataOrigin,
   resolveHeatTrend,
   resolveRelevance,
   resolveStatCaliber,
   resolveTagType,
   resolveUsagePriority,
-  toPlatformShortCode,
   trendBadgeVariant,
 } from "@/lib/topic-radar";
-import { truncateIdentifier } from "@/lib/format";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import { sanitizeSamplePosts } from "@/lib/topic-radar-phase2";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
@@ -55,6 +51,7 @@ import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
 import { CheckboxChip, SelectField } from "@/components/ui/form-controls";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Icon } from "@/components/ui/icon";
 
 const STATUS_OPTIONS = [
@@ -62,6 +59,13 @@ const STATUS_OPTIONS = [
   { value: "monitored", label: "重点监测" },
   { value: "archived", label: "已忽略归档" },
 ];
+
+function volumeUnitLabel(caliber: string): string {
+  if (caliber === "帖子量") return "帖";
+  if (caliber === "视频量") return "条视频";
+  if (caliber === "浏览量") return "次播放";
+  return "";
+}
 
 function mergeOptions(
   base: readonly { value: string; label: string }[],
@@ -194,18 +198,27 @@ export function HashtagDrawer({
   );
 
   if (!item) return null;
+
   const isFacebook = item.platform === "facebook";
   const hashtag = formatHashtag(item.hashtag_display ?? item.keyword);
   const dataOrigin = resolveDataOrigin(item);
+  const volumeText = formatPrimaryVolume(item);
+  const volumeCaliber = resolveStatCaliber(item);
+  const volumeUnit =
+    volumeText === "不可获取" || volumeText === "未测"
+      ? ""
+      : volumeUnitLabel(volumeCaliber);
   const caliberNote = item.volume_caliber_note
     ? sanitizeDisplayText(item.volume_caliber_note)
-    : "未标注统计口径说明";
+    : "";
 
-  function handleSave(): void {
-    if (!item) return;
+  function buildPayload(nextStatus?: string): ItemUpdatePayload {
+    if (!item) {
+      return {};
+    }
     const cleanedMeaning = normalizeNfc(meaningZh);
     const cleanedOwner = normalizeNfc(ownerName);
-    const payload: ItemUpdatePayload = {
+    return {
       meaning_zh:
         cleanedMeaning.length === 0 || cleanedMeaning === "未标注"
           ? null
@@ -213,7 +226,7 @@ export function HashtagDrawer({
       tag_type: tagType,
       usage_priority: usagePriority,
       relevance_level: relevanceLevel,
-      status,
+      status: nextStatus ?? status,
       heat_trend: heatTrend,
       country_code: countryCode,
       stat_caliber: statCaliber,
@@ -225,7 +238,16 @@ export function HashtagDrawer({
       target_audiences: selectedAudiences,
       marketing_channels: selectedChannels,
     };
-    onSave(item, payload);
+  }
+
+  function handleSave(): void {
+    if (!item) return;
+    onSave(item, buildPayload());
+  }
+
+  function handleArchive(): void {
+    if (!item) return;
+    onSave(item, buildPayload("archived"));
   }
 
   return (
@@ -233,8 +255,8 @@ export function HashtagDrawer({
       open={item !== null}
       side
       onClose={onClose}
-      title={`治理词条 ${hashtag}`}
-      description="直接编辑 15 列标准底表中的业务治理字段；保存后立即同步底表与分析矩阵。"
+      title={`词条详情 ${hashtag}`}
+      description="查看核心话题量与近期热门原帖，并在下方维护 15 列标准属性。"
       footer={
         <>
           <Button
@@ -244,8 +266,8 @@ export function HashtagDrawer({
             disabled={refreshing || isFacebook}
             title={
               isFacebook
-                ? "FB 仅手工维护，不支持自动刷新"
-                : "重新执行一次离线采集并推算近期热度趋势"
+                ? "Facebook 仅支持手工维护，不支持自动刷新"
+                : "重新采集一次话题数据并更新趋势"
             }
           >
             <Icon
@@ -253,16 +275,26 @@ export function HashtagDrawer({
               size={14}
               className={refreshing ? "animate-spin" : undefined}
             />
-            {refreshing ? "刷新中" : "立即增量刷新"}
+            {refreshing ? "刷新中" : "立即刷新"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleArchive}
+            disabled={saving || item.status === "archived"}
+            title="将词条标记为已忽略归档"
+          >
+            <Icon icon={Archive} size={14} />
+            {item.status === "archived" ? "已归档" : "归档"}
           </Button>
           {onCreateBrief ? (
             <Button
               type="button"
-              variant="primary"
+              variant="secondary"
               onClick={() => onCreateBrief(item)}
             >
               <Icon icon={Plus} size={14} />
-              立项选题简报
+              写选题
             </Button>
           ) : null}
           <Button
@@ -272,48 +304,47 @@ export function HashtagDrawer({
             disabled={saving}
           >
             <Icon icon={Save} size={14} />
-            {saving ? "保存中" : "保存治理属性"}
+            {saving ? "保存中" : "保存修改"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <section className="flex flex-wrap items-center gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3">
-          <span className="font-mono text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-            {hashtag}
-          </span>
-          <StatusBadge variant="neutral">
-            {platformDisplay(item.platform)}
-          </StatusBadge>
-          <StatusBadge variant="numeric">
-            {toPlatformShortCode(item.platform)}
-          </StatusBadge>
-          <StatusBadge variant={priorityBadgeVariant(resolveUsagePriority(item))}>
-            {resolveUsagePriority(item)}
-          </StatusBadge>
-          <StatusBadge variant={trendBadgeVariant(resolveHeatTrend(item))}>
-            {resolveHeatTrend(item)}
-          </StatusBadge>
-          <StatusBadge variant={freshnessBadgeVariant(item)}>
-            {formatFreshnessLabel(item)}
-          </StatusBadge>
-          <StatusBadge variant={dataOriginBadgeVariant(dataOrigin)}>
-            数据来源：{formatDataOrigin(dataOrigin)}
-          </StatusBadge>
-          {isFacebook ? (
-            <StatusBadge variant="warning">
-              FB 仅手工维护，不触发自动爬虫
+        <section className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-mono text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
+              {hashtag}
+            </h3>
+            <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+              {platformDisplay(item.platform)}
+            </span>
+            <StatusBadge
+              variant={priorityBadgeVariant(resolveUsagePriority(item))}
+            >
+              {resolveUsagePriority(item)}
             </StatusBadge>
-          ) : null}
-          <span className="w-full font-mono text-[12px] leading-[18px] text-[var(--text-muted)]">
-            normalized_key: {item.normalized_key}
-          </span>
+            <StatusBadge variant={trendBadgeVariant(resolveHeatTrend(item))}>
+              {resolveHeatTrend(item)}
+            </StatusBadge>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
+            <span>数据来源：{formatDataOrigin(dataOrigin)}</span>
+            <span className="tabular-nums">
+              更新时间：{formatDataUpdatedAt(item)}
+            </span>
+            <span>{formatFreshnessLabel(item)}</span>
+            {isFacebook ? (
+              <span className="text-[var(--warning-fg)]">
+                Facebook 仅支持手工维护
+              </span>
+            ) : null}
+          </div>
         </section>
 
         {feedback ? (
           <p
             role="status"
-            className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+            className="rounded-[6px] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
           >
             {feedback}
           </p>
@@ -321,116 +352,62 @@ export function HashtagDrawer({
         {errorText ? (
           <p
             role="alert"
-            className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+            className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
           >
             {errorText}
           </p>
         ) : null}
 
-        <section
-          aria-label="采集与声量观测"
-          className="grid grid-cols-2 gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3 text-[12px] leading-[18px] sm:grid-cols-3"
-        >
-          <div>
-            <p className="text-[var(--text-muted)]">话题量（主口径）</p>
-            <p className="tabular-nums font-semibold text-[var(--text-primary)]">
-              {formatPrimaryVolume(item)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">主声量 / 口径</p>
-            <p className="tabular-nums text-[var(--text-primary)]">
-              {formatCount(item.primary_volume) ?? "未测"} {item.primary_unit || "未测"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">辅声量 / 口径</p>
-            <p className="tabular-nums text-[var(--text-primary)]">
-              {formatCount(item.secondary_volume) ?? "未测"} {item.secondary_unit || "未测"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">热度分 heat_score</p>
-            <p className="tabular-nums text-[var(--text-primary)]">
-              {Number.isFinite(item.heat_score)
-                ? item.heat_score.toFixed(1)
-                : "未测"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">热度变化 heat_delta</p>
-            <p className="tabular-nums text-[var(--text-primary)]">
-              {heatDeltaText(item.heat_delta)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">数据更新时间</p>
-            <p className="tabular-nums text-[var(--text-primary)]">
-              {formatDataUpdatedAt(item)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">最近采集状态</p>
-            <p className="text-[var(--text-primary)]">
-              {item.last_collection_status || "未测"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">最近任务运行</p>
-            <p className="font-mono text-[var(--text-primary)]">
-              {truncateIdentifier(item.last_task_run_id, 12)}
-            </p>
-          </div>
-          <div>
-            <p className="text-[var(--text-muted)]">最近原始记录</p>
-            <p className="font-mono text-[var(--text-primary)]">
-              {truncateIdentifier(item.last_raw_record_id, 12)}
-            </p>
-          </div>
-        </section>
-
-        <section
-          aria-label="统计口径溯源说明"
-          className="flex flex-col gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              统计口径溯源说明
-            </h3>
-            <StatusBadge variant={dataOriginBadgeVariant(dataOrigin)}>
-              {formatDataOrigin(dataOrigin)}
-            </StatusBadge>
-          </div>
-          <p className="text-[var(--text-secondary)]">
-            统计口径备注：{caliberNote}
+        <section aria-label="核心话题量" className="flex flex-col gap-1.5">
+          <p className="text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+            核心话题量
           </p>
-          <p className="text-[var(--text-muted)]">
-            实网混合采集会区分全网总量与 Top-N 样本窗口，不把当页样本条数冒充全网总量。
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="kpi-value tabular-nums text-[30px] leading-[36px] font-bold text-[var(--text-primary)]">
+              {volumeText}
+            </span>
+            {volumeUnit ? (
+              <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                {volumeUnit}
+              </span>
+            ) : null}
+          </div>
+          <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-secondary)]">
+            趋势 {resolveHeatTrend(item)} · 使用优先级{" "}
+            {resolveUsagePriority(item)} · 热度变化{" "}
+            {heatDeltaText(item.heat_delta)}
+          </p>
+          <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+            统计方式：{volumeCaliber}
+            {caliberNote ? ` · ${caliberNote}` : ""}
           </p>
         </section>
 
         <section
-          aria-label="实网热门样本与共现标签"
-          className="flex flex-col gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
+          aria-label="近期热门原帖样本（Top 5）"
+          className="flex flex-col gap-2"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              实网热门样本与共现标签（Top-5）
+              近期热门原帖样本（Top 5）
             </h3>
-            <StatusBadge variant="numeric">
-              实网样本 {samplePosts.length} 条
-            </StatusBadge>
+            <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+              已采集 {samplePosts.length} 条
+            </span>
           </div>
           {samplePosts.length === 0 ? (
-            <p className="rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              未采集实网样本（点击单条立即刷新获取）
-            </p>
+            <D10StateBoundary
+              state="empty"
+              title="暂未采集热门原帖，点击立即刷新获取"
+              description="刷新后会在这里展示近期点赞较高的原帖标题、作者与互动数据。"
+              className="border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
+            />
           ) : (
             <ul className="flex flex-col gap-2">
               {samplePosts.map((post, index) => (
                 <li
                   key={`${post.id || "sample"}-${index}`}
-                  className="flex flex-col gap-1.5 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px]"
+                  className="flex flex-col gap-1.5 rounded-[6px] bg-[var(--surface-secondary)] p-2.5 text-[12px] leading-[18px]"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     {post.url ? (
@@ -448,12 +425,12 @@ export function HashtagDrawer({
                       </span>
                     )}
                     {post.url ? (
-                      <span className="whitespace-nowrap text-[12px] text-[var(--text-muted)]">
+                      <span className="whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-muted)]">
                         查看原帖
                       </span>
                     ) : null}
                   </div>
-                  <p className="text-[var(--text-muted)]">
+                  <p className="tabular-nums text-[var(--text-muted)]">
                     作者：{post.author.length > 0 ? `@${post.author}` : "未标注作者"}
                     {" · "}点赞 {formatCount(post.likeCount) ?? "未测"}
                     {" · "}评论 {formatCount(post.commentCount) ?? "未测"}
@@ -469,17 +446,9 @@ export function HashtagDrawer({
                     ) : null}
                   </p>
                   {post.coHashtags.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[var(--text-muted)]">共现标签：</span>
-                      {post.coHashtags.map((tag, tagIndex) => (
-                        <span
-                          key={`${post.id || index}-tag-${tagIndex}`}
-                          className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-1.5 py-0.5 font-mono text-[11px] leading-[16px] text-[var(--text-secondary)]"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
+                    <p className="break-words text-[11px] leading-[16px] text-[var(--text-muted)]">
+                      共现标签：{post.coHashtags.join(" ")}
+                    </p>
                   ) : null}
                 </li>
               ))}
@@ -489,72 +458,72 @@ export function HashtagDrawer({
 
         <section className="grid gap-3 sm:grid-cols-2">
           <InputField
-            label="标签含义（列 2）"
+            label="标签含义"
             value={meaningZh}
             placeholder="未标注"
-            hint={`留空时底表显式展示「${formatMeaning(null)}」`}
+            hint={`留空时列表显示「${formatMeaning(null)}」`}
             onChange={(event) => setMeaningZh(event.target.value)}
           />
           <InputField
-            label="负责人（列 15）"
+            label="负责人"
             value={ownerName}
             placeholder="未指派"
-            hint={`留空时底表显式展示「${formatOwner(null)}」`}
+            hint={`留空时列表显示「${formatOwner(null)}」`}
             onChange={(event) => setOwnerName(event.target.value)}
           />
           <SelectField
-            label="标签类型（列 8）"
+            label="标签类型"
             value={tagType}
             onChange={setTagType}
             options={tagTypeOptions}
           />
           <SelectField
-            label="使用优先级（列 12）"
+            label="使用优先级"
             value={usagePriority}
             onChange={setUsagePriority}
             options={priorityOptions}
             hint={
               isCoreUsablePriority(usagePriority)
-                ? "P0 / P1 词条保存后将联动开启非 FB 词条的每日自动更新"
+                ? "P0 / P1 保存后，Facebook 之外的词条会自动开启每日更新"
                 : "P2 / P3 / 不建议使用不自动开启每日更新"
             }
           />
           <SelectField
-            label="品牌/品类相关性（列 11）"
+            label="品牌/品类相关性"
             value={relevanceLevel}
             onChange={setRelevanceLevel}
             options={relevanceOptions}
           />
           <SelectField
-            label="近期热度趋势（列 4）"
+            label="近期热度趋势"
             value={heatTrend}
             onChange={setHeatTrend}
             options={trendOptions}
           />
           <SelectField
-            label="适用国家（列 5）"
+            label="适用国家"
             value={countryCode}
             onChange={setCountryCode}
             options={countryOptions}
           />
           <SelectField
-            label="话题量统计口径（列 7）"
+            label="话题量统计方式"
             value={statCaliber}
             onChange={setStatCaliber}
             options={caliberOptions}
           />
           <SelectField
-            label="监测状态"
+            label="词条状态"
             value={status}
             onChange={setStatus}
             options={STATUS_OPTIONS}
-            hint={`当前状态标签：${TOPIC_STATUS_LABELS[status] ?? status}`}
+            hint={`当前状态：${TOPIC_STATUS_LABELS[status] ?? status}`}
           />
         </section>
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            适用品类（列 9）
+            适用品类
           </p>
           <div className="flex flex-wrap gap-1.5">
             {categoryOptions.map((option) => (
@@ -571,13 +540,13 @@ export function HashtagDrawer({
             ))}
           </div>
           <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-            当前展示：{formatCategoryList(selectedCategories)}
+            当前已选：{formatCategoryList(selectedCategories)}
           </p>
         </section>
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            目标人群（列 10）
+            目标人群
           </p>
           <div className="flex flex-wrap gap-1.5">
             {audienceOptions.map((option) => (
@@ -594,13 +563,13 @@ export function HashtagDrawer({
             ))}
           </div>
           <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-            当前展示：{formatAudienceList(selectedAudiences)}
+            当前已选：{formatAudienceList(selectedAudiences)}
           </p>
         </section>
 
         <section className="flex flex-col gap-2">
           <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-            适用营销渠道（列 13）
+            适用营销渠道
           </p>
           <div className="flex flex-wrap gap-1.5">
             {channelOptions.map((option) => (
@@ -617,7 +586,7 @@ export function HashtagDrawer({
             ))}
           </div>
           <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-            当前展示：{formatChannelList(selectedChannels)}
+            当前已选：{formatChannelList(selectedChannels)}
           </p>
         </section>
       </div>

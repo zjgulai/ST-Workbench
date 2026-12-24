@@ -55,7 +55,6 @@ import {
 } from "@/lib/topic-radar";
 import {
   assessBriefEvidenceCompleteness,
-  buildBriefMetricTiles,
   formatCount,
   getViralClusterId,
   normalizeCountryCode,
@@ -63,11 +62,6 @@ import {
   type BriefQueryPrefill,
 } from "@/lib/trend-workbench";
 import { PageHeader } from "@/components/ui/page-header";
-import {
-  BoundaryStrip,
-  type BoundaryStripItem,
-} from "@/components/ui/boundary-strip";
-import { InlineMetricSummary } from "@/components/ui/inline-metric-summary";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
@@ -90,9 +84,9 @@ const NEW_BRIEF_ID = "new";
 type ToneVariant = Exclude<StatusBadgeVariant, "numeric">;
 
 const DEFAULT_COMPLIANCE_REDLINES = [
-  "禁止引用 G7 阻断的定量情绪占比",
+  "不引用未经交叉校对的整体情绪占比",
   "非医疗产品不得宣称疗效",
-  "必须隔离展示当地商业披露标签",
+  "必须清晰展示当地广告合作标识",
 ] as const;
 
 const DEFAULT_COMPLIANCE_TEXT = DEFAULT_COMPLIANCE_REDLINES.join("\n");
@@ -121,11 +115,11 @@ const LOCALE_OPTIONS: readonly SelectOption[] = [
 
 const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
   { value: "", label: "全部" },
-  { value: "draft", label: "草稿 (draft)" },
-  { value: "pending_approval", label: "待拍板 (pending_approval)" },
-  { value: "approved", label: "已批准 (approved)" },
-  { value: "rejected", label: "已退回 (rejected)" },
-  { value: "converted_to_draft", label: "已转草稿 (converted_to_draft)" },
+  { value: "draft", label: "草稿" },
+  { value: "pending_approval", label: "待确认" },
+  { value: "approved", label: "已通过" },
+  { value: "rejected", label: "已退回" },
+  { value: "converted_to_draft", label: "已生成脚本" },
 ];
 
 type BriefFormState = Readonly<{
@@ -167,55 +161,31 @@ function briefStatusMeta(status: string | null | undefined): {
     case "draft":
       return { label: "草稿", variant: "neutral" };
     case "pending_approval":
-      return { label: "待拍板", variant: "warning" };
+      return { label: "待确认", variant: "warning" };
     case "approved":
-      return { label: "已批准", variant: "info" };
+      return { label: "已通过", variant: "info" };
     case "rejected":
       return { label: "已退回", variant: "danger" };
     case "converted_to_draft":
-      return { label: "已转草稿", variant: "success" };
+      return { label: "已生成脚本", variant: "success" };
     default:
-      return {
-        label: status && status.trim().length > 0 ? status : "未测",
-        variant: "neutral",
-      };
+      return { label: "未测", variant: "neutral" };
   }
 }
 
-function sourceStateMeta(state: string | undefined): {
-  label: string;
-  tone: ToneVariant;
-} {
-  switch (state) {
-    case "live":
-      return { label: "实网可用", tone: "success" };
-    case "limited":
-      return { label: "受限样本", tone: "warning" };
-    case "pending_quota":
-      return { label: "配额待补", tone: "warning" };
-    case "broken":
-      return { label: "上游故障", tone: "danger" };
-    case "not_built":
-      return { label: "尚未建设", tone: "neutral" };
-    default:
-      return {
-        label: state && state.trim().length > 0 ? state : "未接入",
-        tone: "neutral",
-      };
+function vocPlatformLabel(value: string | null | undefined): string {
+  const raw = (value ?? "").trim();
+  if (!raw) return "未测";
+  const lower = raw.toLowerCase();
+  if (lower.includes("reddit")) return "Reddit";
+  if (
+    lower.includes("tiktok_shop") ||
+    lower.includes("tiktok shop") ||
+    lower.includes("tiktok shop 已购评价")
+  ) {
+    return "TikTok Shop 已购评价";
   }
-}
-
-function dataModeLabel(mode: string | undefined): string {
-  switch (mode) {
-    case "live":
-      return "实网采集";
-    case "snapshot_archive":
-      return "本地快照";
-    case "offline_fixture":
-      return "离线夹具";
-    default:
-      return mode && mode.trim().length > 0 ? mode : "未接入";
-  }
+  return raw;
 }
 
 function createEmptyFormState(): BriefFormState {
@@ -399,7 +369,7 @@ function buildPrefillFormState(
     : "";
   return {
     ...base,
-    title: `${hashtag}${meaningSuffix} 选题简报`,
+    title: `${hashtag}${meaningSuffix} 选题单`,
     profile_id: matchedProfile?.id ?? item.profile_id ?? "",
     primary_item_id: item.id,
     hashtag_ids: [item.id],
@@ -427,8 +397,8 @@ function resolveBriefCompleteness(
   const missingLabels: string[] = [];
   if (!hasHashtag) missingLabels.push("Hashtag 未关联");
   if (!hasProfile) missingLabels.push("产品档案未关联");
-  if (!hasVoc) missingLabels.push("VOC 原声未关联");
-  if (!hasViral) missingLabels.push("爆款机制未关联");
+  if (!hasVoc) missingLabels.push("用户原声未关联");
+  if (!hasViral) missingLabels.push("拍法参考未关联");
   return {
     hasHashtag,
     hasProfile,
@@ -449,7 +419,7 @@ function hashtagDisplayLabel(value: string | null | undefined): string {
 
 function truncateQuote(value: string | null | undefined, max = 78): string {
   const raw = (value ?? "").trim();
-  if (!raw) return "未测";
+  if (!raw) return "暂无原句";
   return raw.length <= max ? raw : `${raw.slice(0, max)}...`;
 }
 
@@ -466,17 +436,6 @@ function toggleStringValue(
   return current.includes(value)
     ? current.filter((item) => item !== value)
     : [...current, value];
-}
-
-function CompletenessBadge({
-  label,
-  ready,
-}: Readonly<{ label: string; ready: boolean }>): ReactNode {
-  return (
-    <StatusBadge variant={ready ? "success" : "warning"}>
-      {label} {ready ? "已关联" : "未关联"}
-    </StatusBadge>
-  );
 }
 
 export function BriefsWorkbench() {
@@ -584,11 +543,6 @@ export function BriefsWorkbench() {
     return briefs.find((brief) => brief.id === selectedExistingId) ?? null;
   }, [selectedExistingId, briefDetailQuery.data, briefs]);
 
-  const metricTiles = useMemo(
-    () => buildBriefMetricTiles(briefs),
-    [briefs],
-  );
-
   const filteredBriefs = useMemo(() => {
     if (!statusFilter) return briefs;
     return briefs.filter((brief) => brief.status === statusFilter);
@@ -636,22 +590,18 @@ export function BriefsWorkbench() {
     if (!q) return vocRecords;
     return vocRecords.filter((record) => {
       const haystack = [
-        record.canonical_id,
         record.quote,
         record.text ?? "",
         record.platform,
+        record.source,
         record.language ?? "",
+        vocPlatformLabel(record.platform || record.source),
       ]
         .join(" ")
         .toLowerCase();
       return haystack.includes(q);
     });
   }, [vocRecords, vocFilter]);
-
-  const formCompleteness = useMemo(
-    () => assessBriefEvidenceCompleteness(formState),
-    [formState],
-  );
 
   const profileOptions = useMemo<SelectOption[]>(() => {
     const options: SelectOption[] = profiles.map((profile) => ({
@@ -666,9 +616,7 @@ export function BriefsWorkbench() {
     ) {
       options.push({
         value: formState.profile_id,
-        label: `${
-          selectedBrief?.profile_name ?? "已关联产品档案"
-        }（${formState.profile_id}）`,
+        label: `${selectedBrief?.profile_name ?? "已关联产品档案"}`,
       });
     }
     return options;
@@ -693,8 +641,8 @@ export function BriefsWorkbench() {
       options.unshift({
         value: formState.primary_item_id,
         label: `${
-          selectedBrief?.primary_item_keyword ?? formState.primary_item_id
-        }（当前词表未命中，保留已绑定项）`,
+          selectedBrief?.primary_item_keyword ?? "已绑定主 Hashtag"
+        }（当前列表未命中）`,
       });
     }
     return options;
@@ -708,7 +656,8 @@ export function BriefsWorkbench() {
     const options: SelectOption[] = mechanisms
       .map((mechanism) => {
         const id = getViralClusterId(mechanism);
-        return { value: id, label: `${id} · ${mechanism.name}` };
+        const name = (mechanism.name ?? "").trim() || "拍法参考";
+        return { value: id, label: name };
       })
       .filter((option) => option.value.length > 0);
     if (
@@ -717,7 +666,7 @@ export function BriefsWorkbench() {
     ) {
       options.push({
         value: formState.viral_cluster_id,
-        label: `${formState.viral_cluster_id}（当前已引用）`,
+        label: "已选拍法参考（当前列表未命中）",
       });
     }
     return options;
@@ -911,8 +860,8 @@ export function BriefsWorkbench() {
       );
       setFeedback(
         input.payload.status === "pending_approval"
-          ? "已保存并提交人工拍板，等待拍板立项"
-          : "已保存选题简报草稿",
+          ? "已保存并提交确认，等待确认通过"
+          : "已保存选题单草稿",
       );
       setErrorText(null);
       setShowRejectPanel(false);
@@ -934,7 +883,7 @@ export function BriefsWorkbench() {
     mutationFn: (input: { id: string; reason: string }) =>
       updateBrief(input.id, {
         status: "rejected",
-        rejection_reason: input.reason.trim() || "退回补充证据",
+        rejection_reason: input.reason.trim() || "退回补充内容",
       }),
     onSuccess: (res) => {
       loadedBriefKeyRef.current = briefSyncKey(res.brief);
@@ -948,7 +897,7 @@ export function BriefsWorkbench() {
       }));
       setShowRejectPanel(false);
       setRejectionReason("");
-      setFeedback("已退回补充证据，补充后可重新保存草稿或提交待拍板");
+      setFeedback("已退回修改，补充后可重新保存草稿或提交确认");
       setErrorText(null);
       invalidateBriefQueries(res.brief.id);
     },
@@ -972,7 +921,7 @@ export function BriefsWorkbench() {
     try {
       const outcome = await downloadBriefExport(selectedExistingId, format);
       setExportFeedback(
-        `已导出 ${outcome.filename}（${formatByteSize(outcome.byteLength)}）`,
+        `已导出选题单（${formatByteSize(outcome.byteLength)}）`,
       );
     } catch (error) {
       setExportError(`导出失败：${getErrorMessage(error)}`);
@@ -1149,12 +1098,12 @@ export function BriefsWorkbench() {
     setFeedback(null);
     setErrorText(null);
     if (!normalizeNfc(formState.title)) {
-      setErrorText("请填写立项标题后再保存");
+      setErrorText("请填写选题标题后再保存");
       return;
     }
     if (isConverted) {
       setErrorText(
-        "该选题简报已转为双身份草稿，不可再按草稿保存；请前往多身份草稿查看",
+        "该选题单已通过并生成脚本，不能再按草稿保存；请前往脚本草稿查看",
       );
       return;
     }
@@ -1168,12 +1117,12 @@ export function BriefsWorkbench() {
     setFeedback(null);
     setErrorText(null);
     if (!normalizeNfc(formState.title)) {
-      setErrorText("请填写立项标题后再提交待拍板");
+      setErrorText("请填写选题标题后再提交确认");
       return;
     }
     if (isConverted) {
       setErrorText(
-        "该选题简报已转为双身份草稿，不可重复提交待拍板；请前往多身份草稿查看",
+        "该选题单已通过并生成脚本，不能重复提交确认；请前往脚本草稿查看",
       );
       return;
     }
@@ -1195,11 +1144,11 @@ export function BriefsWorkbench() {
     setFeedback(null);
     setErrorText(null);
     if (!normalizeNfc(formState.title)) {
-      setErrorText("请先填写立项标题，再执行拍板立项");
+      setErrorText("请先填写选题标题，再确认通过");
       return;
     }
     if (isConverted) {
-      setErrorText("该选题简报已转为双身份草稿，不能重复拍板立项");
+      setErrorText("该选题单已通过并生成脚本，不能重复确认");
       return;
     }
     try {
@@ -1215,7 +1164,7 @@ export function BriefsWorkbench() {
         briefId = created.brief.id;
       }
       if (!briefId) {
-        setErrorText("未能获取简报编号，无法执行拍板立项");
+        setErrorText("未能获取选题单编号，无法确认通过");
         return;
       }
       const outcome = await approveMutation.mutateAsync(briefId);
@@ -1229,23 +1178,14 @@ export function BriefsWorkbench() {
         );
       } else {
         setFeedback(
-          "已完成拍板立项，但未返回草稿编号，请前往多身份草稿页查看",
+          "已确认通过，但未返回脚本编号，请前往脚本草稿页查看",
         );
       }
     } catch (error) {
-      setErrorText(`拍板立项失败：${getErrorMessage(error)}`);
+      setErrorText(`确认通过失败：${getErrorMessage(error)}`);
       setFeedback(null);
     }
   }
-
-  const boundary = briefsQuery.data?.evidence_boundary;
-  const boundarySource = sourceStateMeta(boundary?.source_state);
-  const boundaryItems: BoundaryStripItem[] = [
-    { label: "来源状态", value: boundarySource.label, tone: boundarySource.tone },
-    { label: "数据模式", value: dataModeLabel(boundary?.data_mode), tone: "neutral" },
-    { label: "观测窗口", value: boundary?.window?.trim() || "未测", tone: "neutral" },
-    { label: "拍板门禁", value: "人工拍板立项 · 机器不自动发布", tone: "info" },
-  ];
 
   const canShowReject =
     Boolean(selectedExistingId) &&
@@ -1281,28 +1221,33 @@ export function BriefsWorkbench() {
         >
           <span className="flex items-start justify-between gap-2">
             <span className="min-w-0 text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              {brief.title || "未命名选题简报"}
+              {brief.title || "未命名选题单"}
             </span>
             <StatusBadge variant={statusMeta.variant}>
               {statusMeta.label}
             </StatusBadge>
           </span>
           <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-            <span>
-              {brief.country_code || "Global"} / {brief.locale || "未测"}
-            </span>
+            <span>{brief.country_code || "Global"}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-[var(--text-secondary)]">
               {hashtagDisplayLabel(primaryKeyword)}
             </span>
-            <span aria-hidden="true">·</span>
-            <span className="tabular-nums">草稿 {draftCount} 份</span>
           </span>
-          <span className="flex flex-wrap items-center gap-1">
-            <CompletenessBadge label="Hashtag" ready={completeness.hasHashtag} />
-            <CompletenessBadge label="档案" ready={completeness.hasProfile} />
-            <CompletenessBadge label="VOC" ready={completeness.hasVoc} />
-            <CompletenessBadge label="爆款" ready={completeness.hasViral} />
+          <span className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+              已生成 {draftCount} 份脚本
+            </span>
+            <StatusBadge
+              variant={
+                completeness.readyCount >= completeness.totalCount
+                  ? "success"
+                  : "warning"
+              }
+              className="tabular-nums"
+            >
+              资料齐备 {completeness.readyCount}/{completeness.totalCount}
+            </StatusBadge>
           </span>
         </button>
       </li>
@@ -1313,7 +1258,7 @@ export function BriefsWorkbench() {
     if (topicItemsQuery.isLoading) {
       return (
         <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-          正在读取话题雷达 Hashtag 词表...
+          正在读取标签词表...
         </p>
       );
     }
@@ -1321,8 +1266,8 @@ export function BriefsWorkbench() {
       return (
         <D10StateBoundary
           state={mapApiErrorToD10State(topicItemsQuery.error)}
-          title="话题雷达 Hashtag 词表读取失败"
-          description="无法读取话题雷达词表；这不代表没有数据，仍可在主 Hashtag 字段保留已绑定引用。"
+          title="标签词表读取失败"
+          description="无法读取标签词表；这不代表没有数据，仍可选择已关联的 Hashtag。"
           details={getErrorMessage(topicItemsQuery.error)}
           onRetry={() => void topicItemsQuery.refetch()}
         />
@@ -1332,31 +1277,26 @@ export function BriefsWorkbench() {
       return (
         <D10StateBoundary
           state="empty"
-          title="话题雷达词表暂无可用 Hashtag"
-          description="请先在话题雷达录入原生词条，或保留已绑定的主 Hashtag 引用。"
+          title="标签词表暂无可用 Hashtag"
+          description="请先在 Hashtag 词库添加词条，或保留已绑定的主 Hashtag。"
         />
       );
     }
     return (
       <>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-            已选 {formState.hashtag_ids.length} 个关联 Hashtag；列表优先展示 P0必须使用 与 P1重点推荐。
+        {filteredTopicItems.length > visibleTopicItems.length ? (
+          <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+            匹配 {filteredTopicItems.length} 条，当前展示前 {visibleTopicItems.length} 条，可输入关键词缩小范围
           </p>
-          {filteredTopicItems.length > visibleTopicItems.length ? (
-            <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-              匹配 {filteredTopicItems.length} 条，当前展示前 {visibleTopicItems.length} 条，可输入关键词缩小范围
-            </p>
-          ) : null}
-        </div>
-        <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-2">
+        ) : null}
+        <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2">
           {missingSelectedHashtagIds.map((id) => (
             <CheckboxChip
               key={`fallback-hashtag-${id}`}
-              label={`${id}（当前词表未命中）`}
+              label="已绑定 Hashtag（当前词表未命中）"
               checked
               onChange={() => handleToggleHashtag(id)}
-              title="该 Hashtag 条目不在当前词表前 500 条中，仍保留已绑定引用"
+              title="该 Hashtag 不在当前词表中，仍保留已绑定引用"
             />
           ))}
           {visibleTopicItems.map((item) => {
@@ -1375,7 +1315,7 @@ export function BriefsWorkbench() {
           })}
           {visibleTopicItems.length === 0 ? (
             <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-              当前搜索条件下没有匹配 Hashtag，请调整关键词或清空筛选
+              当前筛选下没有匹配 Hashtag，请调整关键词或清空筛选
             </p>
           ) : null}
         </div>
@@ -1387,7 +1327,7 @@ export function BriefsWorkbench() {
     if (vocQuery.isLoading) {
       return (
         <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-          正在读取 VOC 原声证据...
+          正在读取用户原声...
         </p>
       );
     }
@@ -1395,8 +1335,8 @@ export function BriefsWorkbench() {
       return (
         <D10StateBoundary
           state={mapApiErrorToD10State(vocQuery.error)}
-          title="VOC 原声证据读取失败"
-          description="无法读取 VOC 原声记录；这不代表没有数据，可稍后重试读取。"
+          title="用户原声读取失败"
+          description="无法读取用户原声记录；这不代表没有数据，可稍后重试读取。"
           details={getErrorMessage(vocQuery.error)}
           onRetry={() => void vocQuery.refetch()}
         />
@@ -1408,51 +1348,45 @@ export function BriefsWorkbench() {
       return (
         <D10StateBoundary
           state={state}
-          title="暂无可用 VOC 原声证据"
-          description="VOC 原声证据尚未接入或当前工作区暂无可用原声；仍可保留已引用的 canonical ID。"
+          title="暂无可用用户原声"
+          description="用户原声尚未接入或当前工作区暂无可用记录；仍可保留已引用的原声。"
         />
       );
     }
     return (
-      <>
-        <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-          已引用 {formState.voc_record_ids.length} 条 VOC 原声证据；正式定量情绪占比因 G7 阻断保持未测，仅引用定性原句。
-        </p>
-        <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-2">
-          {missingSelectedVocIds.map((id) => (
-            <CheckboxChip
-              key={`fallback-voc-${id}`}
-              label={`${id} · 预填引用（当前前 100 条原声未命中）`}
-              checked
-              onChange={() => handleToggleVoc(id)}
-            />
-          ))}
-          {filteredVocRecords.map((record) => (
-            <CheckboxChip
-              key={record.canonical_id}
-              checked={formState.voc_record_ids.includes(record.canonical_id)}
-              onChange={() => handleToggleVoc(record.canonical_id)}
-              title={record.quote}
-              label={
-                <span className="flex max-w-[420px] flex-col items-start gap-0.5 text-left">
-                  <span className="font-mono text-[11px] leading-[16px] font-semibold text-[var(--text-primary)]">
-                    {record.canonical_id} · {record.platform || "未测"} ·{" "}
-                    {record.language || "未测"}
-                  </span>
-                  <span className="text-[12px] leading-[18px] font-normal text-[var(--text-muted)]">
-                    {truncateQuote(record.quote ?? record.text)}
-                  </span>
+      <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2">
+        {missingSelectedVocIds.map((id) => (
+          <CheckboxChip
+            key={`fallback-voc-${id}`}
+            label="已引用的原声（当前列表未命中）"
+            checked
+            onChange={() => handleToggleVoc(id)}
+          />
+        ))}
+        {filteredVocRecords.map((record) => (
+          <CheckboxChip
+            key={record.canonical_id}
+            checked={formState.voc_record_ids.includes(record.canonical_id)}
+            onChange={() => handleToggleVoc(record.canonical_id)}
+            title={record.quote}
+            label={
+              <span className="flex max-w-[420px] flex-col items-start gap-0.5 text-left">
+                <span className="text-[11px] leading-[16px] font-semibold text-[var(--text-secondary)]">
+                  {vocPlatformLabel(record.platform || record.source)}
                 </span>
-              }
-            />
-          ))}
-          {filteredVocRecords.length === 0 ? (
-            <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-              当前搜索条件下没有匹配 VOC 原声，请调整关键词或清空筛选
-            </p>
-          ) : null}
-        </div>
-      </>
+                <span className="text-[12px] leading-[18px] font-normal text-[var(--text-muted)]">
+                  {truncateQuote(record.quote ?? record.text)}
+                </span>
+              </span>
+            }
+          />
+        ))}
+        {filteredVocRecords.length === 0 ? (
+          <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+            当前筛选下没有匹配原声，请调整关键词或清空筛选
+          </p>
+        ) : null}
+      </div>
     );
   }
 
@@ -1462,111 +1396,38 @@ export function BriefsWorkbench() {
     );
     return (
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
-                {selectedBrief
-                  ? selectedBrief.title || "未命名选题简报"
-                  : "新建选题简报"}
-              </h2>
-              <StatusBadge variant={editorStatusMeta.variant}>
-                {editorStatusMeta.label}
-              </StatusBadge>
-              {selectedExistingId ? (
-                <StatusBadge variant="neutral">
-                  简报编号：{selectedExistingId.slice(0, 8)}
-                </StatusBadge>
-              ) : (
-                <StatusBadge variant="info">未保存新简报</StatusBadge>
-              )}
-            </div>
-            <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              三源证据与人工拍板依据在同一表单内维护；保存草稿或提交待拍板后，拍板立项将生成素人号与品牌官号双身份草稿。
-            </p>
-          </div>
-          {selectedBrief?.latest_draft_id ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() =>
-                router.push(
-                  `/drafts?draft_id=${encodeURIComponent(
-                    selectedBrief.latest_draft_id as string,
-                  )}`,
-                )
-              }
-            >
-              <Icon icon={ClipboardList} size={14} />
-              查看已生成草稿
-            </Button>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
+          <h2 className="min-w-0 text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
+            {selectedBrief
+              ? selectedBrief.title || "未命名选题单"
+              : "新建选题单"}
+          </h2>
+          <StatusBadge variant={editorStatusMeta.variant}>
+            {editorStatusMeta.label}
+          </StatusBadge>
         </div>
 
         {isConverted ? (
           <p className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]">
-            该选题简报已拍板立项并转为双身份草稿，不能重复拍板或再次更改简报状态；请前往多身份草稿继续人工审校与锁稿。
+            该选题单已确认通过并生成脚本，不能重复确认或再次修改；请前往脚本草稿继续审校与定稿。
           </p>
         ) : null}
 
         {selectedBrief?.status === "rejected" && selectedBrief.rejection_reason ? (
           <p className="rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-            退回原因：{selectedBrief.rejection_reason}。补充三源证据后可重新保存草稿或提交待拍板。
+            退回原因：{selectedBrief.rejection_reason}。补充后可重新保存草稿或提交确认。
           </p>
         ) : null}
 
         <section
-          aria-label="三源证据齐备度"
-          className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3"
+          aria-label="关联标签与目标市场"
+          className="flex flex-col gap-3"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                三源证据齐备度
-              </h3>
-              <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                按当前表单实时核算 Hashtag、产品档案、VOC 原声与爆款机制四源绑定状态。
-              </p>
-            </div>
-            <StatusBadge
-              variant={
-                formCompleteness.readyCount >= formCompleteness.totalCount
-                  ? "success"
-                  : "warning"
-              }
-            >
-              已齐备 {formCompleteness.readyCount} / {formCompleteness.totalCount}
-            </StatusBadge>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            <CompletenessBadge
-              label="Hashtag"
-              ready={formCompleteness.hasHashtag}
-            />
-            <CompletenessBadge
-              label="产品档案"
-              ready={formCompleteness.hasProfile}
-            />
-            <CompletenessBadge
-              label="VOC 原声"
-              ready={formCompleteness.hasVoc}
-            />
-            <CompletenessBadge
-              label="爆款机制"
-              ready={formCompleteness.hasViral}
-            />
-          </div>
-          <p className="mt-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-            {formCompleteness.missingLabels.length > 0
-              ? `待补充证据：${formCompleteness.missingLabels.join("、")}`
-              : "四源证据已齐备，仍需人工核对事实锚点与合规红线后方可拍板立项"}
-          </p>
-        </section>
-
-        <section aria-label="基础绑定信息" className="grid gap-3 md:grid-cols-2">
+          <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+            关联标签与目标市场
+          </h3>
           <InputField
-            label="立项标题"
+            label="选题标题"
             value={formState.title}
             placeholder="例如：#Milchpumpe 德国吸奶器夜间使用痛点选题"
             onChange={(event) =>
@@ -1575,33 +1436,42 @@ export function BriefsWorkbench() {
                 title: event.target.value,
               }))
             }
-            containerClassName="md:col-span-2"
           />
-          <SelectField
-            label="关联产品档案"
-            value={formState.profile_id}
-            onChange={handleProfileChange}
-            options={profileOptions}
-            placeholder="未关联产品档案"
-            hint="选择产品档案后，若国家、语种或适用品类为空将自动带入档案字段"
-          />
-          <SelectField
-            label="主 Hashtag"
-            value={formState.primary_item_id}
-            onChange={handlePrimaryItemChange}
-            options={primaryHashtagOptions}
-            placeholder="未关联主 Hashtag"
-            hint="优先展示 P0必须使用 与 P1重点推荐，选择后自动加入关联 Hashtags"
-          />
-        </section>
-
-        <section
-          aria-label="目标市场与渠道"
-          className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
-        >
-          <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-            目标市场、适用品类与营销渠道
-          </h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            <SelectField
+              label="关联产品档案"
+              value={formState.profile_id}
+              onChange={handleProfileChange}
+              options={profileOptions}
+              placeholder="未关联产品档案"
+              hint="选择产品档案后，若国家、语种或适用品类为空将自动带入档案字段"
+            />
+            <SelectField
+              label="主 Hashtag"
+              value={formState.primary_item_id}
+              onChange={handlePrimaryItemChange}
+              options={primaryHashtagOptions}
+              placeholder="未关联主 Hashtag"
+              hint="优先展示重点词条，选择后自动加入关联 Hashtags"
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                关联 Hashtags（多选）
+              </p>
+              <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                已选 {formState.hashtag_ids.length} 个
+              </span>
+            </div>
+            <InputField
+              label="筛选 Hashtags"
+              value={hashtagFilter}
+              placeholder="输入关键词、国家、品类或优先级筛选"
+              onChange={(event) => setHashtagFilter(event.target.value)}
+            />
+            {renderTopicItemsSection()}
+          </div>
           <div className="grid gap-3 md:grid-cols-2">
             <SelectField
               label="目标国家"
@@ -1654,68 +1524,31 @@ export function BriefsWorkbench() {
         </section>
 
         <section
-          aria-label="关联 Hashtags"
-          className="flex flex-col gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
+          aria-label="核心痛点与前 3 秒拍法"
+          className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-5"
         >
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              关联 Hashtags（多选）
-            </h3>
-            {formState.hashtag_ids.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {formState.hashtag_ids.map((id) => {
-                  const matched = topicItems.find((item) => item.id === id);
-                  return (
-                    <StatusBadge key={`selected-${id}`} variant="info">
-                      {matched
-                        ? formatHashtag(
-                            matched.hashtag_display ?? matched.keyword,
-                          )
-                        : id.slice(0, 8)}
-                    </StatusBadge>
-                  );
-                })}
-              </div>
-            ) : (
-              <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                未关联
+          <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+            核心痛点与前 3 秒拍法
+          </h3>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                引用用户原声（多选）
+              </p>
+              <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                已选 {formState.voc_record_ids.length} 条
               </span>
-            )}
+            </div>
+            <InputField
+              label="筛选用户原声"
+              value={vocFilter}
+              placeholder="输入原声关键词或平台筛选"
+              onChange={(event) => setVocFilter(event.target.value)}
+            />
+            {renderVocSection()}
           </div>
-          <InputField
-            label="筛选 Hashtag 词表"
-            value={hashtagFilter}
-            placeholder="输入关键词、国家、品类或优先级筛选，例如 DE 或 P0"
-            onChange={(event) => setHashtagFilter(event.target.value)}
-          />
-          {renderTopicItemsSection()}
-        </section>
-
-        <section
-          aria-label="引用 VOC 原声证据"
-          className="flex flex-col gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
-        >
-          <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-            引用 VOC 原声证据（多选）
-          </h3>
-          <InputField
-            label="筛选 VOC 原声"
-            value={vocFilter}
-            placeholder="输入 canonical_id、平台或原句关键词筛选"
-            onChange={(event) => setVocFilter(event.target.value)}
-          />
-          {renderVocSection()}
-        </section>
-
-        <section
-          aria-label="爆款机制与内容策略"
-          className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
-        >
-          <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-            爆款机制与内容策略判据
-          </h3>
           <SelectField
-            label="引用爆款机制簇"
+            label="爆款拍法参考"
             value={formState.viral_cluster_id}
             onChange={(value) =>
               setFormState((previous) => ({
@@ -1724,17 +1557,17 @@ export function BriefsWorkbench() {
               }))
             }
             options={viralClusterOptions}
-            placeholder="未关联爆款机制簇"
+            placeholder="未选择拍法参考"
             hint={
               mechanisms.length > 0
-                ? `共 ${mechanisms.length} 个机制族可引用，机制判据仅描述当前快照样本`
-                : "爆款机制摘要未接入或暂无可用机制族"
+                ? `共 ${mechanisms.length} 个拍法参考，可选择最贴近的一条用于前 3 秒设计`
+                : "暂无可选拍法参考"
             }
           />
           {viralsQuery.isError ? (
             <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
               <span>
-                爆款机制摘要读取失败（这不代表没有数据）：
+                拍法参考读取失败（这不代表没有数据）：
                 {getErrorMessage(viralsQuery.error)}
               </span>
               <Button
@@ -1748,9 +1581,9 @@ export function BriefsWorkbench() {
             </div>
           ) : null}
           <TextareaField
-            label="起势信号摘要"
+            label="核心痛点与热度信号"
             value={formState.trend_signal_summary}
-            placeholder="归纳话题雷达热度趋势、跨平台信号与当前快照样本边界"
+            placeholder="写下用户最集中的痛点，以及近期热度上升的信号"
             onChange={(event) =>
               setFormState((previous) => ({
                 ...previous,
@@ -1760,9 +1593,9 @@ export function BriefsWorkbench() {
             rows={3}
           />
           <TextareaField
-            label="前 3 秒切入判据"
+            label="前 3 秒怎么拍"
             value={formState.hook_three_seconds}
-            placeholder="说明前 3 秒如何切入真实痛点，不引用 G7 阻断的定量情绪占比"
+            placeholder="说明前 3 秒如何用真实场景抓住注意力，不引用未经交叉校对的整体情绪占比"
             onChange={(event) =>
               setFormState((previous) => ({
                 ...previous,
@@ -1771,83 +1604,77 @@ export function BriefsWorkbench() {
             }
             rows={3}
           />
+          <details className="pt-1">
+            <summary className="cursor-pointer text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
+              更多说明（可选）
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <InputField
+                label="建议时长"
+                value={formState.recommended_format}
+                placeholder="例如：30 秒竖屏口播 + 字幕"
+                onChange={(event) =>
+                  setFormState((previous) => ({
+                    ...previous,
+                    recommended_format: event.target.value,
+                  }))
+                }
+              />
+              <TextareaField
+                label="合规提醒"
+                value={formState.compliance_redlines_text}
+                placeholder="每行或逗号分隔一条提醒"
+                hint="默认提醒包含不引用未经交叉校对的整体情绪占比、非医疗产品不得宣称疗效、清晰展示当地广告合作标识"
+                onChange={(event) =>
+                  setFormState((previous) => ({
+                    ...previous,
+                    compliance_redlines_text: event.target.value,
+                  }))
+                }
+                rows={4}
+              />
+              <TextareaField
+                label="反证与限制"
+                value={formState.counterevidence_note}
+                placeholder="写明反证、样本不足或不可外推的限制"
+                onChange={(event) =>
+                  setFormState((previous) => ({
+                    ...previous,
+                    counterevidence_note: event.target.value,
+                  }))
+                }
+                rows={3}
+              />
+            </div>
+          </details>
+        </section>
+
+        <section
+          aria-label="达人稿与官方稿分工"
+          className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-5"
+        >
+          <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+            达人稿与官方稿分工
+          </h3>
           <TextareaField
-            label="双身份分工"
+            label="达人稿与官方稿分工"
             value={formState.identity_division}
-            placeholder="说明素人真实痛点测评号（KOC）与品牌官方专业发声号（Official）各自承担的口播分工"
+            placeholder="说明达人稿（第一人称真实体验）与品牌官方稿（专业解答与安全说明）各自说什么"
             onChange={(event) =>
               setFormState((previous) => ({
                 ...previous,
                 identity_division: event.target.value,
               }))
             }
-            rows={3}
-          />
-        </section>
-
-        <section
-          aria-label="合规红线与证据边界"
-          className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
-        >
-          <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-            合规红线、建议格式与证据边界
-          </h3>
-          <TextareaField
-            label="合规红线"
-            value={formState.compliance_redlines_text}
-            placeholder="每行或逗号分隔一条红线，保存时转为数组"
-            hint="默认包含 G7 定量情绪阻断排除、非医疗宣称限制与当地商业披露隔离要求"
-            onChange={(event) =>
-              setFormState((previous) => ({
-                ...previous,
-                compliance_redlines_text: event.target.value,
-              }))
-            }
             rows={4}
           />
-          <div className="grid gap-3 md:grid-cols-2">
-            <InputField
-              label="建议格式 / 时长"
-              value={formState.recommended_format}
-              placeholder="例如：30 秒竖屏口播 + 字幕"
-              onChange={(event) =>
-                setFormState((previous) => ({
-                  ...previous,
-                  recommended_format: event.target.value,
-                }))
-              }
-            />
-            <InputField
-              label="证据级别"
-              value={formState.evidence_grade}
-              placeholder="例如：B 级 · 受限样本与定性原声"
-              onChange={(event) =>
-                setFormState((previous) => ({
-                  ...previous,
-                  evidence_grade: event.target.value,
-                }))
-              }
-            />
-          </div>
-          <TextareaField
-            label="反证与限制"
-            value={formState.counterevidence_note}
-            placeholder="写明反证、样本不足、季节偏态、未测指标与不可外推的限制"
-            onChange={(event) =>
-              setFormState((previous) => ({
-                ...previous,
-                counterevidence_note: event.target.value,
-              }))
-            }
-            rows={3}
-          />
         </section>
 
-        <div className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3">
+        <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4">
           {feedback ? (
             <p
               role="status"
-              className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+              className="tabular-nums rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
             >
               {feedback}
             </p>
@@ -1855,7 +1682,7 @@ export function BriefsWorkbench() {
           {errorText ? (
             <p
               role="alert"
-              className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+              className="tabular-nums rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
             >
               {errorText}
             </p>
@@ -1879,7 +1706,7 @@ export function BriefsWorkbench() {
               disabled={busy || isConverted}
             >
               <Icon icon={Send} size={14} />
-              提交待拍板
+              提交确认
             </Button>
             {canShowReject ? (
               <Button
@@ -1890,13 +1717,44 @@ export function BriefsWorkbench() {
                 disabled={busy || isConverted}
               >
                 <Icon icon={Undo2} size={14} />
-                退回补充证据
+                退回修改
               </Button>
             ) : null}
             <Button
               type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExportBrief("md")}
+              disabled={!selectedExistingId || exportingFormat !== null}
+              title={
+                !selectedExistingId
+                  ? "请先从左侧选题列表选择一份已保存的选题单"
+                  : undefined
+              }
+            >
+              <Icon icon={Download} size={14} />
+              {exportingFormat === "md" ? "正在导出" : "导出选题单"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleExportBrief("json")}
+              disabled={!selectedExistingId || exportingFormat !== null}
+              title={
+                !selectedExistingId
+                  ? "请先从左侧选题列表选择一份已保存的选题单"
+                  : undefined
+              }
+            >
+              <Icon icon={Download} size={14} />
+              {exportingFormat === "json" ? "正在导出 JSON" : "导出 JSON"}
+            </Button>
+            <Button
+              type="button"
               variant="primary"
               size="sm"
+              className="ml-auto"
               onClick={() => void handleApproveAndGenerate()}
               disabled={busy || isConverted || !formState.title.trim()}
             >
@@ -1908,21 +1766,21 @@ export function BriefsWorkbench() {
                 }
               />
               {approveMutation.isPending
-                ? "正在拍板立项并生成草稿"
-                : "拍板立项并生成双身份草稿"}
+                ? "正在确认通过"
+                : "确认通过并生成脚本"}
             </Button>
           </div>
           {!formState.title.trim() ? (
             <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-              填写立项标题后即可保存草稿、提交待拍板或拍板立项并生成双身份草稿。
+              填写选题标题后即可保存草稿或确认通过并生成脚本。
             </p>
           ) : null}
           {showRejectPanel && canShowReject ? (
-            <div className="flex flex-col gap-2 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3">
+            <div className="flex flex-col gap-2 rounded-[6px] bg-[var(--surface-secondary)] p-3">
               <TextareaField
-                label="退回补充证据原因"
+                label="退回原因"
                 value={rejectionReason}
-                placeholder="请写明需要补充的证据，例如：补充 VOC 原声证据或绑定目标国家产品档案"
+                placeholder="请写明需要补充的内容，例如：补充用户原声或关联目标国家产品档案"
                 onChange={(event) => setRejectionReason(event.target.value)}
                 disabled={rejectMutation.isPending}
                 rows={3}
@@ -1935,9 +1793,7 @@ export function BriefsWorkbench() {
                   onClick={handleConfirmReject}
                   disabled={rejectMutation.isPending}
                 >
-                  {rejectMutation.isPending
-                    ? "正在退回"
-                    : "确认退回补充证据"}
+                  {rejectMutation.isPending ? "正在退回" : "确认退回"}
                 </Button>
                 <Button
                   type="button"
@@ -1962,76 +1818,33 @@ export function BriefsWorkbench() {
   return (
     <>
       <PageHeader
-        title="选题简报"
-        subtitle="汇聚话题雷达 Hashtag、产品档案五维原生词素、VOC 原声证据与爆款机制族，形成可人工拍板的结构化选题简报；拍板立项后生成素人号与品牌官号双身份草稿。"
-        meta={
-          <>
-            <StatusBadge variant="neutral">人工拍板门禁</StatusBadge>
-            <StatusBadge
-              variant={
-                boundarySource.tone === "success"
-                  ? "success"
-                  : boundarySource.tone === "danger"
-                    ? "danger"
-                    : "warning"
-              }
-            >
-              证据边界：{boundarySource.label}
-            </StatusBadge>
-            <StatusBadge variant="info">
-              G7 定量情绪占比锁定为未测
-            </StatusBadge>
-          </>
-        }
+        title="选题单"
+        subtitle="把选词、痛点和拍法整理成一页可确认的拍摄方案"
         actions={
-          <>
+          selectedBrief?.latest_draft_id ? (
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => void handleExportBrief("md")}
-              disabled={!selectedExistingId || exportingFormat !== null}
-              title={
-                !selectedExistingId
-                  ? "请先从左侧简报队列选择一份已保存的简报"
-                  : undefined
+              onClick={() =>
+                router.push(
+                  `/drafts?draft_id=${encodeURIComponent(
+                    selectedBrief.latest_draft_id as string,
+                  )}`,
+                )
               }
             >
-              <Icon icon={Download} size={14} />
-              {exportingFormat === "md"
-                ? "正在导出 Markdown"
-                : "导出 Markdown (.md)"}
+              <Icon icon={ClipboardList} size={14} />
+              查看脚本草稿
             </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => void handleExportBrief("json")}
-              disabled={!selectedExistingId || exportingFormat !== null}
-              title={
-                !selectedExistingId
-                  ? "请先从左侧简报队列选择一份已保存的简报"
-                  : undefined
-              }
-            >
-              <Icon icon={Download} size={14} />
-              {exportingFormat === "json"
-                ? "正在导出 JSON"
-                : "导出 JSON (.json)"}
-            </Button>
-          </>
+          ) : undefined
         }
-      />
-
-      <BoundaryStrip
-        items={boundaryItems}
-        note="离线夹具与受限样本不等于全网真相；简报不引用 G7 阻断的定量情绪占比，最终立项与草稿生成须经人工拍板。"
       />
 
       {exportFeedback ? (
         <p
           role="status"
-          className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+          className="tabular-nums rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
         >
           {exportFeedback}
         </p>
@@ -2039,51 +1852,39 @@ export function BriefsWorkbench() {
       {exportError ? (
         <p
           role="alert"
-          className="rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+          className="tabular-nums rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
         >
           {exportError}
         </p>
       ) : null}
 
-      <section aria-label="选题简报核心指标" className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-            核心指标摘要（7 要素 · 4 列）
-          </h2>
-          <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-            统计当前工作区选题简报队列与四源证据齐备情况；未关联或未测项不伪造数值。
-          </p>
-        </div>
-        <InlineMetricSummary
-          items={metricTiles}
-          className="grid grid-cols-1 gap-px md:grid-cols-2 xl:grid-cols-4"
-        />
-      </section>
-
       {briefsQuery.isLoading ? (
         <D10StateBoundary
           state="loading"
-          title="正在加载选题简报队列"
-          description="正在读取当前工作区简报列表、三源证据齐备度与人工拍板状态。"
+          title="正在加载选题单"
+          description="正在读取当前工作区的选题单列表。"
         />
       ) : briefsQuery.isError ? (
         <D10StateBoundary
           state={mapApiErrorToD10State(briefsQuery.error)}
-          title="选题简报队列读取失败"
-          description="无法读取选题简报队列；这不代表没有数据，可能是后端服务暂不可用或请求超时。"
+          title="选题单列表读取失败"
+          description="无法读取选题单列表；这不代表没有数据，可能是后端服务暂不可用或请求超时。"
           details={getErrorMessage(briefsQuery.error)}
           onRetry={() => void briefsQuery.refetch()}
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,40fr)_minmax(0,60fr)]">
-          <aside className="flex min-w-0 flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3">
+          <aside
+            aria-label="选题单列表"
+            className="flex min-w-0 flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                  简报队列
+                  选题列表
                 </h2>
                 <p className="mt-0.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  共 {briefs.length} 份 · 当前筛选命中 {filteredBriefs.length} 份
+                  共 {briefs.length} 份 · 当前显示 {filteredBriefs.length} 份
                 </p>
               </div>
               <Button
@@ -2093,7 +1894,7 @@ export function BriefsWorkbench() {
                 onClick={handleNewBrief}
               >
                 <Icon icon={Plus} size={14} />
-                新建简报
+                新建选题单
               </Button>
             </div>
 
@@ -2109,15 +1910,15 @@ export function BriefsWorkbench() {
                 state="empty"
                 title={
                   briefs.length === 0
-                    ? "当前工作区尚无选题简报"
-                    : "当前状态筛选下暂无选题简报"
+                    ? "当前工作区还没有选题单"
+                    : "当前筛选下暂无选题单"
                 }
                 description={
                   briefs.length === 0
-                    ? "可从话题雷达、评论洞察或爆款拆解发起新简报，并在这里完成三源证据核对与人工拍板。"
-                    : "可切换状态筛选，或新建一份选题简报开始立项。"
+                    ? "可以从用户痛点原声或热门视频拍法参考发起新选题单，在这里整理后确认通过。"
+                    : "可切换状态筛选，或新建一份选题单开始填写。"
                 }
-                actionLabel="新建简报"
+                actionLabel="新建选题单"
                 onAction={handleNewBrief}
               />
             ) : (
@@ -2131,27 +1932,27 @@ export function BriefsWorkbench() {
             {selectedExistingId && briefDetailQuery.isLoading && !selectedBrief ? (
               <D10StateBoundary
                 state="loading"
-                title="正在读取选题简报详情"
-                description="正在加载该简报的字段、三源证据关联与草稿记录。"
+                title="正在加载选题单"
+                description="正在读取这份选题单的内容与关联信息。"
               />
             ) : selectedExistingId && briefDetailQuery.isError ? (
               <D10StateBoundary
                 state={mapApiErrorToD10State(briefDetailQuery.error)}
-                title="选题简报详情读取失败"
-                description="无法读取该选题简报详情；这不代表没有数据，可能是简报不存在或后端暂不可用。"
+                title="选题单详情读取失败"
+                description="无法读取这份选题单；这不代表没有数据，可能是选题单不存在或后端暂不可用。"
                 details={getErrorMessage(briefDetailQuery.error)}
                 onRetry={() => void briefDetailQuery.refetch()}
               />
             ) : !selectedBriefId ? (
-              <div className="flex flex-col items-start gap-3 rounded-[6px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-4">
+              <div className="flex flex-col items-start gap-3 rounded-[6px] bg-[var(--surface-secondary)] p-4">
                 <div className="flex items-center gap-2">
                   <Icon icon={ClipboardList} size={18} />
                   <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                    选题简报结构化编辑器
+                    选题单编辑器
                   </h2>
                 </div>
                 <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-                  请从左侧简报队列选择一份选题简报，或点击「新建简报」开始填写三源证据与拍板依据。
+                  请从左侧选题列表选择一份选题单，或点击「新建选题单」开始填写。
                 </p>
                 <Button
                   type="button"
@@ -2160,7 +1961,7 @@ export function BriefsWorkbench() {
                   onClick={handleNewBrief}
                 >
                   <Icon icon={Plus} size={14} />
-                  新建简报
+                  新建选题单
                 </Button>
               </div>
             ) : (

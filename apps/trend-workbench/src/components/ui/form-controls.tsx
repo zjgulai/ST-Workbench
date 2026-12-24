@@ -50,7 +50,7 @@ export function SelectField({
         disabled={disabled}
         aria-describedby={hintId}
         onChange={(event) => onChange(event.target.value)}
-        className="min-h-[36px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-2.5 py-1.5 text-[13px] leading-[18px] text-[var(--text-primary)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60"
+        className="min-h-[36px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-2.5 py-1.5 text-[13px] leading-[18px] text-[var(--text-primary)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:border-[var(--border-hairline)] disabled:bg-[var(--neutral-bg)] disabled:text-[var(--text-muted)]"
       >
         {placeholder !== undefined ? (
           <option value="">{placeholder}</option>
@@ -110,7 +110,7 @@ export function TextareaField({
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          "min-h-[84px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-3 py-2 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:opacity-60",
+          "min-h-[84px] w-full rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-3 py-2 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] disabled:cursor-not-allowed disabled:border-[var(--border-hairline)] disabled:bg-[var(--neutral-bg)] disabled:text-[var(--text-muted)]",
           error ? "border-[var(--danger-fg)]" : undefined,
           className,
         )}
@@ -159,7 +159,9 @@ export function CheckboxChip({
         checked
           ? "border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] text-[var(--brand-primary)]"
           : "border-[var(--border-hairline)] bg-[var(--canvas)] text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)]",
-        disabled ? "cursor-not-allowed opacity-50" : undefined,
+        disabled
+          ? "cursor-not-allowed border-[var(--border-hairline)] bg-[var(--neutral-bg)] text-[var(--text-muted)] hover:bg-[var(--neutral-bg)]"
+          : undefined,
       )}
     >
       <input
