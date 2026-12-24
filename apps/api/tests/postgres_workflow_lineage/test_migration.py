@@ -294,8 +294,8 @@ def test_source_has_one_head_at_current_head(postgres_database_url: str) -> None
         for line in _run_alembic(postgres_database_url, "heads").stdout.splitlines()
         if line.strip()
     ]
-    assert heads == ["202612230075 (head)"]
-    assert _revision(postgres_database_url) == "202612230075"
+    assert heads == ["202612240076 (head)"]
+    assert _revision(postgres_database_url) == "202612240076"
 
 
 def test_033_to_034_to_033_to_034_preserves_legacy_assets(

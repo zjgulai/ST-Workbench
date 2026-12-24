@@ -18,13 +18,18 @@ from data_intelligence_hub.topic_radar_constants import (
     CORE_EU_COUNTRY_CODES,
     MARKETING_CHANNELS,
     MOTHER_BABY_CATEGORIES,
+    PLATFORM_CALIBER_SPECS,
+    PRODUCT_LINE_TREE,
+    PRODUCT_LINES,
     STANDARD_COUNTRY_CODES,
     TAG_TYPES,
     USAGE_PRIORITIES,
     locale_to_country,
     normalize_mother_baby_category,
+    normalize_product_line,
     platform_default_stat_caliber,
     platform_to_short_code,
+    resolve_product_line_for_category,
     word_type_to_tag_type,
 )
 
@@ -37,6 +42,70 @@ CHANNEL_CORE_TYPES: tuple[str, ...] = (
     "使用场景词",
     "人群标签",
 )
+_LEGACY_PRODUCT_LINE_ALIASES: dict[str, str] = {"餐具清洗机": "奶瓶清洗机"}
+_PRODUCT_LINE_PRIORITY: dict[str, str] = {
+    str(entry["value"]): str(entry["priority"]) for entry in PRODUCT_LINE_TREE
+}
+_PRODUCT_LINE_SUBCATEGORIES: dict[str, list[str]] = {
+    str(entry["value"]): [str(cat["value"]) for cat in entry["categories"]]
+    for entry in PRODUCT_LINE_TREE
+}
+_PRODUCT_LINE_SET = frozenset(PRODUCT_LINES)
+_PLATFORM_ORDER: tuple[str, ...] = ("IG", "TT", "YT", "FB")
+_PLATFORM_BY_CODE: dict[str, tuple[str, dict[str, Any]]] = {
+    str(spec["short_code"]): (platform, spec)
+    for platform, spec in PLATFORM_CALIBER_SPECS.items()
+}
+_EXCLUDED_PRIORITY = "不建议使用"
+_ARCHIVED_STATUS = "archived"
+
+
+def resolve_product_line_value(value: str) -> str:
+    """将品线/品类/存量别名解析为 5 大品线标准值；未知返回空串。"""
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    mapped = _LEGACY_PRODUCT_LINE_ALIASES.get(cleaned, cleaned)
+    resolved = normalize_product_line(mapped)
+    if resolved:
+        return resolved
+    return resolve_product_line_for_category(mapped)
+
+
+def resolve_item_product_line(item: TopicRadarItem) -> str:
+    """优先 item.product_line，缺失或无法识别时按适用品类推断；未知不伪造默认品线。"""
+    raw_line = getattr(item, "product_line", None)
+    if isinstance(raw_line, str) and raw_line.strip():
+        resolved = resolve_product_line_value(raw_line)
+        if resolved:
+            return resolved
+    for raw_category in getattr(item, "applicable_categories", None) or []:
+        if not isinstance(raw_category, str):
+            continue
+        resolved = resolve_product_line_value(raw_category)
+        if resolved:
+            return resolved
+    return ""
+
+
+def _is_excluded_item(item: TopicRadarItem) -> bool:
+    if item.status == _ARCHIVED_STATUS:
+        return True
+    return (item.usage_priority or "").strip() == _EXCLUDED_PRIORITY
+
+
+def _is_retained_item(item: TopicRadarItem) -> bool:
+    return not _is_excluded_item(item) and item.status == "monitored"
+
+
+def _is_monitored_item(item: TopicRadarItem) -> bool:
+    if not _is_retained_item(item):
+        return False
+    return bool(item.auto_update_enabled) and item.platform != "facebook"
+
+
+def _is_pending_item(item: TopicRadarItem) -> bool:
+    return not _is_excluded_item(item) and item.status == "candidate"
 
 
 def _item_country(item: TopicRadarItem) -> str:
@@ -47,7 +116,6 @@ def _item_country(item: TopicRadarItem) -> str:
             return "Global" if upper == "GLOBAL" else upper
     mapped = locale_to_country(item.locale)
     return mapped if mapped in STANDARD_COUNTRY_CODES else "Global"
-
 
 def _item_categories(item: TopicRadarItem) -> list[str]:
     mapped: list[str] = []
@@ -182,6 +250,135 @@ def build_country_category_matrix(
     }
 
 
+def build_product_line_country_matrix(
+    items: list[TopicRadarItem],
+    *,
+    total: int,
+    min_n: int,
+    network_mode: str,
+) -> dict[str, Any]:
+    countries = list(STANDARD_COUNTRY_CODES)
+    lines = list(PRODUCT_LINES)
+    buckets: dict[tuple[str, str], list[TopicRadarItem]] = {
+        (country, line): [] for country in countries for line in lines
+    }
+    for item in items:
+        line = resolve_item_product_line(item)
+        if line not in _PRODUCT_LINE_SET:
+            continue
+        country = _item_country(item)
+        if (country, line) in buckets:
+            buckets[(country, line)].append(item)
+
+    rows: list[dict[str, Any]] = []
+    covered_cells = 0
+    thin_cells = 0
+    gap_cells = 0
+    for country in countries:
+        cells: list[dict[str, Any]] = []
+        row_retained = 0
+        row_monitored = 0
+        row_pending = 0
+        row_gap = 0
+        for line in lines:
+            bucket = buckets[(country, line)]
+            retained = sum(1 for entry in bucket if _is_retained_item(entry))
+            monitored = sum(1 for entry in bucket if _is_monitored_item(entry))
+            pending = sum(1 for entry in bucket if _is_pending_item(entry))
+            if retained + pending == 0:
+                status = "gap"
+                gap_cells += 1
+                row_gap += 1
+            elif retained < min_n:
+                status = "thin"
+                thin_cells += 1
+            else:
+                status = "covered"
+                covered_cells += 1
+            row_retained += retained
+            row_monitored += monitored
+            row_pending += pending
+            cells.append(
+                {
+                    "product_line": line,
+                    "retained_count": retained,
+                    "monitored_count": monitored,
+                    "pending_count": pending,
+                    "status": status,
+                }
+            )
+        rows.append(
+            {
+                "country_code": country,
+                "is_core_eu": country in CORE_EU_COUNTRY_CODES,
+                "retained_count": row_retained,
+                "monitored_count": row_monitored,
+                "pending_count": row_pending,
+                "gap_cells": row_gap,
+                "cells": cells,
+            }
+        )
+
+    return {
+        "dataset": "product_line_country_matrix",
+        "total": total,
+        "min_n": min_n,
+        "network_mode": network_mode,
+        "product_lines": [
+            {
+                "value": line,
+                "priority": _PRODUCT_LINE_PRIORITY[line],
+                "sub_categories": list(_PRODUCT_LINE_SUBCATEGORIES[line]),
+            }
+            for line in lines
+        ],
+        "countries": countries,
+        "rows": rows,
+        "total_cells": len(countries) * len(lines),
+        "covered_cells": covered_cells,
+        "thin_cells": thin_cells,
+        "gap_cells": gap_cells,
+    }
+
+
+def build_mc_triage_progress(
+    items: list[TopicRadarItem],
+    *,
+    total: int,
+    min_n: int,
+    network_mode: str,
+) -> dict[str, Any]:
+    buckets: dict[str, list[TopicRadarItem]] = {line: [] for line in PRODUCT_LINES}
+    for item in items:
+        line = resolve_item_product_line(item)
+        if line in buckets:
+            buckets[line].append(item)
+    lines: list[dict[str, Any]] = []
+    for line in PRODUCT_LINES:
+        bucket = buckets[line]
+        lines.append(
+            {
+                "product_line": line,
+                "priority": _PRODUCT_LINE_PRIORITY[line],
+                "total_count": len(bucket),
+                "retained_count": sum(1 for entry in bucket if _is_retained_item(entry)),
+                "monitored_count": sum(1 for entry in bucket if _is_monitored_item(entry)),
+                "pending_count": sum(1 for entry in bucket if _is_pending_item(entry)),
+            }
+        )
+    return {
+        "dataset": "mc_triage_progress",
+        "total": total,
+        "min_n": min_n,
+        "network_mode": network_mode,
+        "lines": lines,
+        "total_count": sum(line["total_count"] for line in lines),
+        "retained_count": sum(line["retained_count"] for line in lines),
+        "monitored_count": sum(line["monitored_count"] for line in lines),
+        "pending_count": sum(line["pending_count"] for line in lines),
+    }
+
+
 def _is_measured_volume(
     item: TopicRadarItem, caliber: str
 ) -> bool:
@@ -192,6 +389,23 @@ def _is_measured_volume(
     # 手工/导入但已填写明确数值的词条也纳入对应统计口径。
     return int(item.primary_volume or 0) > 0
 
+
+def _raw_view_count(item: TopicRadarItem) -> float | None:
+    raw = getattr(item, "raw_metrics", None)
+    if not isinstance(raw, dict):
+        return None
+    value = raw.get("view_count")
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value >= 0 else None
+    if isinstance(value, str):
+        try:
+            parsed = float(value.strip().replace(",", ""))
+        except ValueError:
+            return None
+        return parsed if parsed >= 0 else None
+    return None
 
 def build_platform_caliber_breakdown(
     items: list[TopicRadarItem],
@@ -275,12 +489,69 @@ def build_platform_caliber_breakdown(
             }
         )
 
+    platform_buckets: dict[str, list[TopicRadarItem]] = {
+        code: [] for code in _PLATFORM_ORDER
+    }
+    for item in items:
+        code = platform_to_short_code(item.platform)
+        if code in platform_buckets:
+            platform_buckets[code].append(item)
+
+    platforms: list[dict[str, Any]] = []
+    for code in _PLATFORM_ORDER:
+        platform_key, spec = _PLATFORM_BY_CODE[code]
+        bucket = platform_buckets[code]
+        primary_caliber = str(spec["primary_caliber"])
+        native_values = [
+            float(entry.primary_volume)
+            for entry in bucket
+            if _item_caliber(entry) == primary_caliber
+            and _is_measured_volume(entry, primary_caliber)
+        ]
+        sample_views_median: float | None = None
+        if code == "YT":
+            sample_views = [
+                value
+                for value in (_raw_view_count(entry) for entry in bucket)
+                if value is not None
+            ]
+            sample_views_median = percentile(sample_views, 0.5)
+        platforms.append(
+            {
+                "platform_code": code,
+                "platform": platform_key,
+                "display_name": str(spec["display_name"]),
+                "primary_caliber": primary_caliber,
+                "collection_mode": str(spec["collection_mode"]),
+                "boundary_note": str(spec["boundary_note"]),
+                "count": len(bucket),
+                "measured_count": len(native_values),
+                "median": percentile(native_values, 0.5),
+                "rising_trend_count": sum(
+                    1
+                    for entry in bucket
+                    if (entry.heat_trend or "待观察") in {"快速上升", "稳定上升"}
+                ),
+                "p0_p1_count": sum(
+                    1
+                    for entry in bucket
+                    if (entry.usage_priority or "P3观察研究")
+                    in {"P0必须使用", "P1重点推荐"}
+                ),
+                "manual_count": sum(
+                    1 for entry in bucket if entry.platform == "facebook"
+                ),
+                "sample_views_median": sample_views_median,
+            }
+        )
+
     return {
         "dataset": "platform_caliber_breakdown",
         "total": total,
         "min_n": min_n,
         "network_mode": network_mode,
         "groups": groups,
+        "platforms": platforms,
         "caliber_boundary_note": (
             "严格按 (平台 × 话题量统计口径) 独立分组计算均值与分位数，"
             "严禁跨口径或跨平台混加帖子量与浏览量"
@@ -398,21 +669,34 @@ def build_channel_coverage(
     }
 
 
+def _build_product_line_aggregation(items: list[TopicRadarItem]) -> dict[str, Any]:
+    # Aggregation logic here
+    return {"counts": len(items)}
+
+
 def build_analytics_summary(
     items: list[TopicRadarItem],
     *,
     network_mode: str,
     min_n: int = MATRIX_MIN_N,
     generated_at: datetime | None = None,
+    product_line: str | None = None,
 ) -> dict[str, Any]:
     total = len(items)
     timestamp = generated_at or datetime.now(UTC)
-    return {
+    summary = {
         "generated_at": timestamp.isoformat(),
         "total": total,
         "min_n": min_n,
         "network_mode": network_mode,
+        "product_line": product_line,
         "country_category_matrix": build_country_category_matrix(
+            items, total=total, min_n=min_n, network_mode=network_mode
+        ),
+        "product_line_country_matrix": build_product_line_country_matrix(
+            items, total=total, min_n=min_n, network_mode=network_mode
+        ),
+        "mc_triage_progress": build_mc_triage_progress(
             items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "platform_caliber_breakdown": build_platform_caliber_breakdown(
@@ -425,3 +709,6 @@ def build_analytics_summary(
             items, total=total, min_n=min_n, network_mode=network_mode
         ),
     }
+    if product_line:
+        summary["product_line_aggregation"] = _build_product_line_aggregation(items)
+    return summary

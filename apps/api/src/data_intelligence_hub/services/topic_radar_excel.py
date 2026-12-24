@@ -24,6 +24,7 @@ from data_intelligence_hub.services.topic_radar_metrics import (
 )
 from data_intelligence_hub.topic_radar_constants import (
     EXCEL_DROPDOWN_ENUMS,
+    SEO_EXTENSION_COLUMNS,
     STANDARD_EXCEL_COLUMNS,
     STANDARD_EXCEL_SHEET_NAME,
     locale_to_country,
@@ -82,6 +83,12 @@ _HEADER_ALIASES: dict[str, str] = {
     "负责人": "负责人",
     "主理人": "负责人",
     "owner": "负责人",
+    # SEO 扩展 4 列（19 列导出兼容回导）
+    "所属品线": "所属品线",
+    "功能/场景细分": "功能/场景细分",
+    "英语翻译参考": "英语翻译参考",
+    "来源SEO关键词": "来源SEO关键词",
+    "来源seo关键词": "来源SEO关键词",
 }
 
 
@@ -141,14 +148,14 @@ def format_export_volume(item: TopicRadarItem) -> int | str:
     return volume
 
 
-def build_excel_row(item: TopicRadarItem) -> list[Any]:
-    """将条目转换为 15 列标准底表行（列 1 带 # 展示）。"""
+def build_excel_row(item: TopicRadarItem, *, include_seo_cols: bool = False) -> list[Any]:
+    """将条目转换为 15 列标准底表行（列 1 带 # 展示）；可选追加 4 列 SEO 扩展列。"""
     country = item.country_code or locale_to_country(item.locale)
     tag_type = item.tag_type or word_type_to_tag_type(item.word_type)
     caliber = item.stat_caliber or platform_default_stat_caliber(item.platform)
     meaning = (item.meaning_zh or "").strip() or "未标注"
     owner = (item.owner_name or "").strip() or "未指派"
-    return [
+    row: list[Any] = [
         format_hashtag_display(item.keyword),
         meaning,
         format_export_volume(item),
@@ -165,21 +172,38 @@ def build_excel_row(item: TopicRadarItem) -> list[Any]:
         format_export_updated_at(item),
         owner,
     ]
+    if include_seo_cols:
+        row.extend(
+            [
+                (getattr(item, "product_line", None) or "").strip(),
+                (getattr(item, "sub_scenario", None) or "").strip(),
+                (getattr(item, "english_ref", None) or "").strip(),
+                (getattr(item, "seo_seed_keyword", None) or "").strip(),
+            ]
+        )
+    return row
 
 
-def build_standard_csv(items: list[TopicRadarItem]) -> str:
-    """导出 15 列标准 CSV（带 UTF-8 BOM，原生字符完整保留）。"""
+def build_standard_csv(
+    items: list[TopicRadarItem], *, include_seo_cols: bool = False
+) -> str:
+    """导出 15 列标准 CSV（带 UTF-8 BOM，原生字符完整保留）；可选追加 4 列 SEO 扩展列。"""
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
-    writer.writerow(list(STANDARD_EXCEL_COLUMNS))
+    header = list(STANDARD_EXCEL_COLUMNS)
+    if include_seo_cols:
+        header.extend(SEO_EXTENSION_COLUMNS)
+    writer.writerow(header)
     for item in items:
-        row = build_excel_row(item)
+        row = build_excel_row(item, include_seo_cols=include_seo_cols)
         writer.writerow(["" if cell is None else str(cell) for cell in row])
     return "\ufeff" + buffer.getvalue()
 
 
-def build_standard_xlsx(items: list[TopicRadarItem]) -> bytes:
-    """导出 15 列标准 .xlsx 工作簿，并在 D/E/F/G/H/K/L 写入下拉校验。"""
+def build_standard_xlsx(
+    items: list[TopicRadarItem], *, include_seo_cols: bool = False
+) -> bytes:
+    """导出 15 列标准 .xlsx 工作簿，并在 D/E/F/G/H/K/L 写入下拉校验；可选追加 4 列 SEO 扩展列。"""
     from openpyxl import Workbook  # type: ignore[import-untyped]
     from openpyxl.styles import Font  # type: ignore[import-untyped]
     from openpyxl.worksheet.datavalidation import (  # type: ignore[import-untyped]
@@ -189,14 +213,17 @@ def build_standard_xlsx(items: list[TopicRadarItem]) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = STANDARD_EXCEL_SHEET_NAME
-    sheet.append(list(STANDARD_EXCEL_COLUMNS))
+    header = list(STANDARD_EXCEL_COLUMNS)
+    if include_seo_cols:
+        header.extend(SEO_EXTENSION_COLUMNS)
+    sheet.append(header)
 
     for cell in sheet[1]:
         cell.font = Font(bold=True)
     sheet.freeze_panes = "A2"
 
     for item in items:
-        sheet.append(build_excel_row(item))
+        sheet.append(build_excel_row(item, include_seo_cols=include_seo_cols))
 
     max_validation_row = max(len(items) + 200, 500)
     for col_letter, enum_values in EXCEL_DROPDOWN_ENUMS.items():
@@ -230,6 +257,13 @@ def build_standard_xlsx(items: list[TopicRadarItem]) -> bytes:
         "N": 20,
         "O": 14,
     }
+    if include_seo_cols:
+        widths.update({
+            "P": 18,
+            "Q": 24,
+            "R": 28,
+            "S": 24,
+        })
     for col_letter, width in widths.items():
         sheet.column_dimensions[col_letter].width = width
 

@@ -183,7 +183,7 @@ async def test_profile_exploration_full_collection_chain(client: AsyncClient) ->
     # 三平台口径映射校验。
     expected_units = {
         "instagram": ("posts", "interactions", "post_count", "avg_engagement"),
-        "youtube": ("views", "videos", "view_count", "video_count"),
+        "youtube": ("videos", "views", "video_count", "view_count"),
         "tiktok": ("views", "videos", "view_count", "publish_count"),
     }
     for platform, (p_unit, s_unit, p_field, s_field) in expected_units.items():
@@ -706,7 +706,7 @@ async def test_keyword_batch_15col_fields_and_facebook_manual_boundary(
         )
     ).json()["items"]
     assert yt_items
-    assert all(item["stat_caliber"] == "浏览量" for item in yt_items)
+    assert all(item["stat_caliber"] == "视频量" for item in yt_items)
 
     fb_items = (
         await client.get(
@@ -1016,6 +1016,28 @@ async def test_filters_patch_batch_classify_and_analytics_summary(
     meta = (await client.get("/api/topic-radar/meta")).json()
     assert meta["excel_sheet_name"] == "欧洲社媒 Hashtag 地图及使用指南"
     assert len(meta["standard_excel_columns"]) == 15
+    assert len(meta["seo_extension_columns"]) == 4
+    assert [line["value"] for line in meta["product_lines"]] == [
+        "吸奶器(P0)",
+        "喂养(P0)",
+        "婴幼儿(P0)",
+        "服纺(P1)",
+        "家纺与出行(P1)",
+    ]
+    assert [line["priority"] for line in meta["product_lines"]] == [
+        "P0",
+        "P0",
+        "P0",
+        "P1",
+        "P1",
+    ]
+    flattened_sub_categories = [
+        sub
+        for line in meta["product_lines"]
+        for sub in line["sub_categories"]
+    ]
+    assert len(flattened_sub_categories) == 15
+    assert flattened_sub_categories == meta["sub_categories"]
     assert len(meta["tag_types"]) == 11
     assert len(meta["stat_calibers"]) == 5
     assert len(meta["heat_trends"]) == 5

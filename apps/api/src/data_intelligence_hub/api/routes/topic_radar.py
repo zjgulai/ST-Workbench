@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, NoReturn
@@ -12,10 +14,12 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     status,
 )
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from data_intelligence_hub.api.deps import AuthContextDep, SessionDep
 from data_intelligence_hub.core.config import get_settings
@@ -40,6 +44,9 @@ from data_intelligence_hub.schemas.topic_radar import (
     SchedulerItemResult,
     SchedulerRunRequest,
     SchedulerRunResponse,
+    SeoKeywordCommitRequest,
+    SeoKeywordCommitResponse,
+    SeoKeywordParseResponse,
     SubmissionResponse,
     TopicRadarItemListResponse,
     TopicRadarItemResponse,
@@ -57,6 +64,7 @@ from data_intelligence_hub.services.live_quota_ledger import (
 from data_intelligence_hub.services.topic_radar_metrics import (
     format_hashtag_display,
 )
+from data_intelligence_hub.services.topic_radar_seo import parse_seo_keywords
 from data_intelligence_hub.services.topic_radar_service import (
     CollectionRunSummary,
     SubmissionOutcome,
@@ -68,6 +76,7 @@ from data_intelligence_hub.services.topic_radar_service import (
     batch_classify_items,
     batch_update_auto_update,
     batch_update_status,
+    commit_seo_keywords,
     compute_item_freshness,
     create_profile,
     export_items,
@@ -103,7 +112,11 @@ from data_intelligence_hub.topic_radar_constants import (
     PLATFORM_LABELS,
     PLATFORM_METRIC_SPECS,
     PLATFORM_SHORT_CODES,
+    PRODUCT_LINE_SUBCATEGORIES,
+    PRODUCT_LINE_TREE,
+    PRODUCT_LINES,
     RELEVANCE_LEVELS,
+    SEO_EXTENSION_COLUMNS,
     SOURCE_TYPE_IMPORT,
     SOURCE_TYPE_MANUAL,
     STANDARD_EXCEL_COLUMNS,
@@ -231,6 +244,7 @@ def _parse_filters(
     source_type: str | None = None,
     freshness_status: str | None = None,
     data_origin: str | None = None,
+    product_line: str | None = None,
 ) -> TopicItemFilters:
     return TopicItemFilters(
         locale=locale or None,
@@ -252,6 +266,7 @@ def _parse_filters(
         source_type=source_type or None,
         freshness_status=freshness_status or None,
         data_origin=data_origin or None,
+        product_line=product_line or None,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -318,6 +333,22 @@ async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
         "metric_specs": PLATFORM_METRIC_SPECS,
         "standard_excel_columns": list(STANDARD_EXCEL_COLUMNS),
         "excel_sheet_name": STANDARD_EXCEL_SHEET_NAME,
+        "product_lines": [
+            {
+                "value": entry["value"],
+                "label": entry["label"],
+                "priority": entry["priority"],
+                "sub_categories": [
+                    str(category["value"])
+                    for category in entry.get("categories", [])
+                ],
+            }
+            for entry in PRODUCT_LINE_TREE
+        ],
+        "product_line_tree": PRODUCT_LINE_TREE,
+        "product_line_values": list(PRODUCT_LINES),
+        "sub_categories": list(PRODUCT_LINE_SUBCATEGORIES),
+        "seo_extension_columns": list(SEO_EXTENSION_COLUMNS),
         "network_mode": settings.collection_network_mode,
         "effective_network_mode": settings.effective_collection_network_mode,
         "active_topic_provider": resolve_active_topic_provider(settings),
@@ -609,6 +640,7 @@ async def list_topic_radar_items(
     source_type: Annotated[str | None, Query()] = None,
     freshness_status: Annotated[str | None, Query()] = None,
     data_origin: Annotated[str | None, Query()] = None,
+    product_line: Annotated[str | None, Query()] = None,
     sort: Annotated[str, Query()] = "heat_desc",
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -633,6 +665,7 @@ async def list_topic_radar_items(
         source_type=source_type,
         freshness_status=freshness_status,
         data_origin=data_origin,
+        product_line=product_line,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -673,6 +706,8 @@ async def export_topic_radar_items(
     source_type: Annotated[str | None, Query()] = None,
     freshness_status: Annotated[str | None, Query()] = None,
     data_origin: Annotated[str | None, Query()] = None,
+    product_line: Annotated[str | None, Query()] = None,
+    include_seo_cols: Annotated[bool, Query()] = False,
     sort: Annotated[str, Query()] = "heat_desc",
 ) -> Response:
     filters = _parse_filters(
@@ -695,13 +730,18 @@ async def export_topic_radar_items(
         source_type=source_type,
         freshness_status=freshness_status,
         data_origin=data_origin,
+        product_line=product_line,
         sort=sort,
         limit=50,
         offset=0,
     )
     try:
         outcome = await export_items(
-            session, context.workspace.id, filters, export_format=format
+            session,
+            context.workspace.id,
+            filters,
+            export_format=format,
+            include_seo_cols=include_seo_cols,
         )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
@@ -723,9 +763,7 @@ async def update_topic_radar_item(
 ) -> TopicRadarItemResponse:
     try:
         item = await update_item(
-            session,
-            context.workspace.id,
-            item_id,
+            session, context.workspace.id, item_id,
             updates=payload.model_dump(exclude_unset=True),
         )
     except TopicRadarError as exc:
@@ -757,6 +795,7 @@ async def batch_classify_topic_radar_items(
             target_audiences=payload.target_audiences,
             auto_update_enabled=payload.auto_update_enabled,
             promote_to_monitored=payload.promote_to_monitored,
+            mc_action=payload.mc_action,
         )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
@@ -865,8 +904,117 @@ async def get_topic_radar_analytics_summary(
     session: SessionDep,
     context: AuthContextDep,
     min_n: Annotated[int, Query(ge=1, le=100)] = 3,
+    product_line: Annotated[str | None, Query()] = None,
 ) -> AnalyticsSummaryResponse:
     summary = await get_analytics_summary(
-        session, context.workspace.id, min_n=min_n
+        session, context.workspace.id, min_n=min_n, product_line=product_line
     )
     return AnalyticsSummaryResponse.model_validate(summary)
+
+@router.post("/seo-keywords/parse", response_model=SeoKeywordParseResponse)
+async def parse_seo_keywords_route(
+    request: Request,
+    context: AuthContextDep,
+) -> dict[str, Any]:
+    del context
+    content_type = request.headers.get("content-type", "").lower()
+    raw_text: str | None = None
+    file_content: bytes | None = None
+    filename: str | None = None
+    default_platforms: list[str] | None = None
+    if content_type.startswith("multipart/form-data") or content_type.startswith(
+        "application/x-www-form-urlencoded"
+    ):
+        form = await request.form()
+        raw_value = form.get("raw_text")
+        raw_text = raw_value if isinstance(raw_value, str) else None
+        file_value = form.get("file")
+        if isinstance(file_value, (StarletteUploadFile, UploadFile)):
+            file_content = await file_value.read()
+            filename = file_value.filename
+        platform_values = [
+            value
+            for value in form.getlist("default_platforms")
+            if isinstance(value, str)
+        ]
+        if platform_values:
+            default_platforms = platform_values
+    else:
+        try:
+            payload = await request.json()
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请求 JSON 无法解析",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请求体必须为 JSON 对象",
+            )
+        value = payload.get("raw_text")
+        raw_text = value if isinstance(value, str) else None
+        filename_value = payload.get("filename")
+        filename = filename_value if isinstance(filename_value, str) else None
+        platforms_value = payload.get("default_platforms")
+        if isinstance(platforms_value, list):
+            default_platforms = [str(item) for item in platforms_value]
+        file_base64 = payload.get("file_base64")
+        if file_base64 is not None:
+            if not isinstance(file_base64, str) or not file_base64.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="file_base64 必须为非空字符串",
+                )
+            try:
+                file_content = base64.b64decode(file_base64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="file_base64 不是合法 Base64",
+                ) from exc
+            if not file_content:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="上传文件内容为空",
+                )
+    if not (raw_text and raw_text.strip()) and not file_content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="raw_text 或文件内容不能为空",
+        )
+    return parse_seo_keywords(
+        raw_text=raw_text,
+        file_content=file_content,
+        filename=filename,
+        default_platforms=default_platforms,
+    )
+
+@router.post("/seo-keywords/commit", response_model=SeoKeywordCommitResponse)
+async def commit_seo_keywords_route(
+    payload: SeoKeywordCommitRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> SeoKeywordCommitResponse:
+    try:
+        outcome = await commit_seo_keywords(
+            session,
+            context.workspace,
+            candidates=[c.model_dump() for c in payload.candidates],
+            platforms=payload.platforms,
+            collect_mode=payload.collect_mode,
+            top_n=payload.top_n,
+            auto_update_enabled=payload.auto_update_enabled,
+            max_results=payload.max_results,
+        )
+    except TopicRadarError as exc:
+        _raise_domain_error(exc)
+    return SeoKeywordCommitResponse(
+        items_created=outcome.items_created,
+        items_updated=outcome.items_updated,
+        items_skipped=outcome.items_skipped,
+        runs=[_run_response(run) for run in outcome.runs],
+        collect_mode=outcome.collect_mode,
+        live_batch_capped=outcome.live_batch_capped,
+        max_live_batch_limit=outcome.max_live_batch_limit,
+    )

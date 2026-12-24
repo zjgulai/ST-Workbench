@@ -5,7 +5,7 @@ from __future__ import annotations
 import unicodedata
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -36,6 +36,7 @@ from data_intelligence_hub.topic_radar_constants import (
     normalize_locale,
     normalize_platform,
     normalize_tag_type,
+    resolve_product_line_for_category,
 )
 
 
@@ -277,6 +278,17 @@ class ProfileResponse(BaseModel):
     selling_points: list[str]
     created_at: datetime
     updated_at: datetime
+    product_line: str | None = None
+
+    @model_validator(mode="after")
+    def _derive_product_line(self) -> ProfileResponse:
+        if self.sub_category:
+            category = self.sub_category.strip()
+            if category == "餐具清洗机":
+                category = "奶瓶清洗机"
+            resolved = resolve_product_line_for_category(category)
+            self.product_line = resolved or None
+        return self
 
 
 class ExplorationThemeResponse(BaseModel):
@@ -304,6 +316,10 @@ class ThemeSelection(BaseModel):
     word_type: str = "product"
     dimension: str | None = None
     theme_key: str | None = None
+    product_line: str | None = None
+    sub_scenario: str | None = Field(default=None, max_length=120)
+    english_ref: str | None = Field(default=None, max_length=300)
+    seo_seed_keyword: str | None = Field(default=None, max_length=300)
 
     @field_validator("keyword")
     @classmethod
@@ -361,6 +377,10 @@ class KeywordBatchRequest(BaseModel):
     usage_priority: str | None = None
     marketing_channels: list[str] = Field(default_factory=list)
     owner_name: str | None = Field(default=None, max_length=100)
+    product_line: str | None = Field(default=None, max_length=40)
+    sub_scenario: str | None = Field(default=None, max_length=120)
+    english_ref: str | None = Field(default=None, max_length=300)
+    seo_seed_keyword: str | None = Field(default=None, max_length=300)
     status: str | None = None
     profile_id: uuid.UUID | None = None
     top_n: int = Field(default=20, ge=1, le=200)
@@ -534,6 +554,11 @@ class TopicRadarItemResponse(BaseModel):
     marketing_channels: list[str] = Field(default_factory=list)
     owner_name: str | None = None
     previous_primary_volume: int | None = None
+    # SEO 业务治理字段
+    product_line: str | None = None
+    sub_scenario: str | None = None
+    english_ref: str | None = None
+    seo_seed_keyword: str | None = None
     # 派生观测字段
     freshness_status: str | None = None
     stale_hours: float | None = None
@@ -642,6 +667,11 @@ class ItemUpdateRequest(BaseModel):
     usage_priority: str | None = None
     marketing_channels: list[str] | None = None
     owner_name: str | None = Field(default=None, max_length=100)
+    product_line: str | None = Field(default=None, max_length=40)
+    sub_scenario: str | None = Field(default=None, max_length=120)
+    english_ref: str | None = Field(default=None, max_length=300)
+    seo_seed_keyword: str | None = Field(default=None, max_length=300)
+    mc_action: Literal["retain_monitor", "retain_only", "exclude"] | None = None
 
     @field_validator("status")
     @classmethod
@@ -751,6 +781,11 @@ class BatchClassifyRequest(BaseModel):
     target_audiences: list[str] | None = None
     auto_update_enabled: bool | None = None
     promote_to_monitored: bool = False
+    product_line: str | None = Field(default=None, max_length=40)
+    sub_scenario: str | None = Field(default=None, max_length=120)
+    english_ref: str | None = Field(default=None, max_length=300)
+    seo_seed_keyword: str | None = Field(default=None, max_length=300)
+    mc_action: Literal["retain_monitor", "retain_only", "exclude"] | None = None
 
     @field_validator("usage_priority")
     @classmethod
@@ -861,7 +896,98 @@ class AnalyticsSummaryResponse(BaseModel):
     total: int
     min_n: int
     network_mode: str
+    product_line: str | None = None
+    product_line_aggregation: dict[str, Any] | None = None
     country_category_matrix: dict[str, Any]
+    product_line_country_matrix: dict[str, Any] = Field(default_factory=dict)
+    mc_triage_progress: dict[str, Any] = Field(default_factory=dict)
     platform_caliber_breakdown: dict[str, Any]
     tag_type_priority_matrix: dict[str, Any]
     channel_coverage: dict[str, Any]
+
+
+class SeoKeywordCandidate(BaseModel):
+    hashtag: str = ""
+    keyword: str = ""
+    seo_seed_keyword: str = ""
+    country_code: str | None = None
+    locale: str | None = None
+    product_line: str | None = None
+    sub_category: str | None = None
+    sub_scenario: str | None = None
+    word_type: str | None = None
+    tag_type: str | None = None
+    english_ref: str | None = None
+    meaning_zh: str | None = None
+    usage_priority: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+    platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    duplicate_hint: str | None = None
+
+
+class SeoKeywordParseRequest(BaseModel):
+    raw_text: str = ""
+    file_base64: str | None = None
+    filename: str | None = None
+    default_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+
+    @field_validator("default_platforms")
+    @classmethod
+    def _check_default_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return list(AUTO_COLLECT_PLATFORMS)
+        return _validate_platforms(value)
+
+
+class SeoKeywordParseResponse(BaseModel):
+    candidates: list[SeoKeywordCandidate] = Field(default_factory=list)
+    total_rows: int = 0
+    parsed_count: int = 0
+    skipped_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    detected_headers: list[str] = Field(default_factory=list)
+    source_format: str = "text"
+
+
+class SeoKeywordCommitCandidate(BaseModel):
+    hashtag: str = ""
+    keyword: str = ""
+    meaning_zh: str | None = None
+    country_code: str | None = None
+    locale: str | None = None
+    product_line: str | None = None
+    sub_category: str | None = None
+    sub_scenario: str | None = None
+    english_ref: str | None = None
+    seo_seed_keyword: str | None = None
+    tag_type: str | None = None
+    word_type: str | None = None
+    usage_priority: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+    platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+
+
+class SeoKeywordCommitRequest(BaseModel):
+    candidates: list[SeoKeywordCommitCandidate] = Field(min_length=1)
+    platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    collect_mode: Literal["defer", "live_now"] = "defer"
+    top_n: int = Field(default=20, ge=1, le=200)
+    auto_update_enabled: bool = True
+    max_results: int = Field(default=8, ge=1, le=30)
+
+    @field_validator("platforms")
+    @classmethod
+    def _check_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return list(AUTO_COLLECT_PLATFORMS)
+        return _validate_platforms(value)
+
+
+class SeoKeywordCommitResponse(BaseModel):
+    items_created: int = 0
+    items_updated: int = 0
+    items_skipped: int = 0
+    runs: list[CollectionRunResponse] = Field(default_factory=list)
+    collect_mode: str = "defer"
+    live_batch_capped: bool = False
+    max_live_batch_limit: int = 0

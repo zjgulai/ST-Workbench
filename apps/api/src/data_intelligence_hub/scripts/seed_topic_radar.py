@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import json
 import os
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -45,8 +46,11 @@ from data_intelligence_hub.services.topic_radar_service import (
 )
 from data_intelligence_hub.topic_radar_constants import (
     DATA_ORIGIN_OFFLINE_FIXTURE,
+    SOURCE_TYPE_IMPORT,
     SOURCE_TYPE_MANUAL,
+    normalize_product_line,
     platform_default_stat_caliber,
+    resolve_product_line_for_category,
     tag_type_to_word_type,
 )
 
@@ -117,11 +121,11 @@ DEMO_PROFILES: tuple[dict[str, Any], ...] = (
         "product_attributes": ["Visione notturna HD", "Notifiche smart"],
     },
     {
-        "name": "西班牙 · 餐具清洗机 Lavadora Biberones 档案",
+        "name": "西班牙 · 奶瓶清洗机 Lavadora Biberones 档案",
         "target_locale": "es-ES",
         "country_code": "ES",
         "category_line": "mother_baby",
-        "sub_category": "餐具清洗机",
+        "sub_category": "奶瓶清洗机",
         "product_name": "Lavadora de Biberones",
         "audience": ["Madres primerizas", "Familias ocupadas"],
         "pain_points": ["esterilizar todos los días", "restos de leche en biberones"],
@@ -168,6 +172,118 @@ DEMO_PROFILES: tuple[dict[str, Any], ...] = (
         "selling_points": ["soothing sounds", "night light", "long battery life"],
         "product_attributes": ["32 soothing sounds", "Rechargeable battery"],
     },
+    {
+        "name": "德国 · 乳房按摩仪 Brustmassagegerät 档案",
+        "target_locale": "de-DE",
+        "country_code": "DE",
+        "category_line": "mother_baby",
+        "sub_category": "乳房按摩仪",
+        "product_name": "Elektrisches Brustmassagegerät",
+        "audience": ["Stillende Mütter", "Berufstätige Mütter"],
+        "pain_points": ["Milchstau und Schmerzen", "zu wenig Zeit für Massage"],
+        "scenarios": ["Wochenbett", "Nachtstillen"],
+        "selling_points": ["wärmende Funktion", "leise", "wiederaufladbar"],
+        "product_attributes": ["Mehrere Intensitätsstufen", "BPA-frei"],
+    },
+    {
+        "name": "法国 · 奶瓶消毒机 Stérilisateur de Biberons 档案",
+        "target_locale": "fr-FR",
+        "country_code": "FR",
+        "category_line": "mother_baby",
+        "sub_category": "奶瓶消毒机",
+        "product_name": "Stérilisateur de Biberons à Vapeur",
+        "audience": ["Jeunes parents", "Mamans allaitantes"],
+        "pain_points": [
+            "stérilisation longue à la casserole",
+            "risque de résidus",
+        ],
+        "scenarios": ["préparation du biberon", "retour de crèche"],
+        "selling_points": [
+            "stérilisation à la vapeur",
+            "séchage automatique",
+            "silencieux",
+        ],
+        "product_attributes": ["Grande capacité", "Sans BPA"],
+    },
+    {
+        "name": "英国 · 吸鼻器 Nasal Aspirator 档案",
+        "target_locale": "en-GB",
+        "country_code": "UK",
+        "category_line": "mother_baby",
+        "sub_category": "吸鼻器",
+        "product_name": "Electric Nasal Aspirator",
+        "audience": ["NewParents", "FirstTimeMums"],
+        "pain_points": ["blocked nose at night", "baby crying during suction"],
+        "scenarios": ["bedtime routine", "winter cold season"],
+        "selling_points": ["gentle suction", "quiet motor", "easy to clean"],
+        "product_attributes": ["Rechargeable battery", "Soft silicone tips"],
+    },
+    {
+        "name": "法国 · 哺乳内衣 Soutien-gorge d'Allaitement 档案",
+        "target_locale": "fr-FR",
+        "country_code": "FR",
+        "category_line": "mother_baby",
+        "sub_category": "哺乳内衣",
+        "product_name": "Soutien-gorge d'Allaitement Confort",
+        "audience": ["MamanAllaitante", "Femmes enceintes"],
+        "pain_points": [
+            "ouverture difficile pendant la tétée",
+            "soutien insuffisant",
+        ],
+        "scenarios": ["allaitement à l'extérieur", "tétée de nuit"],
+        "selling_points": ["ouverture rapide", "tissu respirant", "sans armature"],
+        "product_attributes": ["Maille extensible", "Coton biologique"],
+    },
+    {
+        "name": "德国 · 吸奶器内衣 Abpump-BH 档案",
+        "target_locale": "de-DE",
+        "country_code": "DE",
+        "category_line": "mother_baby",
+        "sub_category": "吸奶器内衣",
+        "product_name": "Abpump-BH Hands-Free",
+        "audience": ["Berufstätige Mütter", "Stillende Mütter"],
+        "pain_points": ["Pumpe rutscht beim Abpumpen", "Hände bleiben gebunden"],
+        "scenarios": ["Arbeitsplatz", "Nachtfütterung"],
+        "selling_points": [
+            "freihändiges Abpumpen",
+            "verstellbare Träger",
+            "atmungsaktiv",
+        ],
+        "product_attributes": ["Kompatibel mit Doppelpumpe", "Weiches Mikrofaser"],
+    },
+    {
+        "name": "波兰 · 托腹带 Pas Ciążowy 档案",
+        "target_locale": "pl-PL",
+        "country_code": "PL",
+        "category_line": "mother_baby",
+        "sub_category": "托腹带",
+        "product_name": "Pas Ciążowy Podtrzymujący Brzuch",
+        "audience": ["Przyszłe mamy", "Kobiety w ciąży"],
+        "pain_points": ["ból kręgosłupa w ciąży", "uczucie ciężkości brzucha"],
+        "scenarios": ["spacer w ciąży", "praca przy biurku"],
+        "selling_points": [
+            "ergonomiczne podparcie",
+            "oddychająca tkanina",
+            "regulowane zapięcie",
+        ],
+        "product_attributes": ["Dopasowanie do obwodu", "Wielokrotne pranie"],
+    },
+    {
+        "name": "英国 · 瑜伽球 Birthing Ball 档案",
+        "target_locale": "en-GB",
+        "country_code": "UK",
+        "category_line": "mother_baby",
+        "sub_category": "瑜伽球",
+        "product_name": "Anti-Burst Birthing Ball",
+        "audience": ["PregnantMums", "NewMums"],
+        "pain_points": [
+            "lower back pain in third trimester",
+            "stiff hips during labour prep",
+        ],
+        "scenarios": ["prenatal yoga", "birth preparation"],
+        "selling_points": ["anti-burst material", "non-slip surface", "pump included"],
+        "product_attributes": ["65cm diameter", "Pregnancy safe"],
+    },
 )
 
 # 覆盖欧洲 6 国 + Global 的 15 列标准底表核心原生语种词条。
@@ -191,6 +307,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 12_800,
         "secondary_volume": 460,
         "age_hours": 3,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期人群",
+        "english_ref": "breastfeeding mom",
+        "seo_seed_keyword": "MamanAllaitante",
     },
     {
         "keyword": "#BiberonChauffe",
@@ -210,6 +330,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 45_600,
         "secondary_volume": 1_280,
         "age_hours": 6,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "温奶器",
+        "english_ref": "bottle warmer",
+        "seo_seed_keyword": "BiberonChauffe",
     },
     {
         "keyword": "#PoussetteBebeEurope",
@@ -229,6 +353,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 88_400,
         "secondary_volume": 2_900,
         "age_hours": 8,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "出行推车",
+        "english_ref": "baby stroller",
+        "seo_seed_keyword": "PoussetteBebeEurope",
     },
     {
         "keyword": "#CoussinAllaitement",
@@ -243,11 +371,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P1重点推荐",
         "marketing_channels": ["红人营销", "UGC"],
         "owner_name": "Lucas",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 19_200,
-        "secondary_volume": 320,
+        "primary_volume": 320,
+        "secondary_volume": 19200,
         "age_hours": 30,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "哺乳承托",
+        "english_ref": "nursing pillow",
+        "seo_seed_keyword": "CoussinAllaitement",
     },
     {
         "keyword": "#TireLaitMaman",
@@ -266,6 +398,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "heat_trend": "待观察",
         "primary_volume": 5_400,
         "age_hours": None,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "breast pump",
+        "seo_seed_keyword": "TireLaitMaman",
     },
     # 德国 (DE)
     {
@@ -286,6 +422,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 34_200,
         "secondary_volume": 1_150,
         "age_hours": 2,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期人群",
+        "english_ref": "breastfeeding mom",
+        "seo_seed_keyword": "StillenMama",
     },
     {
         "keyword": "#Milchpumpe",
@@ -305,6 +445,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 102_000,
         "secondary_volume": 3_400,
         "age_hours": 5,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "electric breast pump",
+        "seo_seed_keyword": "Milchpumpe",
     },
     {
         "keyword": "#BabyphoneTest",
@@ -319,11 +463,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P1重点推荐",
         "marketing_channels": ["PR传播", "红人营销"],
         "owner_name": "Lena",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 26_500,
-        "secondary_volume": 280,
+        "primary_volume": 280,
+        "secondary_volume": 26500,
         "age_hours": 12,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "监视器测评",
+        "english_ref": "baby monitor review",
+        "seo_seed_keyword": "BabyphoneTest",
     },
     {
         "keyword": "#KinderwagenTipps",
@@ -343,6 +491,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 15_600,
         "secondary_volume": 520,
         "age_hours": 36,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "推车选购",
+        "english_ref": "stroller buying guide",
+        "seo_seed_keyword": "KinderwagenTipps",
     },
     {
         "keyword": "#Flaschenwärmer",
@@ -362,6 +514,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 22_800,
         "secondary_volume": 740,
         "age_hours": 10,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "暖奶器",
+        "english_ref": "bottle warmer",
+        "seo_seed_keyword": "Flaschenwärmer",
     },
     {
         "keyword": "#Muttertag2026",
@@ -381,6 +537,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 18_900,
         "secondary_volume": 610,
         "age_hours": 4,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "节日营销",
+        "english_ref": "Mother's Day 2026",
+        "seo_seed_keyword": "Muttertag2026",
     },
     {
         "keyword": "#StillenMarke",
@@ -400,6 +560,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 6_300,
         "secondary_volume": 190,
         "age_hours": 20,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "品牌心智",
+        "english_ref": "breastfeeding brand",
+        "seo_seed_keyword": "StillenMarke",
     },
     {
         "keyword": "#PumpenVergleich",
@@ -414,11 +578,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P3观察研究",
         "marketing_channels": ["PR传播"],
         "owner_name": "Lena",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 14_200,
-        "secondary_volume": 95,
+        "primary_volume": 95,
+        "secondary_volume": 14200,
         "age_hours": 18,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "竞品对比",
+        "english_ref": "breast pump comparison",
+        "seo_seed_keyword": "PumpenVergleich",
     },
     {
         "keyword": "#ElternTipps2026",
@@ -438,6 +606,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 64_500,
         "secondary_volume": 1_920,
         "age_hours": 7,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "热点话题",
+        "english_ref": "parenting trends 2026",
+        "seo_seed_keyword": "ElternTipps2026",
     },
     # 波兰 (PL)
     {
@@ -458,6 +630,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 72_300,
         "secondary_volume": 2_150,
         "age_hours": 3,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "breast pump",
+        "seo_seed_keyword": "Laktator",
     },
     {
         "keyword": "#KarmieniePiersią",
@@ -477,6 +653,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 41_800,
         "secondary_volume": 1_320,
         "age_hours": 9,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "母乳喂养场景",
+        "english_ref": "breastfeeding",
+        "seo_seed_keyword": "KarmieniePiersią",
     },
     {
         "keyword": "#RogalDoKarmienia",
@@ -496,6 +676,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 9_700,
         "secondary_volume": 280,
         "age_hours": 14,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "哺乳孕妇枕",
+        "english_ref": "nursing pillow",
+        "seo_seed_keyword": "RogalDoKarmienia",
     },
     {
         "keyword": "#NosidłoDlaDzieci",
@@ -515,6 +699,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 28_400,
         "secondary_volume": 810,
         "age_hours": 11,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "婴儿出行背带",
+        "english_ref": "baby carrier",
+        "seo_seed_keyword": "NosidłoDlaDzieci",
     },
     {
         "keyword": "#BiałySzum",
@@ -529,11 +717,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P2灵活选用",
         "marketing_channels": ["官方社媒", "PR传播"],
         "owner_name": "Piotr",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 14_100,
-        "secondary_volume": 160,
+        "primary_volume": 160,
+        "secondary_volume": 14100,
         "age_hours": 26,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "白噪音安抚",
+        "english_ref": "white noise soothing",
+        "seo_seed_keyword": "BiałySzum",
     },
     # 英国 (UK)
     {
@@ -554,6 +746,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 52_000,
         "secondary_volume": 1_640,
         "age_hours": 4,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期人群",
+        "english_ref": "breastfeeding mom",
+        "seo_seed_keyword": "BreastfeedingMom",
     },
     {
         "keyword": "#BreastPumpUK",
@@ -573,6 +769,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 38_500,
         "secondary_volume": 1_120,
         "age_hours": 6,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "breast pump UK",
+        "seo_seed_keyword": "BreastPumpUK",
     },
     {
         "keyword": "#PramLife",
@@ -592,6 +792,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 21_300,
         "secondary_volume": 730,
         "age_hours": 15,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "推车日常",
+        "english_ref": "pram life",
+        "seo_seed_keyword": "PramLife",
     },
     {
         "keyword": "#BottleWarmerTips",
@@ -606,11 +810,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P2灵活选用",
         "marketing_channels": ["红人营销", "PR传播"],
         "owner_name": "Oliver",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "待观察",
-        "primary_volume": 8_900,
-        "secondary_volume": 84,
+        "primary_volume": 84,
+        "secondary_volume": 8900,
         "age_hours": 40,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "温奶器技巧",
+        "english_ref": "bottle warmer tips",
+        "seo_seed_keyword": "BottleWarmerTips",
     },
     {
         "keyword": "#WhiteNoiseMachine",
@@ -629,6 +837,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "heat_trend": "待观察",
         "primary_volume": 0,
         "age_hours": None,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "白噪音安抚",
+        "english_ref": "white noise machine",
+        "seo_seed_keyword": "WhiteNoiseMachine",
     },
     # 意大利 (IT)
     {
@@ -649,6 +861,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 24_700,
         "secondary_volume": 820,
         "age_hours": 5,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期人群",
+        "english_ref": "breastfeeding mom",
+        "seo_seed_keyword": "AllattamentoMamma",
     },
     {
         "keyword": "#TiralatteElettrico",
@@ -668,6 +884,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 33_900,
         "secondary_volume": 940,
         "age_hours": 8,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "electric breast pump",
+        "seo_seed_keyword": "TiralatteElettrico",
     },
     {
         "keyword": "#Scaldabiberon",
@@ -687,6 +907,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 17_400,
         "secondary_volume": 560,
         "age_hours": 16,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "暖奶器",
+        "english_ref": "bottle warmer",
+        "seo_seed_keyword": "Scaldabiberon",
     },
     {
         "keyword": "#BabyMonitorCasa",
@@ -701,11 +925,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P2灵活选用",
         "marketing_channels": ["官方社媒", "PR传播"],
         "owner_name": "Marco",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 12_600,
-        "secondary_volume": 130,
+        "primary_volume": 130,
+        "secondary_volume": 12600,
         "age_hours": 22,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "家庭看护",
+        "english_ref": "home baby monitor",
+        "seo_seed_keyword": "BabyMonitorCasa",
     },
     {
         "keyword": "#PassegginoBebe",
@@ -725,6 +953,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 29_800,
         "secondary_volume": 960,
         "age_hours": 9,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "婴儿推车",
+        "english_ref": "baby stroller",
+        "seo_seed_keyword": "PassegginoBebe",
     },
     # 西班牙 (ES)
     {
@@ -745,6 +977,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 31_500,
         "secondary_volume": 1_020,
         "age_hours": 4,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期人群",
+        "english_ref": "breastfeeding",
+        "seo_seed_keyword": "LactanciaMaterna",
     },
     {
         "keyword": "#SacalechesElectrico",
@@ -764,6 +1000,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 27_600,
         "secondary_volume": 860,
         "age_hours": 7,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "吸奶器",
+        "english_ref": "electric breast pump",
+        "seo_seed_keyword": "SacalechesElectrico",
     },
     {
         "keyword": "#CalientaBiberones",
@@ -783,6 +1023,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 11_200,
         "secondary_volume": 340,
         "age_hours": 20,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "暖奶器",
+        "english_ref": "bottle warmer",
+        "seo_seed_keyword": "CalientaBiberones",
     },
     {
         "keyword": "#IntercomunicadorBebe",
@@ -797,11 +1041,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P1重点推荐",
         "marketing_channels": ["PR传播", "红人营销"],
         "owner_name": "Diego",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定上升",
-        "primary_volume": 13_800,
-        "secondary_volume": 145,
+        "primary_volume": 145,
+        "secondary_volume": 13800,
         "age_hours": 13,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿监视器",
+        "english_ref": "baby monitor",
+        "seo_seed_keyword": "IntercomunicadorBebe",
     },
     {
         "keyword": "#LavadoraBiberones",
@@ -810,7 +1058,7 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "country_code": "ES",
         "meaning_zh": "奶瓶餐具清洗机",
         "tag_type": "产品词",
-        "applicable_categories": ["餐具清洗机"],
+        "applicable_categories": ["奶瓶清洗机"],
         "target_audiences": ["父母及家庭"],
         "relevance_level": "高",
         "usage_priority": "P1重点推荐",
@@ -820,6 +1068,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "heat_trend": "待观察",
         "primary_volume": 4_900,
         "age_hours": None,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "奶瓶清洗",
+        "english_ref": "bottle washer",
+        "seo_seed_keyword": "LavadoraBiberones",
     },
     {
         "keyword": "#CojinLactancia",
@@ -839,6 +1091,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 9_300,
         "secondary_volume": 290,
         "age_hours": 17,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "哺乳孕妇枕",
+        "english_ref": "nursing pillow",
+        "seo_seed_keyword": "CojinLactancia",
     },
     {
         "keyword": "#PortabebesErgonomico",
@@ -858,6 +1114,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 16_400,
         "secondary_volume": 470,
         "age_hours": 11,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "人体工学背带",
+        "english_ref": "ergonomic baby carrier",
+        "seo_seed_keyword": "PortabebesErgonomico",
     },
     {
         "keyword": "#RuidoBlancoBebe",
@@ -877,6 +1137,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 8_600,
         "secondary_volume": 260,
         "age_hours": 24,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "白噪音安抚",
+        "english_ref": "baby white noise",
+        "seo_seed_keyword": "RuidoBlancoBebe",
     },
     # 全球 (Global)
     {
@@ -897,6 +1161,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 45_000,
         "secondary_volume": 1_480,
         "age_hours": 3,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "核心品类大词",
+        "english_ref": "mother baby care",
+        "seo_seed_keyword": "MotherBabyCare",
     },
     {
         "keyword": "#SmartBabyMonitor",
@@ -916,6 +1184,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 63_200,
         "secondary_volume": 1_860,
         "age_hours": 6,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "智能看护",
+        "english_ref": "smart baby monitor",
+        "seo_seed_keyword": "SmartBabyMonitor",
     },
     {
         "keyword": "#TravelStroller",
@@ -935,6 +1207,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 39_100,
         "secondary_volume": 1_240,
         "age_hours": 10,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "旅行推车",
+        "english_ref": "travel stroller",
+        "seo_seed_keyword": "TravelStroller",
     },
     {
         "keyword": "#WhiteNoiseSleep",
@@ -949,11 +1225,15 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "usage_priority": "P1重点推荐",
         "marketing_channels": ["官方社媒", "UGC"],
         "owner_name": "GlobalOps",
-        "stat_caliber": "浏览量",
+        "stat_caliber": "视频量",
         "heat_trend": "稳定",
-        "primary_volume": 18_500,
-        "secondary_volume": 175,
+        "primary_volume": 175,
+        "secondary_volume": 18500,
         "age_hours": 15,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "助眠安抚",
+        "english_ref": "white noise sleep",
+        "seo_seed_keyword": "WhiteNoiseSleep",
     },
     {
         "keyword": "#BabyGearEssentials",
@@ -978,6 +1258,10 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "heat_trend": "待观察",
         "primary_volume": 0,
         "age_hours": None,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "必备装备清单",
+        "english_ref": "baby gear essentials",
+        "seo_seed_keyword": "BabyGearEssentials",
     },
     # 未刷新候选样本：验证「未测 / 待首次刷新 / 待观察」展示口径
     {
@@ -987,7 +1271,7 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "country_code": "Global",
         "meaning_zh": "父母育儿准备与待产清单",
         "tag_type": "用户需求词",
-        "applicable_categories": ["餐具清洗机", "孕妇枕"],
+        "applicable_categories": ["奶瓶清洗机", "孕妇枕"],
         "target_audiences": ["孕期妈妈", "待产家庭"],
         "relevance_level": "中",
         "usage_priority": "P3观察研究",
@@ -998,6 +1282,1250 @@ DEMO_HASHTAGS: tuple[dict[str, Any], ...] = (
         "primary_volume": 0,
         "age_hours": None,
         "status": "candidate",
+        "product_line": "喂养(P0)",
+        "sub_scenario": "待产清单",
+        "english_ref": "newborn essentials checklist",
+        "seo_seed_keyword": "ElternVorsorge",
+    },
+    {
+        "keyword": "#Brustmassagegerät",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "乳房按摩仪",
+        "tag_type": "产品词",
+        "applicable_categories": ["乳房按摩仪"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "快速上升",
+        "primary_volume": 16800,
+        "secondary_volume": 520,
+        "age_hours": 5,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期按摩",
+        "english_ref": "breast massager",
+        "seo_seed_keyword": "Brustmassagegerät",
+    },
+    {
+        "keyword": "#MassageAllaitement",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "哺乳期乳房按摩",
+        "tag_type": "产品词",
+        "applicable_categories": ["乳房按摩仪"],
+        "target_audiences": ["哺乳期妈妈", "新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Camille",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 84200,
+        "secondary_volume": 2600,
+        "age_hours": 6,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期按摩",
+        "english_ref": "breastfeeding massage",
+        "seo_seed_keyword": "MassageAllaitement",
+    },
+    {
+        "keyword": "#BreastMassager",
+        "platform": "youtube",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "乳房按摩仪测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["乳房按摩仪"],
+        "target_audiences": ["哺乳期妈妈", "职场妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "Emma",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 240,
+        "secondary_volume": 48000,
+        "age_hours": 18,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期按摩",
+        "english_ref": "breast massager",
+        "seo_seed_keyword": "breast massager",
+    },
+    {
+        "keyword": "#MasażPiersi",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "乳房按摩",
+        "tag_type": "产品词",
+        "applicable_categories": ["乳房按摩仪"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Kasia",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 7400,
+        "secondary_volume": 210,
+        "age_hours": 14,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期按摩",
+        "english_ref": "breast massage",
+        "seo_seed_keyword": "MasażPiersi",
+    },
+    {
+        "keyword": "#MasajeadorPechos",
+        "platform": "instagram",
+        "locale": "es-ES",
+        "country_code": "ES",
+        "meaning_zh": "乳房按摩仪",
+        "tag_type": "产品词",
+        "applicable_categories": ["乳房按摩仪"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "官方社媒"],
+        "owner_name": "Lucía",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 9600,
+        "secondary_volume": 320,
+        "age_hours": 20,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "哺乳期按摩",
+        "english_ref": "breast massager",
+        "seo_seed_keyword": "MasajeadorPechos",
+    },
+    {
+        "keyword": "#Flaschenreiniger",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "奶瓶清洗机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶清洗机"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "社媒广告"],
+        "owner_name": "Jonas",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 14600,
+        "secondary_volume": 460,
+        "age_hours": 9,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "奶瓶清洗",
+        "english_ref": "bottle washer",
+        "seo_seed_keyword": "Flaschenreiniger",
+    },
+    {
+        "keyword": "#LaveBiberons",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "奶瓶清洗机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶清洗机"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Camille",
+        "stat_caliber": "浏览量",
+        "heat_trend": "快速上升",
+        "primary_volume": 56800,
+        "secondary_volume": 1650,
+        "age_hours": 7,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "奶瓶清洗",
+        "english_ref": "bottle washer",
+        "seo_seed_keyword": "LaveBiberons",
+    },
+    {
+        "keyword": "#BottleWasher",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "奶瓶清洗机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶清洗机"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Oliver",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 11300,
+        "secondary_volume": 380,
+        "age_hours": 15,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "奶瓶清洗",
+        "english_ref": "bottle washer",
+        "seo_seed_keyword": "BottleWasher",
+    },
+    {
+        "keyword": "#ZmywarkaDoButelek",
+        "platform": "youtube",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "奶瓶清洗机测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶清洗机"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P2灵活选用",
+        "marketing_channels": ["PR传播", "官方社媒"],
+        "owner_name": "Piotr",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 130,
+        "secondary_volume": 24000,
+        "age_hours": 24,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "奶瓶清洗",
+        "english_ref": "bottle washer",
+        "seo_seed_keyword": "ZmywarkaDoButelek",
+    },
+    {
+        "keyword": "#Flaschensterilisator",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["红人营销", "社媒广告"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "快速上升",
+        "primary_volume": 19400,
+        "secondary_volume": 610,
+        "age_hours": 5,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "Flaschensterilisator",
+    },
+    {
+        "keyword": "#StérilisateurBiberon",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Camille",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 71500,
+        "secondary_volume": 2100,
+        "age_hours": 6,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "StérilisateurBiberon",
+    },
+    {
+        "keyword": "#BottleSterilizer",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Emma",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 24800,
+        "secondary_volume": 820,
+        "age_hours": 8,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "BottleSterilizer",
+    },
+    {
+        "keyword": "#SterylizatorButelki",
+        "platform": "tiktok",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "社媒广告"],
+        "owner_name": "Kasia",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 38600,
+        "secondary_volume": 1120,
+        "age_hours": 10,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "SterylizatorButelki",
+    },
+    {
+        "keyword": "#SterilizzatoreBiberon",
+        "platform": "youtube",
+        "locale": "it-IT",
+        "country_code": "IT",
+        "meaning_zh": "奶瓶消毒机测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "Marco",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 165,
+        "secondary_volume": 31500,
+        "age_hours": 20,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "SterilizzatoreBiberon",
+    },
+    {
+        "keyword": "#EsterilizadorBiberones",
+        "platform": "instagram",
+        "locale": "es-ES",
+        "country_code": "ES",
+        "meaning_zh": "奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "官方社媒"],
+        "owner_name": "Lucía",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 13700,
+        "secondary_volume": 430,
+        "age_hours": 16,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽消毒",
+        "english_ref": "bottle sterilizer",
+        "seo_seed_keyword": "EsterilizadorBiberones",
+    },
+    {
+        "keyword": "#NasensaugerBaby",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "婴儿吸鼻器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "快速上升",
+        "primary_volume": 21600,
+        "secondary_volume": 740,
+        "age_hours": 4,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "baby nasal aspirator",
+        "seo_seed_keyword": "NasensaugerBaby",
+    },
+    {
+        "keyword": "#AspirateurNezBébé",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "婴儿吸鼻器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Camille",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 67400,
+        "secondary_volume": 1980,
+        "age_hours": 6,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "baby nasal aspirator",
+        "seo_seed_keyword": "AspirateurNezBébé",
+    },
+    {
+        "keyword": "#NasalAspirator",
+        "platform": "youtube",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "婴儿吸鼻器测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "Oliver",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 195,
+        "secondary_volume": 37200,
+        "age_hours": 16,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "nasal aspirator",
+        "seo_seed_keyword": "NasalAspirator",
+    },
+    {
+        "keyword": "#OdkurzaczDoNosa",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "婴儿吸鼻器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Kasia",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 12900,
+        "secondary_volume": 410,
+        "age_hours": 12,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "baby nasal aspirator",
+        "seo_seed_keyword": "OdkurzaczDoNosa",
+    },
+    {
+        "keyword": "#BabyNoseAspirator",
+        "platform": "tiktok",
+        "locale": "Global",
+        "country_code": "Global",
+        "meaning_zh": "婴儿吸鼻器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["父母及家庭", "新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "UGC"],
+        "owner_name": "GlobalOps",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 55300,
+        "secondary_volume": 1560,
+        "age_hours": 8,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "baby nose aspirator",
+        "seo_seed_keyword": "BabyNoseAspirator",
+    },
+    {
+        "keyword": "#StillBH",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 18200,
+        "secondary_volume": 590,
+        "age_hours": 7,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "StillBH",
+    },
+    {
+        "keyword": "#SoutienGorgeAllaitement",
+        "platform": "instagram",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["孕期妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Camille",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 26400,
+        "secondary_volume": 880,
+        "age_hours": 9,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "SoutienGorgeAllaitement",
+    },
+    {
+        "keyword": "#NursingBra",
+        "platform": "tiktok",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["哺乳期妈妈", "职场妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P0必须使用",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Emma",
+        "stat_caliber": "浏览量",
+        "heat_trend": "快速上升",
+        "primary_volume": 92500,
+        "secondary_volume": 2840,
+        "age_hours": 5,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "NursingBra",
+    },
+    {
+        "keyword": "#BiustonoszDoKarmienia",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Kasia",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 15800,
+        "secondary_volume": 470,
+        "age_hours": 15,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "BiustonoszDoKarmienia",
+    },
+    {
+        "keyword": "#ReggisenoAllattamento",
+        "platform": "youtube",
+        "locale": "it-IT",
+        "country_code": "IT",
+        "meaning_zh": "哺乳内衣测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "Giulia",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 120,
+        "secondary_volume": 22600,
+        "age_hours": 22,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "ReggisenoAllattamento",
+    },
+    {
+        "keyword": "#SujetadorLactancia",
+        "platform": "instagram",
+        "locale": "es-ES",
+        "country_code": "ES",
+        "meaning_zh": "哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["孕期妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "官方社媒"],
+        "owner_name": "Lucía",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 10400,
+        "secondary_volume": 320,
+        "age_hours": 18,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "外出哺乳",
+        "english_ref": "nursing bra",
+        "seo_seed_keyword": "SujetadorLactancia",
+    },
+    {
+        "keyword": "#PumpingBra",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "吸奶器内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器内衣"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Emma",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 9800,
+        "secondary_volume": 320,
+        "age_hours": 11,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "免手持吸奶",
+        "english_ref": "pumping bra",
+        "seo_seed_keyword": "PumpingBra",
+    },
+    {
+        "keyword": "#HandsFreePumpingBra",
+        "platform": "tiktok",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "免手持吸奶器内衣",
+        "tag_type": "功能卖点词",
+        "applicable_categories": ["吸奶器内衣"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Emma",
+        "stat_caliber": "浏览量",
+        "heat_trend": "快速上升",
+        "primary_volume": 41300,
+        "secondary_volume": 1280,
+        "age_hours": 6,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "免手持吸奶",
+        "english_ref": "hands free pumping bra",
+        "seo_seed_keyword": "HandsFreePumpingBra",
+    },
+    {
+        "keyword": "#AbpumpBH",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "吸奶器内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器内衣"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 8700,
+        "secondary_volume": 260,
+        "age_hours": 13,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "免手持吸奶",
+        "english_ref": "pumping bra",
+        "seo_seed_keyword": "AbpumpBH",
+    },
+    {
+        "keyword": "#SoutienTireLait",
+        "platform": "instagram",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "吸奶器内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器内衣"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Camille",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 7900,
+        "secondary_volume": 240,
+        "age_hours": 17,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "免手持吸奶",
+        "english_ref": "pumping bra",
+        "seo_seed_keyword": "SoutienTireLait",
+    },
+    {
+        "keyword": "#WearablePumpBra",
+        "platform": "youtube",
+        "locale": "Global",
+        "country_code": "Global",
+        "meaning_zh": "可穿戴吸奶器内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器内衣"],
+        "target_audiences": ["职场妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "GlobalOps",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 88,
+        "secondary_volume": 14800,
+        "age_hours": 26,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "可穿戴吸奶",
+        "english_ref": "wearable pump bra",
+        "seo_seed_keyword": "WearablePumpBra",
+    },
+    {
+        "keyword": "#Schwangerschaftsband",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "托腹带",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Lena",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 12300,
+        "secondary_volume": 390,
+        "age_hours": 10,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期承托",
+        "english_ref": "maternity belt",
+        "seo_seed_keyword": "Schwangerschaftsband",
+    },
+    {
+        "keyword": "#CeintureGrossesse",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "托腹带",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "Camille",
+        "stat_caliber": "浏览量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 48900,
+        "secondary_volume": 1420,
+        "age_hours": 8,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期承托",
+        "english_ref": "maternity belt",
+        "seo_seed_keyword": "CeintureGrossesse",
+    },
+    {
+        "keyword": "#MaternityBelt",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "托腹带",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Oliver",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 17500,
+        "secondary_volume": 560,
+        "age_hours": 14,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期承托",
+        "english_ref": "maternity belt",
+        "seo_seed_keyword": "MaternityBelt",
+    },
+    {
+        "keyword": "#PasCiążowy",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "托腹带",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Kasia",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 10800,
+        "secondary_volume": 340,
+        "age_hours": 12,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期承托",
+        "english_ref": "maternity belt",
+        "seo_seed_keyword": "PasCiążowy",
+    },
+    {
+        "keyword": "#FajaEmbarazo",
+        "platform": "youtube",
+        "locale": "es-ES",
+        "country_code": "ES",
+        "meaning_zh": "托腹带测评",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P2灵活选用",
+        "marketing_channels": ["PR传播", "官方社媒"],
+        "owner_name": "Diego",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 76,
+        "secondary_volume": 16400,
+        "age_hours": 24,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期承托",
+        "english_ref": "maternity belt",
+        "seo_seed_keyword": "FajaEmbarazo",
+    },
+    {
+        "keyword": "#GymnastikballSchwangerschaft",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "孕期瑜伽球",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Jonas",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定上升",
+        "primary_volume": 13600,
+        "secondary_volume": 420,
+        "age_hours": 9,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "pregnancy yoga ball",
+        "seo_seed_keyword": "GymnastikballSchwangerschaft",
+    },
+    {
+        "keyword": "#BallonGrossesse",
+        "platform": "instagram",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "孕期瑜伽球",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Camille",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 11900,
+        "secondary_volume": 370,
+        "age_hours": 13,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "pregnancy exercise ball",
+        "seo_seed_keyword": "BallonGrossesse",
+    },
+    {
+        "keyword": "#BirthingBall",
+        "platform": "tiktok",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "助产瑜伽球",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈", "新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "UGC"],
+        "owner_name": "Emma",
+        "stat_caliber": "浏览量",
+        "heat_trend": "快速上升",
+        "primary_volume": 76400,
+        "secondary_volume": 2240,
+        "age_hours": 7,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "birthing ball",
+        "seo_seed_keyword": "BirthingBall",
+    },
+    {
+        "keyword": "#PiłkaGimnastyczna",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "孕期瑜伽球",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "Kasia",
+        "stat_caliber": "帖子量",
+        "heat_trend": "稳定",
+        "primary_volume": 9100,
+        "secondary_volume": 290,
+        "age_hours": 16,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "exercise ball",
+        "seo_seed_keyword": "PiłkaGimnastyczna",
+    },
+    {
+        "keyword": "#YogaBallPregnancy",
+        "platform": "youtube",
+        "locale": "Global",
+        "country_code": "Global",
+        "meaning_zh": "孕期瑜伽球教学",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["官方社媒", "PR传播"],
+        "owner_name": "GlobalOps",
+        "stat_caliber": "视频量",
+        "heat_trend": "稳定",
+        "primary_volume": 64,
+        "secondary_volume": 11700,
+        "age_hours": 28,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "yoga ball pregnancy",
+        "seo_seed_keyword": "YogaBallPregnancy",
+    },
+    {
+        "keyword": "#HandsFreeBreastPumpUK",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "待筛选：英国可穿戴吸奶器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "可穿戴吸奶器",
+        "english_ref": "hands free breast pump",
+        "seo_seed_keyword": "hands free breast pump",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#LeiseMilchpumpe",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "待筛选：德国静音电动吸奶器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器"],
+        "target_audiences": ["职场妈妈", "哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "社媒广告"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "静音电动吸奶器",
+        "english_ref": "quiet electric breast pump",
+        "seo_seed_keyword": "leise Milchpumpe",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#ChauffeBiberonNomade",
+        "platform": "tiktok",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "待筛选：法国便携温奶器",
+        "tag_type": "产品词",
+        "applicable_categories": ["暖奶器"],
+        "target_audiences": ["新手妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["社媒广告", "红人营销"],
+        "owner_name": "MC",
+        "stat_caliber": "浏览量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "便携温奶器",
+        "english_ref": "portable bottle warmer",
+        "seo_seed_keyword": "chauffe biberon nomade",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#LaktatorNosny",
+        "platform": "instagram",
+        "locale": "pl-PL",
+        "country_code": "PL",
+        "meaning_zh": "待筛选：波兰可穿戴吸奶器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸奶器"],
+        "target_audiences": ["哺乳期妈妈", "职场妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "吸奶器(P0)",
+        "sub_scenario": "可穿戴吸奶器",
+        "english_ref": "wearable breast pump",
+        "seo_seed_keyword": "laktator noszony",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#NasalAspiratorBabyUK",
+        "platform": "youtube",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "待筛选：英国婴儿吸鼻器",
+        "tag_type": "产品词",
+        "applicable_categories": ["吸鼻器"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["PR传播", "红人营销"],
+        "owner_name": "MC",
+        "stat_caliber": "视频量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "婴幼儿(P0)",
+        "sub_scenario": "婴儿鼻部护理",
+        "english_ref": "baby nasal aspirator",
+        "seo_seed_keyword": "baby nasal aspirator",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#StillBHNahtlos",
+        "platform": "instagram",
+        "locale": "de-DE",
+        "country_code": "DE",
+        "meaning_zh": "待筛选：德国无缝哺乳内衣",
+        "tag_type": "产品词",
+        "applicable_categories": ["哺乳内衣"],
+        "target_audiences": ["哺乳期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["UGC", "红人营销"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "无缝哺乳内衣",
+        "english_ref": "seamless nursing bra",
+        "seo_seed_keyword": "nahtloser Still-BH",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#CeintureSoutienGrossesse",
+        "platform": "instagram",
+        "locale": "fr-FR",
+        "country_code": "FR",
+        "meaning_zh": "待筛选：法国孕期托腹带",
+        "tag_type": "产品词",
+        "applicable_categories": ["托腹带"],
+        "target_audiences": ["孕期妈妈"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "UGC"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕晚期托腹",
+        "english_ref": "maternity support belt",
+        "seo_seed_keyword": "ceinture soutien grossesse",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#PregnancyYogaBall",
+        "platform": "tiktok",
+        "locale": "Global",
+        "country_code": "Global",
+        "meaning_zh": "待筛选：孕期瑜伽球",
+        "tag_type": "产品词",
+        "applicable_categories": ["瑜伽球"],
+        "target_audiences": ["孕期妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["UGC", "社媒广告"],
+        "owner_name": "MC",
+        "stat_caliber": "浏览量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "服纺(P1)",
+        "sub_scenario": "孕期瑜伽助产",
+        "english_ref": "pregnancy yoga ball",
+        "seo_seed_keyword": "pregnancy yoga ball",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#EsterilizadorVaporBebe",
+        "platform": "instagram",
+        "locale": "es-ES",
+        "country_code": "ES",
+        "meaning_zh": "待筛选：西班牙蒸汽奶瓶消毒机",
+        "tag_type": "产品词",
+        "applicable_categories": ["奶瓶消毒机"],
+        "target_audiences": ["新手妈妈", "父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "官方社媒"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "喂养(P0)",
+        "sub_scenario": "蒸汽奶瓶消毒",
+        "english_ref": "steam bottle sterilizer",
+        "seo_seed_keyword": "esterilizador de vapor bebé",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#PassegginoUltraCompatto",
+        "platform": "tiktok",
+        "locale": "it-IT",
+        "country_code": "IT",
+        "meaning_zh": "待筛选：意大利超轻便推车",
+        "tag_type": "产品词",
+        "applicable_categories": ["婴儿推车"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["红人营销", "Campaign"],
+        "owner_name": "MC",
+        "stat_caliber": "浏览量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "超轻便折叠推车",
+        "english_ref": "ultra compact stroller",
+        "seo_seed_keyword": "passeggino ultra compatto",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
+    },
+    {
+        "keyword": "#ErgonomicBabyCarrierUK",
+        "platform": "instagram",
+        "locale": "en-GB",
+        "country_code": "UK",
+        "meaning_zh": "待筛选：英国人体工学婴儿背带",
+        "tag_type": "产品词",
+        "applicable_categories": ["婴儿背带"],
+        "target_audiences": ["父母及家庭"],
+        "relevance_level": "高",
+        "usage_priority": "P1重点推荐",
+        "marketing_channels": ["UGC", "红人营销"],
+        "owner_name": "MC",
+        "stat_caliber": "帖子量",
+        "heat_trend": "待观察",
+        "primary_volume": 0,
+        "secondary_volume": 0,
+        "age_hours": None,
+        "product_line": "家纺与出行(P1)",
+        "sub_scenario": "人体工学背带",
+        "english_ref": "ergonomic baby carrier",
+        "seo_seed_keyword": "ergonomic baby carrier",
+        "source_type": "import",
+        "status": "candidate",
+        "data_origin": "manual_import",
+        "auto_update_enabled": False,
     },
 )
 
@@ -1186,16 +2714,16 @@ def _metrics_for_seed(
         )
         return raw, max(1, primary_volume), avg_likes + avg_comments, heat, "posts", "interactions"
     if platform == "youtube":
+        video_count = max(1, primary_volume)
+        view_count = max(1, secondary_volume)
         raw = {
-            "view_count": max(1, primary_volume),
-            "video_count": max(1, secondary_volume),
-            "avg_likes": max(1, primary_volume // 200),
-            "avg_comments": max(1, primary_volume // 2000),
+            "view_count": view_count,
+            "video_count": video_count,
+            "avg_likes": max(1, view_count // 200),
+            "avg_comments": max(1, view_count // 2000),
         }
-        heat = compute_heat_score(
-            "youtube", max(1, primary_volume), max(1, secondary_volume)
-        )
-        return raw, max(1, primary_volume), max(1, secondary_volume), heat, "views", "videos"
+        heat = compute_heat_score("youtube", video_count, view_count)
+        return raw, video_count, view_count, heat, "videos", "views"
     # tiktok
     raw = {
         "view_count": max(1, primary_volume),
@@ -1673,6 +3201,146 @@ async def _seed_demo_trend_briefs(
     return stats
 
 
+LIVE_PROTECTED_FIELDS: tuple[str, ...] = (
+    "profile_id",
+    "platform",
+    "locale",
+    "category_line",
+    "word_type",
+    "keyword",
+    "normalized_key",
+    "seed_keyword",
+    "source_type",
+    "status",
+    "auto_update_enabled",
+    "primary_volume",
+    "primary_unit",
+    "secondary_volume",
+    "secondary_unit",
+    "heat_score",
+    "heat_delta",
+    "raw_metrics",
+    "last_task_run_id",
+    "last_raw_record_id",
+    "last_collected_at",
+    "next_scheduled_at",
+    "last_collection_status",
+    "collection_revision",
+    "query_max_results",
+    "top_n",
+    "product_line",
+    "sub_scenario",
+    "english_ref",
+    "seo_seed_keyword",
+    "meaning_zh",
+    "heat_trend",
+    "country_code",
+    "stat_caliber",
+    "tag_type",
+    "applicable_categories",
+    "target_audiences",
+    "relevance_level",
+    "usage_priority",
+    "marketing_channels",
+    "owner_name",
+    "previous_primary_volume",
+    "data_origin",
+    "volume_caliber_note",
+    "sample_posts",
+)
+
+
+def _is_live_origin(origin: Any) -> bool:
+    return str(origin or "").startswith("live_")
+
+
+async def _snapshot_live_items(
+    session: AsyncSession, workspace_id: Any
+) -> dict[Any, dict[str, Any]]:
+    rows = (
+        (
+            await session.execute(
+                select(TopicRadarItem).where(
+                    TopicRadarItem.workspace_id == workspace_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        row.id: {
+            field: deepcopy(getattr(row, field))
+            for field in LIVE_PROTECTED_FIELDS
+        }
+        for row in rows
+        if _is_live_origin(row.data_origin)
+    }
+
+
+async def _restore_live_items(
+    session: AsyncSession, snapshots: dict[Any, dict[str, Any]]
+) -> int:
+    if not snapshots:
+        return 0
+    rows = (
+        (
+            await session.execute(
+                select(TopicRadarItem).where(
+                    TopicRadarItem.id.in_(list(snapshots))
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    restored = 0
+    for row in rows:
+        snapshot = snapshots.get(row.id)
+        if snapshot is None:
+            continue
+        for field, value in snapshot.items():
+            setattr(row, field, deepcopy(value))
+        restored += 1
+    if restored:
+        await session.flush()
+    return restored
+
+
+def _resolve_seed_seo_fields(
+    spec: dict[str, Any], keyword: str
+) -> tuple[str | None, str | None, str | None, str | None]:
+    categories = [
+        str(category).strip()
+        for category in (spec.get("applicable_categories") or [])
+        if str(category).strip()
+    ]
+    product_line: str | None = (
+        normalize_product_line(str(spec.get("product_line") or "")) or None
+    )
+    if not product_line:
+        for category in categories:
+            product_line = resolve_product_line_for_category(category) or None
+            if product_line:
+                break
+    sub_scenario: str | None = str(spec.get("sub_scenario") or "").strip() or None
+    if not sub_scenario:
+        sub_scenario = (
+            categories[0]
+            if categories
+            else (str(spec.get("meaning_zh") or "").strip() or None)
+        )
+    english_ref: str | None = str(spec.get("english_ref") or "").strip() or None
+    if not english_ref:
+        english_ref = keyword.lstrip("#") or None
+    seo_seed_keyword: str | None = (
+        str(spec.get("seo_seed_keyword") or "").strip() or None
+    )
+    if not seo_seed_keyword:
+        seo_seed_keyword = keyword.lstrip("#") or None
+    return product_line, sub_scenario, english_ref, seo_seed_keyword
+
+
 async def _upsert_curated_hashtag(
     session: AsyncSession,
     workspace: Workspace,
@@ -1687,21 +3355,71 @@ async def _upsert_curated_hashtag(
     country = spec.get("country_code") or locale
     tag_type = spec["tag_type"]
     word_type = tag_type_to_word_type(tag_type)
-    stat_caliber = spec.get("stat_caliber") or platform_default_stat_caliber(platform)
-    primary_volume = int(spec.get("primary_volume", 0))
-    secondary_volume = int(spec.get("secondary_volume", 0))
-    raw_metrics, p_vol, s_vol, heat_score, p_unit, s_unit = _metrics_for_seed(
-        platform, country, keyword, primary_volume, secondary_volume
-    )
-    age_hours = spec.get("age_hours")
-    last_collected = (
-        now - timedelta(hours=int(age_hours)) if age_hours is not None else None
-    )
+    if platform == "youtube":
+        stat_caliber = "视频量"
+    else:
+        stat_caliber = spec.get("stat_caliber") or platform_default_stat_caliber(
+            platform
+        )
     priority = spec.get("usage_priority", "P3观察研究")
     status = spec.get("status")
     if status is None:
         status = "monitored" if priority in {"P0必须使用", "P1重点推荐"} else "candidate"
-    auto_enabled = platform != "facebook" and priority in {"P0必须使用", "P1重点推荐"}
+    source_type = str(
+        spec.get("source_type")
+        or (SOURCE_TYPE_MANUAL if platform == "facebook" else "direct_input")
+    )
+    origin = str(spec.get("data_origin") or DATA_ORIGIN_OFFLINE_FIXTURE)
+    is_seo_candidate = status == "candidate" and source_type == SOURCE_TYPE_IMPORT
+    if "auto_update_enabled" in spec:
+        auto_enabled = bool(spec["auto_update_enabled"])
+    else:
+        auto_enabled = platform != "facebook" and priority in {
+            "P0必须使用",
+            "P1重点推荐",
+        }
+    if platform == "facebook":
+        auto_enabled = False
+    product_line, sub_scenario, english_ref, seo_seed_keyword = (
+        _resolve_seed_seo_fields(spec, keyword)
+    )
+
+    if is_seo_candidate:
+        raw_metrics: dict[str, Any] = (
+            {"deferred": True, "video_count": 0, "view_count": 0}
+            if platform == "youtube"
+            else {"deferred": True}
+        )
+        p_vol = 0
+        s_vol = 0
+        heat_score = 0.0
+        if platform == "youtube":
+            p_unit, s_unit = "videos", "views"
+        elif platform == "instagram":
+            p_unit, s_unit = "posts", "interactions"
+        elif platform == "tiktok":
+            p_unit, s_unit = "views", "videos"
+        else:
+            p_unit, s_unit = "manual", "manual"
+        last_collected: datetime | None = None
+        last_collection_status = "deferred"
+        heat_delta: float | None = None
+    else:
+        primary_volume = int(spec.get("primary_volume", 0))
+        secondary_volume = int(spec.get("secondary_volume", 0))
+        raw_metrics, p_vol, s_vol, heat_score, p_unit, s_unit = _metrics_for_seed(
+            platform, country, keyword, primary_volume, secondary_volume
+        )
+        age_hours = spec.get("age_hours")
+        last_collected = (
+            now - timedelta(hours=int(age_hours)) if age_hours is not None else None
+        )
+        last_collection_status = (
+            "manual"
+            if platform == "facebook"
+            else ("success" if last_collected is not None else "imported")
+        )
+        heat_delta = 0.0 if last_collected is not None else None
 
     result = await session.execute(
         select(TopicRadarItem).where(
@@ -1723,9 +3441,7 @@ async def _upsert_curated_hashtag(
             keyword=keyword,
             normalized_key=normalized_key,
             seed_keyword=keyword,
-            source_type=(
-                SOURCE_TYPE_MANUAL if platform == "facebook" else "direct_input"
-            ),
+            source_type=source_type,
             status=status,
             auto_update_enabled=auto_enabled,
             primary_volume=p_vol,
@@ -1733,9 +3449,7 @@ async def _upsert_curated_hashtag(
             secondary_volume=s_vol,
             secondary_unit=s_unit,
             heat_score=heat_score,
-            heat_delta=(
-                0.0 if last_collected is not None else None
-            ),
+            heat_delta=heat_delta,
             raw_metrics=raw_metrics,
             last_task_run_id=None,
             last_raw_record_id=None,
@@ -1743,14 +3457,14 @@ async def _upsert_curated_hashtag(
             next_scheduled_at=(
                 now + timedelta(hours=24) if auto_enabled else None
             ),
-            last_collection_status=(
-                "manual"
-                if platform == "facebook"
-                else ("success" if last_collected is not None else "imported")
-            ),
+            last_collection_status=last_collection_status,
             collection_revision=0,
             query_max_results=8,
             top_n=20,
+            product_line=product_line,
+            sub_scenario=sub_scenario,
+            english_ref=english_ref,
+            seo_seed_keyword=seo_seed_keyword,
             meaning_zh=spec.get("meaning_zh"),
             heat_trend=spec.get("heat_trend", "待观察"),
             country_code=country,
@@ -1763,13 +3477,32 @@ async def _upsert_curated_hashtag(
             marketing_channels=list(spec.get("marketing_channels", [])),
             owner_name=spec.get("owner_name"),
             previous_primary_volume=None,
-            data_origin=DATA_ORIGIN_OFFLINE_FIXTURE,
+            data_origin=origin,
             volume_caliber_note=None,
             sample_posts=[],
         )
         session.add(item)
         await session.flush()
         return item, True
+
+    if _is_live_origin(existing.data_origin):
+        # 实网词条绝不被离线种子覆盖，只回填缺失的 SEO 元数据。
+        changed = False
+        if not str(existing.product_line or "").strip() and product_line:
+            existing.product_line = product_line
+            changed = True
+        if not str(existing.sub_scenario or "").strip() and sub_scenario:
+            existing.sub_scenario = sub_scenario
+            changed = True
+        if not str(existing.english_ref or "").strip() and english_ref:
+            existing.english_ref = english_ref
+            changed = True
+        if not str(existing.seo_seed_keyword or "").strip() and seo_seed_keyword:
+            existing.seo_seed_keyword = seo_seed_keyword
+            changed = True
+        if changed:
+            await session.flush()
+        return existing, False
 
     # 幂等更新：补齐 15 列治理字段与声量
     existing.meaning_zh = spec.get("meaning_zh") or existing.meaning_zh
@@ -1794,16 +3527,23 @@ async def _upsert_curated_hashtag(
     existing.secondary_volume = s_vol
     existing.secondary_unit = s_unit
     existing.heat_score = heat_score
+    existing.heat_delta = heat_delta
     existing.raw_metrics = raw_metrics
     existing.last_collected_at = last_collected
-    existing.last_collection_status = (
-        "manual"
-        if platform == "facebook"
-        else ("success" if last_collected is not None else "imported")
-    )
-    existing.data_origin = DATA_ORIGIN_OFFLINE_FIXTURE
+    existing.last_collection_status = last_collection_status
+    existing.data_origin = origin
     existing.volume_caliber_note = None
     existing.sample_posts = []
+    if product_line:
+        existing.product_line = product_line
+    if sub_scenario:
+        existing.sub_scenario = sub_scenario
+    if english_ref:
+        existing.english_ref = english_ref
+    if seo_seed_keyword:
+        existing.seo_seed_keyword = seo_seed_keyword
+    if spec.get("source_type"):
+        existing.source_type = source_type
     await session.flush()
     return existing, False
 
@@ -1837,6 +3577,9 @@ async def seed_topic_radar(
         project = await _ensure_project(session, workspace)
         countries_seen: set[str] = set()
         categories_seen: set[str] = set()
+        live_snapshots = (
+            await _snapshot_live_items(session, workspace.id) if collect else {}
+        )
 
         for data in DEMO_PROFILES:
             profile = await _ensure_profile(session, workspace, data)
@@ -1894,6 +3637,9 @@ async def seed_topic_radar(
                 profile_entry["items_merged"] = outcome.stats.merged
             summary["profiles"].append(profile_entry)
 
+        if collect and live_snapshots:
+            await _restore_live_items(session, live_snapshots)
+
         # 写入覆盖欧洲 6 国 + Global 的 15 列标准 Hashtag 主底表（幂等）。
         curated_created = 0
         curated_updated = 0
@@ -1911,6 +3657,9 @@ async def seed_topic_radar(
             if (
                 spec.get("usage_priority") in {"P0必须使用", "P1重点推荐"}
                 and item.platform != "facebook"
+                and spec.get("status") != "candidate"
+                and spec.get("source_type") != SOURCE_TYPE_IMPORT
+                and not _is_live_origin(item.data_origin)
             ):
                 promoted_ids.append(str(item.id))
 

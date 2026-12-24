@@ -75,7 +75,7 @@ def test_compute_heat_score_bounds_and_monotonicity() -> None:
                 "avg_likes": 900,
                 "avg_comments": 30,
             },
-            ("views", "videos", 80_000, 42),
+            ("videos", "views", 42, 80_000),
         ),
         (
             "tiktok",
@@ -109,5 +109,7 @@ def test_extract_platform_metrics_rejects_missing_required_fields() -> None:
         extract_platform_metrics("instagram", {"post_count": 10})
     with pytest.raises(TopicMetricError):
         extract_platform_metrics("youtube", {"video_count": 10})
+    with pytest.raises(TopicMetricError):
+        extract_platform_metrics("youtube", {"view_count": 10})
     with pytest.raises(TopicMetricError):
         extract_platform_metrics("unknown", {})

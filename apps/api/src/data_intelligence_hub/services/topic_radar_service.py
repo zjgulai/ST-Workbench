@@ -50,6 +50,8 @@ from data_intelligence_hub.services.quick_collect_service import (
 from data_intelligence_hub.services.topic_radar_analytics import (
     MATRIX_MIN_N,
     build_analytics_summary,
+    resolve_item_product_line,
+    resolve_product_line_value,
 )
 from data_intelligence_hub.services.topic_radar_excel import (
     ImportRowErrorData,
@@ -68,6 +70,7 @@ from data_intelligence_hub.services.topic_radar_metrics import (
     normalize_topic_key,
     split_multi_value,
 )
+from data_intelligence_hub.services.topic_radar_seo import caliber_for_platform
 from data_intelligence_hub.topic_radar_constants import (
     AUTO_COLLECT_PLATFORMS,
     AUTO_UPDATE_INTERVAL_HOURS,
@@ -87,6 +90,8 @@ from data_intelligence_hub.topic_radar_constants import (
     MARKETING_CHANNELS,
     MOTHER_BABY_CATEGORY_ALIASES,
     PLATFORM_ENDPOINT_TYPES,
+    PRODUCT_LINE_PRIORITY_MAP,
+    PRODUCT_LINE_SUBCATEGORIES,
     RELEVANCE_LEVELS,
     SOURCE_TYPE_DIRECT_INPUT,
     SOURCE_TYPE_IMPORT,
@@ -103,9 +108,12 @@ from data_intelligence_hub.topic_radar_constants import (
     normalize_country_code,
     normalize_locale,
     normalize_platform,
+    normalize_product_line,
+    normalize_sub_category,
     normalize_tag_type,
     platform_default_stat_caliber,
     platform_to_short_code,
+    resolve_product_line_for_category,
     tag_type_to_word_type,
     topic_record_type,
     word_type_to_tag_type,
@@ -125,6 +133,9 @@ ALLOWED_SORTS = frozenset(
     }
 )
 _HIGH_PRIORITIES = frozenset({"P0必须使用", "P1重点推荐"})
+_MC_ACTIONS = frozenset({"retain_monitor", "retain_only", "exclude"})
+_DISCOURAGED_PRIORITY = "不建议使用"
+_DEFAULT_FALLBACK_PRIORITY = "P1重点推荐"
 
 
 class TopicRadarError(Exception):
@@ -271,6 +282,16 @@ def _validate_status(status: str) -> str:
             f"status must be one of {', '.join(TOPIC_STATUSES)}"
         )
     return status
+
+
+def _validate_mc_action(mc_action: str | None) -> str | None:
+    if mc_action is None:
+        return None
+    if mc_action not in _MC_ACTIONS:
+        raise TopicRadarValidationError(
+            "mc_action must be one of retain_monitor, retain_only, exclude"
+        )
+    return mc_action
 
 
 def _validate_data_origin(data_origin: str) -> str:
@@ -424,6 +445,10 @@ class BusinessMeta:
     marketing_channels: tuple[str, ...] = ()
     owner_name: str | None = None
     status: str | None = None
+    product_line: str | None = None
+    sub_scenario: str | None = None
+    english_ref: str | None = None
+    seo_seed_keyword: str | None = None
 
 
 @dataclass
@@ -504,6 +529,7 @@ class TopicItemFilters:
     source_type: str | None = None
     freshness_status: str | None = None
     data_origin: str | None = None
+    product_line: str | None = None
     sort: str = "heat_desc"
     limit: int = DEFAULT_PAGE_LIMIT
     offset: int = 0
@@ -544,6 +570,10 @@ class _UpsertContext:
     business: BusinessMeta | None = None
     apply_business_attrs: bool = False
     seen_keys: set[str] = field(default_factory=set)
+    product_line: str | None = None
+    sub_scenario: str | None = None
+    english_ref: str | None = None
+    seo_seed_keyword: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1036,6 +1066,14 @@ def _apply_business_meta(
             item.marketing_channels = list(business.marketing_channels)
         if business.owner_name is not None:
             item.owner_name = business.owner_name or None
+        if business.product_line is not None:
+            item.product_line = business.product_line or None
+        if business.sub_scenario is not None:
+            item.sub_scenario = business.sub_scenario or None
+        if business.english_ref is not None:
+            item.english_ref = business.english_ref or None
+        if business.seo_seed_keyword is not None:
+            item.seo_seed_keyword = business.seo_seed_keyword or None
         if business.status:
             item.status = business.status
             if business.status == "archived":
@@ -1069,6 +1107,14 @@ def _apply_business_meta(
             item.marketing_channels = list(business.marketing_channels)
         if not item.owner_name and business.owner_name:
             item.owner_name = business.owner_name
+        if not item.product_line and business.product_line:
+            item.product_line = business.product_line
+        if not item.sub_scenario and business.sub_scenario:
+            item.sub_scenario = business.sub_scenario
+        if not item.english_ref and business.english_ref:
+            item.english_ref = business.english_ref
+        if not item.seo_seed_keyword and business.seo_seed_keyword:
+            item.seo_seed_keyword = business.seo_seed_keyword
 
     # 补全永远不能为空的默认字段
     if not item.country_code:
@@ -1968,6 +2014,36 @@ def _build_item_statement(
         statement = statement.where(
             TopicRadarItem.source_type == filters.source_type.strip()
         )
+    if filters.product_line is not None and filters.product_line.strip():
+        raw_line = filters.product_line.strip()
+        normalized_line = normalize_product_line(raw_line)
+        # product_line 为空的存量行回退按 canonical 品类匹配。
+        category_variants = {
+            canonical
+            for canonical in PRODUCT_LINE_SUBCATEGORIES
+            if resolve_product_line_for_category(canonical) == normalized_line
+        }
+        if normalized_line == "喂养(P0)":
+            category_variants.add("餐具清洗机")
+        if normalized_line:
+            if category_variants:
+                statement = statement.where(
+                    or_(
+                        TopicRadarItem.product_line == normalized_line,
+                        and_(
+                            TopicRadarItem.product_line.is_(None),
+                            _json_array_contains(
+                                TopicRadarItem.applicable_categories, category_variants
+                            ),
+                        ),
+                    )
+                )
+            else:
+                statement = statement.where(
+                    TopicRadarItem.product_line == normalized_line
+                )
+        else:
+            statement = statement.where(TopicRadarItem.product_line == raw_line)
     if filters.data_origin is not None:
         requested_origin = filters.data_origin.strip()
         if requested_origin == "live":
@@ -2128,6 +2204,39 @@ def _normalize_optional_owner(value: str | None) -> str | None:
     return None if cleaned in {"未指派"} else cleaned
 
 
+def _product_line_priority_for_item(item: TopicRadarItem) -> str:
+    line = resolve_item_product_line(item)
+    return PRODUCT_LINE_PRIORITY_MAP.get(line, _DEFAULT_FALLBACK_PRIORITY)
+
+
+async def _apply_mc_action(
+    item: TopicRadarItem,
+    action: str,
+    *,
+    explicit_priority: str | None,
+    now: datetime,
+) -> None:
+    if action == "retain_monitor":
+        if explicit_priority is not None:
+            item.usage_priority = explicit_priority
+        elif item.usage_priority not in _HIGH_PRIORITIES:
+            item.usage_priority = _product_line_priority_for_item(item)
+        await _set_item_status(item, "monitored", now=now)
+        await _set_item_auto_update(item, True, now=now)
+    elif action == "retain_only":
+        if explicit_priority is not None:
+            item.usage_priority = explicit_priority
+        await _set_item_status(item, "monitored", now=now)
+        await _set_item_auto_update(item, False, now=now)
+    else:
+        item.usage_priority = _DISCOURAGED_PRIORITY
+        await _set_item_status(item, "archived", now=now)
+        await _set_item_auto_update(item, False, now=now)
+    if item.platform == "facebook":
+        item.auto_update_enabled = False
+        item.next_scheduled_at = None
+
+
 async def update_item(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -2148,7 +2257,12 @@ async def update_item(
     auto_update_explicit = (
         auto_update_enabled is not None or "auto_update_enabled" in payload
     )
-    priority_explicit = "usage_priority" in payload
+    priority_explicit = payload.get("usage_priority") is not None
+    clean_mc_action = _validate_mc_action(
+        str(payload["mc_action"])
+        if payload.get("mc_action") is not None
+        else None
+    )
 
     resolved_status = status if status is not None else payload.get("status")
     resolved_auto = (
@@ -2156,6 +2270,7 @@ async def update_item(
         if auto_update_enabled is not None
         else payload.get("auto_update_enabled")
     )
+    resolved_priority: str | None = None
 
     if "top_n" in payload and payload["top_n"] is not None:
         top_n = int(payload["top_n"])
@@ -2191,28 +2306,69 @@ async def update_item(
             str(payload["relevance_level"])
         )
     if "usage_priority" in payload and payload["usage_priority"] is not None:
-        item.usage_priority = _validate_usage_priority(
+        resolved_priority = _validate_usage_priority(
             str(payload["usage_priority"])
         )
+        item.usage_priority = resolved_priority
     if "marketing_channels" in payload and payload["marketing_channels"] is not None:
         item.marketing_channels = _validate_marketing_channels(
             list(payload["marketing_channels"])
         )
     if "owner_name" in payload:
         item.owner_name = _normalize_optional_owner(payload["owner_name"])
+    if "product_line" in payload and payload["product_line"] is not None:
+        item.product_line = _clean_term(
+            str(payload["product_line"]), "product_line"
+        )[:40]
+    if "sub_scenario" in payload and payload["sub_scenario"] is not None:
+        item.sub_scenario = _clean_term(
+            str(payload["sub_scenario"]), "sub_scenario"
+        )[:120]
+    if "english_ref" in payload and payload["english_ref"] is not None:
+        item.english_ref = _clean_term(
+            str(payload["english_ref"]), "english_ref"
+        )[:300]
+    if "seo_seed_keyword" in payload and payload["seo_seed_keyword"] is not None:
+        item.seo_seed_keyword = _clean_term(
+            str(payload["seo_seed_keyword"]), "seo_seed_keyword"
+        )[:300]
 
-    if resolved_status is not None:
-        await _set_item_status(item, str(resolved_status), now=current)
-    if resolved_auto is not None:
-        await _set_item_auto_update(item, bool(resolved_auto), now=current)
-    elif (
-        priority_explicit
-        and item.usage_priority in _HIGH_PRIORITIES
-        and not auto_update_explicit
-        and item.platform != "facebook"
-        and item.status != "archived"
-    ):
-        await _set_item_auto_update(item, True, now=current)
+    if clean_mc_action is not None:
+        await _apply_mc_action(
+            item,
+            clean_mc_action,
+            explicit_priority=resolved_priority,
+            now=current,
+        )
+    else:
+        if resolved_status is not None:
+            await _set_item_status(item, str(resolved_status), now=current)
+        if resolved_auto is not None:
+            await _set_item_auto_update(item, bool(resolved_auto), now=current)
+        elif (
+            priority_explicit
+            and item.usage_priority in _HIGH_PRIORITIES
+            and not auto_update_explicit
+            and item.platform != "facebook"
+            and item.status != "archived"
+        ):
+            await _set_item_auto_update(item, True, now=current)
+
+        if resolved_priority == _DISCOURAGED_PRIORITY:
+            await _set_item_status(item, "archived", now=current)
+            await _set_item_auto_update(item, False, now=current)
+            item.usage_priority = _DISCOURAGED_PRIORITY
+        if item.status == "archived":
+            item.usage_priority = _DISCOURAGED_PRIORITY
+            await _set_item_auto_update(item, False, now=current)
+        elif (
+            item.status == "monitored"
+            and item.auto_update_enabled
+            and not priority_explicit
+            and item.platform != "facebook"
+            and item.usage_priority not in _HIGH_PRIORITIES
+        ):
+            item.usage_priority = _product_line_priority_for_item(item)
 
     # 补全空缺字段，兼容 Wave 2 存量记录
     if not item.country_code:
@@ -2315,11 +2471,13 @@ async def batch_classify_items(
     target_audiences: list[str] | None = None,
     auto_update_enabled: bool | None = None,
     promote_to_monitored: bool = False,
+    mc_action: str | None = None,
     now: datetime | None = None,
 ) -> list[TopicRadarItem]:
     """批量治理：设置优先级/相关性/渠道/负责人并一键转入重点监测。"""
     if not item_ids:
         raise TopicRadarValidationError("item_ids must not be empty")
+    clean_mc_action = _validate_mc_action(mc_action)
     clean_priority = (
         _validate_usage_priority(usage_priority) if usage_priority else None
     )
@@ -2376,16 +2534,35 @@ async def batch_classify_items(
             item.applicable_categories = list(clean_categories)
         if clean_audiences is not None:
             item.target_audiences = list(clean_audiences)
-        if target_status is not None:
-            await _set_item_status(item, target_status, now=current)
-        if auto_update_enabled is not None:
-            await _set_item_auto_update(item, auto_update_enabled, now=current)
-        elif (
-            clean_priority in _HIGH_PRIORITIES
-            and item.platform != "facebook"
-            and item.status != "archived"
-        ):
-            await _set_item_auto_update(item, True, now=current)
+        if clean_mc_action is not None:
+            await _apply_mc_action(
+                item,
+                clean_mc_action,
+                explicit_priority=clean_priority,
+                now=current,
+            )
+        else:
+            if target_status is not None:
+                await _set_item_status(item, target_status, now=current)
+            if target_status == "archived" or clean_priority == _DISCOURAGED_PRIORITY:
+                item.usage_priority = _DISCOURAGED_PRIORITY
+                if item.status != "archived":
+                    await _set_item_status(item, "archived", now=current)
+                await _set_item_auto_update(item, False, now=current)
+            else:
+                if auto_update_enabled is not None:
+                    await _set_item_auto_update(
+                        item, auto_update_enabled, now=current
+                    )
+                elif promote_to_monitored or clean_priority in _HIGH_PRIORITIES:
+                    await _set_item_auto_update(item, True, now=current)
+                if (
+                    item.status == "monitored"
+                    and item.auto_update_enabled
+                    and clean_priority is None
+                    and item.usage_priority not in _HIGH_PRIORITIES
+                ):
+                    item.usage_priority = _product_line_priority_for_item(item)
         if item.platform == "facebook":
             item.auto_update_enabled = False
             item.next_scheduled_at = None
@@ -2813,6 +2990,24 @@ async def import_items(
         meaning_zh = None if raw_meaning in {"", "未标注"} else raw_meaning
         raw_owner = cell_text(record, "负责人")
         owner_name = None if raw_owner in {"", "未指派"} else raw_owner
+        raw_product_line = cell_text(record, "所属品线")
+        product_line = (
+            normalize_product_line(raw_product_line) or None
+            if raw_product_line
+            else None
+        )
+        raw_sub_scenario = cell_text(record, "功能/场景细分")
+        sub_scenario = (
+            None if raw_sub_scenario in {"", "未标注"} else raw_sub_scenario
+        )
+        raw_english_ref = cell_text(record, "英语翻译参考")
+        english_ref = (
+            None if raw_english_ref in {"", "未标注"} else raw_english_ref
+        )
+        raw_seo_seed = cell_text(record, "来源SEO关键词")
+        seo_seed_keyword = (
+            None if raw_seo_seed in {"", "未标注"} else raw_seo_seed
+        )
 
         volume: int | None = None
         try:
@@ -2915,6 +3110,10 @@ async def import_items(
                 data_origin=DATA_ORIGIN_MANUAL_IMPORT,
                 volume_caliber_note=None,
                 sample_posts=[],
+                product_line=product_line,
+                sub_scenario=sub_scenario,
+                english_ref=english_ref,
+                seo_seed_keyword=seo_seed_keyword,
             )
             session.add(item)
             await session.flush()
@@ -2948,6 +3147,14 @@ async def import_items(
                 )
             if owner_name:
                 existing.owner_name = owner_name
+            if product_line:
+                existing.product_line = product_line
+            if sub_scenario:
+                existing.sub_scenario = sub_scenario
+            if english_ref:
+                existing.english_ref = english_ref
+            if seo_seed_keyword:
+                existing.seo_seed_keyword = seo_seed_keyword
             if existing.data_origin not in {
                 DATA_ORIGIN_LIVE_HYBRID,
                 DATA_ORIGIN_LIVE_TIKHUB,
@@ -3030,6 +3237,10 @@ def _item_export_row(item: TopicRadarItem) -> dict[str, Any]:
         "usage_priority": item.usage_priority or "P3观察研究",
         "marketing_channels": list(item.marketing_channels or []),
         "owner_name": item.owner_name,
+        "product_line": item.product_line,
+        "sub_scenario": item.sub_scenario,
+        "english_ref": item.english_ref,
+        "seo_seed_keyword": item.seo_seed_keyword,
         "previous_primary_volume": item.previous_primary_volume,
         "last_collected_at": item.last_collected_at.isoformat()
         if item.last_collected_at
@@ -3055,6 +3266,7 @@ async def export_items(
     filters: TopicItemFilters,
     *,
     export_format: str,
+    include_seo_cols: bool = False,
     now: datetime | None = None,
 ) -> ExportOutcome:
     fmt = export_format.strip().lower()
@@ -3080,6 +3292,7 @@ async def export_items(
         source_type=filters.source_type,
         freshness_status=filters.freshness_status,
         data_origin=filters.data_origin,
+        product_line=filters.product_line,
         sort=filters.sort,
         limit=EXPORT_MAX_ROWS,
         offset=0,
@@ -3091,7 +3304,7 @@ async def export_items(
     scope = applied.status or "all"
 
     if fmt == "xlsx":
-        xlsx_content = build_standard_xlsx(items)
+        xlsx_content = build_standard_xlsx(items, include_seo_cols=include_seo_cols)
         return ExportOutcome(
             content=xlsx_content,
             media_type=(
@@ -3101,7 +3314,7 @@ async def export_items(
         )
 
     if fmt == "csv":
-        csv_content = build_standard_csv(items)
+        csv_content = build_standard_csv(items, include_seo_cols=include_seo_cols)
         return ExportOutcome(
             content=csv_content,
             media_type="text/csv; charset=utf-8",
@@ -3135,6 +3348,7 @@ async def export_items(
             "source_type": applied.source_type,
             "data_origin": applied.data_origin,
             "freshness_status": applied.freshness_status,
+            "product_line": applied.product_line,
         },
         "items": rows,
     }
@@ -3152,16 +3366,414 @@ async def get_analytics_summary(
     *,
     min_n: int = MATRIX_MIN_N,
     network_mode: str | None = None,
+    product_line: str | None = None,
 ) -> dict[str, Any]:
     result = await session.execute(
         select(TopicRadarItem).where(TopicRadarItem.workspace_id == workspace_id)
     )
     items = list(result.scalars().all())
+    requested_line = product_line.strip() if product_line and product_line.strip() else None
+    normalized_line = (
+        resolve_product_line_value(requested_line) if requested_line else None
+    )
+    if requested_line is not None:
+        if normalized_line:
+            items = [
+                item
+                for item in items
+                if resolve_item_product_line(item) == normalized_line
+            ]
+        else:
+            items = []
     resolved_mode = (
         network_mode
         or getattr(get_settings(), "collection_network_mode", None)
         or "offline"
     )
     return build_analytics_summary(
-        items, network_mode=str(resolved_mode), min_n=min_n
+        items,
+        network_mode=str(resolved_mode),
+        min_n=min_n,
+        product_line=normalized_line or requested_line,
+    )
+
+
+# ---------------------------------------------------------------------------
+# SEO 关键词表导入（飞书《欧洲SEO关键词》TSV/CSV/XLSX）
+# ---------------------------------------------------------------------------
+
+
+MAX_LIVE_SEO_BATCH = 10
+
+
+@dataclass(frozen=True)
+class SeoKeywordCommitOutcome:
+    items_created: int
+    items_updated: int
+    items_skipped: int
+    runs: tuple[CollectionRunSummary, ...]
+    collect_mode: str
+    live_batch_capped: bool
+    max_live_batch_limit: int = MAX_LIVE_SEO_BATCH
+
+
+def _clean_seo_optional_text(value: Any, max_length: int) -> str | None:
+    """清洗可选 SEO 文本：NFC + 去空白 + 截断，空串归 None。"""
+    if value is None:
+        return None
+    text = unicodedata.normalize("NFC", str(value)).strip()
+    if not text or text in {"未标注", "未指派", "-"}:
+        return None
+    return text[:max_length]
+
+
+def _clean_seo_country(value: Any) -> str | None:
+    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    if not text:
+        return None
+    try:
+        return normalize_country_code(text)
+    except ValueError:
+        return None
+
+
+def _clean_seo_product_line(value: Any) -> str | None:
+    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    if not text:
+        return None
+    return normalize_product_line(text) or None
+
+
+def _clean_seo_sub_category(value: Any) -> str | None:
+    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    if not text:
+        return None
+    return normalize_sub_category(text) or None
+
+
+def _seo_tag_type(candidate: dict[str, Any]) -> tuple[str | None, str]:
+    """解析候选词的 (tag_type, word_type)；未知词类回退产品词。"""
+    raw_tag = candidate.get("tag_type")
+    raw_word = candidate.get("word_type")
+    if raw_tag:
+        try:
+            tag = _validate_tag_type(str(raw_tag))
+            return tag, tag_type_to_word_type(tag)
+        except TopicRadarValidationError:
+            pass
+    if raw_word:
+        try:
+            word_type = _validate_word_type(str(raw_word))
+            return word_type_to_tag_type(word_type), word_type
+        except TopicRadarValidationError:
+            pass
+    return None, "product"
+
+
+def _seo_display_hashtag(value: Any) -> str:
+    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    while text.startswith("#"):
+        text = text[1:].strip()
+    compact = "".join(text.split())
+    return f"#{compact}" if compact else ""
+
+
+def _seo_stat_caliber(platform: str, candidate: dict[str, Any]) -> str:
+    raw = _clean_seo_optional_text(candidate.get("stat_caliber"), 30)
+    if raw and raw in STAT_CALIBERS:
+        return raw
+    return caliber_for_platform(platform)
+
+
+async def _upsert_deferred_seo_item(
+    session: AsyncSession,
+    workspace: Workspace,
+    *,
+    candidate: dict[str, Any],
+    platforms: list[str],
+    current: datetime,
+    top_n: int,
+    max_results: int,
+) -> tuple[int, int, int, list[uuid.UUID]]:
+    """defer 模式落库：零外部调用，status=candidate / last_collection_status=deferred。"""
+    created = 0
+    updated = 0
+    skipped = 0
+    touched_ids: list[uuid.UUID] = []
+    hashtag = _seo_display_hashtag(candidate.get("hashtag") or candidate.get("keyword"))
+    if not hashtag:
+        return 0, 0, 1, touched_ids
+    raw_keyword = candidate.get("keyword") or candidate.get("seo_seed_keyword")
+    try:
+        keyword = _clean_keyword(str(raw_keyword or hashtag))
+        normalized_key = normalize_topic_key(keyword)
+    except TopicRadarValidationError:
+        return 0, 0, 1, touched_ids
+
+    country = _clean_seo_country(candidate.get("country_code"))
+    locale_raw = _clean_seo_optional_text(candidate.get("locale"), 20)
+    if locale_raw:
+        try:
+            locale = _validate_locale(locale_raw)
+        except TopicRadarValidationError:
+            locale = COUNTRY_LOCALE_MAP.get(country or "Global", "Global")
+    else:
+        locale = COUNTRY_LOCALE_MAP.get(country or "Global", "Global")
+    if country is None:
+        country = locale_to_country(locale)
+
+    product_line = _clean_seo_product_line(candidate.get("product_line"))
+    sub_scenario = _clean_seo_optional_text(candidate.get("sub_scenario"), 120)
+    english_ref = _clean_seo_optional_text(candidate.get("english_ref"), 300)
+    seo_seed = _clean_seo_optional_text(
+        candidate.get("seo_seed_keyword") or raw_keyword, 300
+    )
+    sub_category = _clean_seo_sub_category(candidate.get("sub_category"))
+    applicable_categories = [
+        text
+        for text in (
+            _clean_seo_sub_category(value)
+            for value in (candidate.get("applicable_categories") or [])
+        )
+        if text
+    ]
+    if not applicable_categories and sub_category:
+        applicable_categories = [sub_category]
+    tag_type, word_type = _seo_tag_type(candidate)
+    if tag_type is None:
+        tag_type = word_type_to_tag_type(word_type)
+    usage_priority = _clean_seo_optional_text(candidate.get("usage_priority"), 20)
+    if usage_priority not in USAGE_PRIORITIES:
+        usage_priority = (
+            PRODUCT_LINE_PRIORITY_MAP.get(product_line) if product_line else None
+        ) or "P2灵活选用"
+    meaning_zh = _clean_seo_optional_text(candidate.get("meaning_zh"), 500)
+
+    batch_platforms = _clean_term_list(
+        [str(p) for p in (candidate.get("platforms") or [])], "platforms"
+    )
+    resolved_platforms: list[str] = []
+    for platform in batch_platforms or platforms:
+        try:
+            canonical = _validate_platform(platform)
+        except TopicRadarValidationError:
+            continue
+        if canonical not in resolved_platforms:
+            resolved_platforms.append(canonical)
+    if not resolved_platforms:
+        return 0, 0, 1, touched_ids
+
+    for platform in resolved_platforms:
+        result = await session.execute(
+            select(TopicRadarItem).where(
+                TopicRadarItem.workspace_id == workspace.id,
+                TopicRadarItem.platform == platform,
+                TopicRadarItem.locale == locale,
+                TopicRadarItem.normalized_key == normalized_key,
+            )
+        )
+        existing = result.scalar_one_or_none()
+        stat_caliber = _seo_stat_caliber(platform, candidate)
+        if existing is None:
+            item = TopicRadarItem(
+                workspace_id=workspace.id,
+                profile_id=None,
+                platform=platform,
+                locale=locale,
+                category_line="mother_baby",
+                word_type=word_type,
+                keyword=keyword,
+                normalized_key=normalized_key,
+                seed_keyword=keyword,
+                source_type=SOURCE_TYPE_IMPORT,
+                status="candidate",
+                auto_update_enabled=False,
+                primary_volume=0,
+                primary_unit=stat_caliber,
+                secondary_volume=0,
+                secondary_unit="aux",
+                heat_score=0.0,
+                heat_delta=None,
+                raw_metrics={"deferred": True},
+                last_task_run_id=None,
+                last_raw_record_id=None,
+                last_collected_at=None,
+                next_scheduled_at=None,
+                last_collection_status="deferred",
+                collection_revision=0,
+                query_max_results=max_results,
+                top_n=top_n,
+                meaning_zh=meaning_zh,
+                heat_trend="待观察",
+                country_code=country,
+                stat_caliber=stat_caliber,
+                tag_type=tag_type,
+                applicable_categories=applicable_categories,
+                target_audiences=[],
+                relevance_level="中",
+                usage_priority=usage_priority,
+                marketing_channels=[],
+                owner_name=None,
+                previous_primary_volume=None,
+                data_origin=DATA_ORIGIN_MANUAL_IMPORT,
+                volume_caliber_note=None,
+                sample_posts=[],
+                product_line=product_line,
+                sub_scenario=sub_scenario,
+                english_ref=english_ref,
+                seo_seed_keyword=seo_seed,
+            )
+            session.add(item)
+            await session.flush()
+            if item.id is not None:
+                touched_ids.append(item.id)
+            created += 1
+        else:
+            # 只补 SEO 元数据；不覆盖实网状态、声量、调度与已有含义。
+            if meaning_zh and (
+                not existing.meaning_zh or existing.meaning_zh == "未标注"
+            ):
+                existing.meaning_zh = meaning_zh
+            if product_line:
+                existing.product_line = product_line
+            if sub_scenario:
+                existing.sub_scenario = sub_scenario
+            if english_ref:
+                existing.english_ref = english_ref
+            if seo_seed:
+                existing.seo_seed_keyword = seo_seed
+            if applicable_categories:
+                existing.applicable_categories = _merge_unique_list(
+                    existing.applicable_categories, applicable_categories
+                )
+            if usage_priority and existing.usage_priority in {
+                "P3观察研究",
+                "P2灵活选用",
+            }:
+                existing.usage_priority = usage_priority
+            if country and not existing.country_code:
+                existing.country_code = country
+            if existing.stat_caliber is None:
+                existing.stat_caliber = stat_caliber
+            if (
+                existing.status == "candidate"
+                and existing.last_collection_status == "deferred"
+            ):
+                existing.auto_update_enabled = False
+                existing.next_scheduled_at = None
+            if existing.data_origin not in {
+                DATA_ORIGIN_LIVE_HYBRID,
+                DATA_ORIGIN_LIVE_TIKHUB,
+                DATA_ORIGIN_LIVE_MONID,
+            }:
+                existing.data_origin = DATA_ORIGIN_MANUAL_IMPORT
+            await session.flush()
+            if existing.id is not None:
+                touched_ids.append(existing.id)
+            updated += 1
+    return created, updated, skipped, touched_ids
+
+
+async def commit_seo_keywords(
+    session: AsyncSession,
+    workspace: Workspace,
+    candidates: list[dict[str, Any]],
+    platforms: list[str] | None = None,
+    *,
+    collect_mode: str = "defer",
+    top_n: int = DEFAULT_TOP_N,
+    auto_update_enabled: bool = True,
+    max_results: int = 8,
+) -> SeoKeywordCommitOutcome:
+    """把 SEO 表候选词条写入词库。
+
+    - ``defer``：零外部调用，仅落库为待观察候选，不自动排程，
+      ``auto_update_enabled`` 仅保留调用兼容；
+    - ``live_now``：先落库，再仅对本次导入触及的前 ``MAX_LIVE_SEO_BATCH``
+      个待查询词条跑实网采集，其余候选保持 deferred 以保护每日配额。
+    """
+    if collect_mode not in {"defer", "live_now"}:
+        raise TopicRadarValidationError("collect_mode must be defer or live_now")
+    if not candidates:
+        raise TopicRadarValidationError("candidates must not be empty")
+    if not 1 <= top_n <= 200:
+        raise TopicRadarValidationError("top_n must be between 1 and 200")
+    if not 1 <= max_results <= 30:
+        raise TopicRadarValidationError("max_results must be between 1 and 30")
+
+    batch_platforms = _validate_platforms(
+        platforms or list(AUTO_COLLECT_PLATFORMS), allowed=SUPPORTED_PLATFORMS
+    )
+    workspace_id = workspace.id
+    current = _aware(datetime.now(UTC))
+    total_created = 0
+    total_updated = 0
+    total_skipped = 0
+    touched_ids: list[uuid.UUID] = []
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            total_skipped += 1
+            continue
+        created, updated, skipped, item_ids = await _upsert_deferred_seo_item(
+            session,
+            workspace,
+            candidate=candidate,
+            platforms=batch_platforms,
+            current=current,
+            top_n=top_n,
+            max_results=max_results,
+        )
+        total_created += created
+        total_updated += updated
+        total_skipped += skipped
+        touched_ids.extend(item_ids)
+
+    await session.commit()
+
+    runs: list[CollectionRunSummary] = []
+    live_batch_capped = False
+    if collect_mode == "live_now" and touched_ids:
+        unique_touched = list(dict.fromkeys(touched_ids))
+        touched_result = await session.execute(
+            select(TopicRadarItem).where(
+                TopicRadarItem.workspace_id == workspace_id,
+                TopicRadarItem.id.in_(unique_touched),
+            )
+        )
+        by_id = {item.id: item for item in touched_result.scalars().all()}
+        eligible = [
+            by_id[item_id]
+            for item_id in unique_touched
+            if item_id in by_id
+            and by_id[item_id].status == "candidate"
+            and by_id[item_id].last_collection_status == "deferred"
+            and by_id[item_id].platform != "facebook"
+        ]
+        if len(eligible) > MAX_LIVE_SEO_BATCH:
+            eligible = eligible[:MAX_LIVE_SEO_BATCH]
+            live_batch_capped = True
+        for item in eligible:
+            item_id = item.id
+            try:
+                outcome = await refresh_item(session, workspace, item_id)
+            except Exception:
+                await session.rollback()
+                failed = await get_item(session, workspace_id, item_id)
+                if failed is not None:
+                    failed.last_collection_status = "deferred"
+                    failed.auto_update_enabled = False
+                    failed.next_scheduled_at = None
+                    await session.commit()
+                raise
+            runs.append(outcome.run)
+
+    return SeoKeywordCommitOutcome(
+        items_created=total_created,
+        items_updated=total_updated,
+        items_skipped=total_skipped,
+        runs=tuple(runs),
+        collect_mode=collect_mode,
+        live_batch_capped=live_batch_capped,
+        max_live_batch_limit=MAX_LIVE_SEO_BATCH,
     )

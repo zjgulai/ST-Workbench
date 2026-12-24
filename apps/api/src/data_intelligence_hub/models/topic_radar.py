@@ -138,6 +138,12 @@ class TopicRadarItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # 最近一次提交该词条时生效的 Top N 保留配置，用于响应与导出的可观测性。
     top_n: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
 
+    # SEO 业务治理字段
+    product_line: Mapped[str | None] = mapped_column(String(40))
+    sub_scenario: Mapped[str | None] = mapped_column(String(120))
+    english_ref: Mapped[str | None] = mapped_column(String(300))
+    seo_seed_keyword: Mapped[str | None] = mapped_column(String(300))
+
     # 15 列《欧洲社媒 Hashtag 地图及使用指南》标准业务治理字段。
     meaning_zh: Mapped[str | None] = mapped_column(String(500))
     heat_trend: Mapped[str] = mapped_column(

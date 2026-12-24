@@ -6,7 +6,245 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Any, Final
+
+# ------------------------------------------------------------------------------
+# SEO 与 产品线常数 (Wave 3 新增)
+# ------------------------------------------------------------------------------
+
+PRODUCT_LINES: Final[tuple[str, ...]] = (
+    "吸奶器(P0)",
+    "喂养(P0)",
+    "婴幼儿(P0)",
+    "服纺(P1)",
+    "家纺与出行(P1)",
+)
+
+PRODUCT_LINE_TREE: Final[list[dict[str, Any]]] = [
+    {
+        "value": "吸奶器(P0)",
+        "label": "吸奶器(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "吸奶器", "label": "吸奶器"},
+            {"value": "乳房按摩仪", "label": "乳房按摩仪"},
+        ],
+    },
+    {
+        "value": "喂养(P0)",
+        "label": "喂养(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "奶瓶清洗机", "label": "奶瓶清洗机"},
+            {"value": "奶瓶消毒机", "label": "奶瓶消毒机"},
+            {"value": "暖奶器", "label": "暖奶器"},
+        ],
+    },
+    {
+        "value": "婴幼儿(P0)",
+        "label": "婴幼儿(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "婴儿监视器", "label": "婴儿监视器"},
+            {"value": "白噪音机", "label": "白噪音机"},
+            {"value": "吸鼻器", "label": "吸鼻器"},
+        ],
+    },
+    {
+        "value": "服纺(P1)",
+        "label": "服纺(P1)",
+        "priority": "P1",
+        "categories": [
+            {"value": "哺乳内衣", "label": "哺乳内衣"},
+            {"value": "吸奶器内衣", "label": "吸奶器内衣"},
+            {"value": "托腹带", "label": "托腹带"},
+            {"value": "瑜伽球", "label": "瑜伽球"},
+        ],
+    },
+    {
+        "value": "家纺与出行(P1)",
+        "label": "家纺与出行(P1)",
+        "priority": "P1",
+        "categories": [
+            {"value": "婴儿背带", "label": "婴儿背带"},
+            {"value": "孕妇枕", "label": "孕妇枕"},
+            {"value": "婴儿推车", "label": "婴儿推车"},
+        ],
+    },
+]
+
+_SUBCATEGORY_ALIASES: Final[dict[str, str]] = {
+    "吸奶器": "吸奶器",
+    "吸奶器-吸奶器": "吸奶器",
+    "乳房按摩仪": "乳房按摩仪",
+    "吸奶器-乳房按摩": "乳房按摩仪",
+    "乳房按摩": "乳房按摩仪",
+    "奶瓶清洗机": "奶瓶清洗机",
+    "喂养-奶瓶清洗机": "奶瓶清洗机",
+    "清洗机": "奶瓶清洗机",
+    "奶瓶消毒机": "奶瓶消毒机",
+    "喂养-奶瓶消毒机": "奶瓶消毒机",
+    "消毒机": "奶瓶消毒机",
+    "暖奶器": "暖奶器",
+    "喂养-暖奶器": "暖奶器",
+    "婴儿监视器": "婴儿监视器",
+    "婴幼儿-婴儿监视器": "婴儿监视器",
+    "监视器": "婴儿监视器",
+    "白噪音机": "白噪音机",
+    "婴幼儿-白噪音": "白噪音机",
+    "白噪音": "白噪音机",
+    "吸鼻器": "吸鼻器",
+    "婴幼儿-吸鼻器": "吸鼻器",
+    "哺乳内衣": "哺乳内衣",
+    "服纺-哺乳内衣": "哺乳内衣",
+    "吸奶器内衣": "吸奶器内衣",
+    "服纺-吸奶器内衣": "吸奶器内衣",
+    "托腹带": "托腹带",
+    "服纺-托腹带": "托腹带",
+    "瑜伽球": "瑜伽球",
+    "服纺-瑜伽球": "瑜伽球",
+    "婴儿背带": "婴儿背带",
+    "家纺-婴儿背带": "婴儿背带",
+    "家纺与出行-婴儿背带": "婴儿背带",
+    "背带": "婴儿背带",
+    "孕妇枕": "孕妇枕",
+    "家纺与出行-孕妇枕": "孕妇枕",
+    "婴儿推车": "婴儿推车",
+    "家纺与出行-婴儿推车": "婴儿推车",
+    "推车": "婴儿推车",
+}
+
+PRODUCT_LINES_MAP: Final[dict[str, str]] = {
+    **{k: "吸奶器(P0)" for k in (
+        "吸奶器", "吸奶器-吸奶器", "乳房按摩仪", "吸奶器-乳房按摩", "乳房按摩",
+    )},
+    **{k: "喂养(P0)" for k in (
+        "奶瓶清洗机", "喂养-奶瓶清洗机", "清洗机",
+        "奶瓶消毒机", "喂养-奶瓶消毒机", "消毒机",
+        "暖奶器", "喂养-暖奶器",
+    )},
+    **{k: "婴幼儿(P0)" for k in (
+        "婴儿监视器", "婴幼儿-婴儿监视器", "监视器",
+        "白噪音机", "婴幼儿-白噪音", "白噪音",
+        "吸鼻器", "婴幼儿-吸鼻器",
+    )},
+    **{k: "服纺(P1)" for k in (
+        "哺乳内衣", "服纺-哺乳内衣",
+        "吸奶器内衣", "服纺-吸奶器内衣",
+        "托腹带", "服纺-托腹带",
+        "瑜伽球", "服纺-瑜伽球",
+    )},
+    **{k: "家纺与出行(P1)" for k in (
+        "婴儿背带", "家纺-婴儿背带", "家纺与出行-婴儿背带", "背带",
+        "孕妇枕", "家纺与出行-孕妇枕",
+        "婴儿推车", "家纺与出行-婴儿推车", "推车",
+    )},
+}
+
+PRODUCT_LINE_PRIORITY_MAP: Final[dict[str, str]] = {
+    "吸奶器(P0)": "P0必须使用",
+    "喂养(P0)": "P0必须使用",
+    "婴幼儿(P0)": "P0必须使用",
+    "服纺(P1)": "P1重点推荐",
+    "家纺与出行(P1)": "P1重点推荐",
+}
+
+PRODUCT_LINE_SUBCATEGORIES: Final[tuple[str, ...]] = (
+    "吸奶器", "乳房按摩仪",
+    "奶瓶清洗机", "奶瓶消毒机", "暖奶器",
+    "婴儿监视器", "白噪音机", "吸鼻器",
+    "哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球",
+    "婴儿背带", "孕妇枕", "婴儿推车",
+)
+
+SEO_EXTENSION_COLUMNS: Final[tuple[str, ...]] = (
+    "所属品线",
+    "功能/场景细分",
+    "英语翻译参考",
+    "来源SEO关键词",
+)
+
+
+def normalize_product_line(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    if cleaned in PRODUCT_LINES:
+        return cleaned
+    if cleaned in PRODUCT_LINES_MAP:
+        return PRODUCT_LINES_MAP[cleaned]
+    for line in PRODUCT_LINES:
+        if line.startswith(cleaned) or cleaned.startswith(line):
+            return line
+    return ""
+
+
+def normalize_sub_category(value: str, product_line: str | None = None) -> str:
+    cleaned = value.strip()
+    if cleaned in _SUBCATEGORY_ALIASES:
+        return _SUBCATEGORY_ALIASES[cleaned]
+    if product_line:
+        prefixed = f"{product_line}-{cleaned}"
+        if prefixed in _SUBCATEGORY_ALIASES:
+            return _SUBCATEGORY_ALIASES[prefixed]
+    return cleaned
+
+
+def resolve_product_line_for_category(value: str) -> str:
+    canonical = normalize_sub_category(value)
+    return PRODUCT_LINES_MAP.get(value.strip(), PRODUCT_LINES_MAP.get(canonical, ""))
+
+
+def infer_product_line_from_categories(categories: list[str]) -> str:
+    for cat in categories or []:
+        text = str(cat).strip()
+        mapped = PRODUCT_LINES_MAP.get(text) or PRODUCT_LINES_MAP.get(
+            normalize_sub_category(text)
+        )
+        if mapped:
+            return mapped
+    return ""
+
+
+def normalize_seo_word_type(value: str) -> str:
+    cleaned = value.strip()
+    mapping = {
+        "功能词": "功能卖点词",
+        "品类词": "品类词",
+        "场景词": "使用场景词",
+        "人群词": "人群标签",
+        "痛点词": "用户需求词",
+        "需求词": "用户需求词",
+        "品牌词": "品牌词",
+        "产品词": "产品词",
+        "竞品词": "竞品词",
+        "情感价值词": "情感价值词",
+        "热点趋势词": "热点趋势词",
+        "Campaign词": "Campaign词",
+    }
+    if cleaned in mapping:
+        return mapping[cleaned]
+    try:
+        return normalize_tag_type(cleaned)
+    except ValueError:
+        return cleaned
+
+
+def derive_compact_hashtag(phrase: str) -> str:
+    normalized = unicodedata.normalize("NFC", phrase).strip().lstrip("#")
+    # Remove whitespace, hyphens, and punctuation while preserving international letters/diacritics.
+    compact = re.sub(
+        r"[\s\-.,!?;:'\"()\[\]{}<>/\\|@#$%^&*+=~`_·・，。、！？；：（）【】《》]+",
+        "",
+        normalized,
+    )
+    return f"#{compact}"
+
+# ------------------------------------------------------------------------------
+# 存量常量 (保持不变)
+# ------------------------------------------------------------------------------
 
 # 标准欧洲 6 国 + Global 语种（Wave 3 主口径）。
 STANDARD_LOCALES: Final[tuple[str, ...]] = (
@@ -393,12 +631,15 @@ PLATFORM_CALIBER_SPECS: Final[dict[str, dict[str, Any]]] = {
     "youtube": {
         "short_code": "YT",
         "display_name": "YouTube",
-        "primary_caliber": "浏览量",
-        "secondary_caliber": "视频量",
-        "primary_field": "view_count",
-        "secondary_field": "video_count",
+        "primary_caliber": "视频量",
+        "secondary_caliber": "浏览量",
+        "primary_field": "video_count",
+        "secondary_field": "view_count",
         "collection_mode": "auto_offline",
-        "boundary_note": "YT 自动采集主口径为关联视频播放量，辅口径为关联视频发布量",
+        "boundary_note": (
+            "YT 自动采集主口径为关联视频发布总量（视频量），"
+            "辅口径保留关联视频播放总量（浏览量）作参考"
+        ),
     },
     "facebook": {
         "short_code": "FB",
@@ -414,7 +655,7 @@ PLATFORM_CALIBER_SPECS: Final[dict[str, dict[str, Any]]] = {
 
 PLATFORM_DEFAULT_STAT_CALIBER: Final[dict[str, str]] = {
     "instagram": "帖子量",
-    "youtube": "浏览量",
+    "youtube": "视频量",
     "tiktok": "浏览量",
     "facebook": "其他",
 }
@@ -490,14 +731,14 @@ PLATFORM_METRIC_SPECS: Final[dict[str, dict[str, Any]]] = {
     },
     "youtube": {
         "primary": {
-            "field": "view_count",
-            "unit": "views",
-            "label": "关联视频播放总量",
-        },
-        "secondary": {
             "field": "video_count",
             "unit": "videos",
             "label": "关联视频发布总量",
+        },
+        "secondary": {
+            "field": "view_count",
+            "unit": "views",
+            "label": "关联视频播放总量",
         },
         "raw_fields": (
             "view_count",
@@ -506,8 +747,8 @@ PLATFORM_METRIC_SPECS: Final[dict[str, dict[str, Any]]] = {
             "avg_comments",
         ),
         "normalization_reference": {
-            "primary": 1_000_000_000,
-            "secondary": 200_000,
+            "primary": 200_000,
+            "secondary": 1_000_000_000,
         },
     },
     "tiktok": {
