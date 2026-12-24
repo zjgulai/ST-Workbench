@@ -100,13 +100,13 @@ const EXPECTED_DATA_VALIDATION_COLUMNS = ["D", "E", "F", "G", "H", "K", "L"];
 const EXPECTED_DATA_VALIDATION_COUNT = EXPECTED_DATA_VALIDATION_COLUMNS.length;
 
 const EXPECTED_ROUTE_H1 = {
-  "/overview": "今日待办",
+  "/overview": "词库统计总览",
   "/topic-radar": "Hashtag 词库",
   "/virals": "热门视频拍法参考",
   "/voc": "用户痛点原声",
   "/briefs": "选题单",
   "/drafts": "脚本草稿",
-  "/profiles": "产品档案",
+  "/profiles": "品线词根档案",
   "/watchlist": "定时更新管理",
   "/sources": "数据连接与今日额度",
 };
@@ -168,6 +168,23 @@ const PROTECTED_ROUTES = [
 const results = [];
 let observedSchemaHead = "";
 let observedNetworkMode = "";
+
+const _nativeFetch = globalThis.fetch.bind(globalThis);
+async function safeFetch(url, options = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await _nativeFetch(url, {
+        ...options,
+        signal: options.signal || AbortSignal.timeout(45000),
+      });
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+globalThis.fetch = safeFetch;
 
 function record(name, pass, detail = "") {
   results.push({ name, pass, detail });
