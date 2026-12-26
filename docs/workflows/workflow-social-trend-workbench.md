@@ -1,11 +1,11 @@
 ---
 name: social-trend-workbench-workflow
-description: "欧洲母婴社媒工作台（apps/trend-workbench，:3002 / geo.luteos.com）V2 操作手册：涵盖两大类导航（Hashtag 采集与统计 5 页 + 内容洞察参考 (2027) 4 页）、默认登录落地 /overview 与 11 大预设业务视图、飞书《欧洲SEO关键词》粘贴导入 SOP、各品线 MC 三键分拣与 420px Top-3 原帖语境核对抽屉、词库全景仪表盘、/overview 词库统计总览与 /profiles 品线词根绑定、三引擎实网采集与配额熔断账本、seed 对 live_hybrid 实网数据保护、19 列可选导出、迁移 head 202612240076、录屏+语音选词规则 SOP 协作、运行时代理与独立生产部署说明。"
+description: "欧洲母婴社媒工作台（apps/trend-workbench，:3002 / geo.luteos.com）v4.0 Powertools Craft 操作手册：涵盖 64px 顶栏 5 项一级胶囊与 SpringSegmentedTabs 二级子导航（覆盖全部 9 个业务路由）、Crisp Light/Slate Dark 双主题与双密度、5 个精密可视化原语与 /icon.svg、默认登录落地 /overview（上升趋势真实性校准）与 11 大预设业务视图、紧凑 #Hashtag 导出与 IG 紧凑词干、飞书《欧洲SEO关键词》seoImportMachine 三档自主权导入、MC 键盘极速分拣（J/K/1/2/3/Z）+ 5 秒 UndoToastBar 与 ResizableDrawer 可调宽抽屉、/sources 分时遥测仪表盘、内容洞察四页 v4.0 升级（含 briefDraftStorage 与 7 态 draftSignoffMachine）、三引擎实网采集与配额熔断账本、seed 实网保护、迁移 head 202612240076、运行时代理、独立生产部署与 v4.0 公网验收脚本。"
 ---
 
-# 欧洲母婴社媒工作台（Social Trend Workbench）V2 操作手册
+# 欧洲母婴社媒工作台（Social Trend Workbench）v4.0 操作手册
 
-面向欧洲母婴社媒选词、MC 人工分拣、重点监测与内容参考的业务工作台（`apps/trend-workbench`，本地默认 `:3002`，公网 `https://geo.luteos.com`）。本文覆盖 V2 导航与 11 大预设业务视图、本地启动、PostgreSQL 迁移与种子初始化（含 seed 实网保护）、15/19 列标准底表规范、SEO 粘贴导入 SOP、MC 三键筛选与 420px 语境核对抽屉、词库全景仪表盘、三引擎实网与配额熔断账本、运行时代理与 Docker Compose 部署。
+面向欧洲母婴社媒选词、MC 人工分拣、重点监测与内容参考的业务工作台（`apps/trend-workbench`，本地默认 `:3002`，公网 `https://geo.luteos.com`），现已全面升级为 **v4.0 Powertools Craft** 架构。本文覆盖 64px 五项顶栏胶囊壳层、双主题/双密度设计体系、11 大预设业务视图、本地启动、PostgreSQL 迁移与种子初始化（含 seed 实网保护）、15/19 列紧凑 `#Hashtag` 标准底表规范、SEO 三档自主权导入 SOP、MC 键盘分拣与可调宽语境抽屉、`/sources` 分时遥测看板、内容洞察四页工作流、三引擎实网与配额熔断账本、运行时代理、Docker Compose 部署及 v4.0 公网验收。
 
 > 全栈铁律：**不做跨语言机翻，“翻译了就变味了”；平台原生口径绝不跨平台混加；离线夹具与受限样本不等于全网真相；机器输出趋势判据与草稿，最终选词、选题与发布须经人工拍板。**
 
@@ -17,8 +17,8 @@ description: "欧洲母婴社媒工作台（apps/trend-workbench，:3002 / geo.l
 | 使用者 | 工程 / 运维 / 采集治理人员 | 各品线 MC、社媒运营、红人 BD、广告投手与内容策略师 |
 | 核心职责 | 平台目录、采集任务、Source/TaskRun、运行时状态、Provider 实测、通道与系统运维 | Hashtag 词库与全景仪表盘、MC 三键分拣、词库统计总览、重点监测与日更、品线词根档案、采集连接与额度、2027 内容洞察参考 |
 | 欧洲话题雷达入口 | `/topic-radar`（工程编排、调度与原始采集任务视角） | `/topic-radar`（15/19 列底表治理、SEO 粘贴导入、MC 筛选与监测视角） |
-| 导航与默认落地 | 工程运维导航 | 两大类导航（5 + 4 页），共 9 个页面；登录后默认落地 `/overview`（词库统计总览） |
-| 文案与壳层约束 | 工程运维导航 | 禁用 `shellNoSignal` 伪实时/夸张营销词（见 `apps/trend-workbench/src/lib/navigation.ts`），禁止 Emoji、渐变、SVG/Canvas 图表与 `/dashboard` |
+| 导航与默认落地 | 工程运维导航 | v4.0 `64px` 顶栏严格 5 项一级胶囊（`总览` / `词库` / `词根与监测` / `内容洞察` / `额度`）+ `SpringSegmentedTabs` 二级胶囊子导航（取代旧版 `240px` 左侧栏），覆盖全部 9 个业务路由；登录后默认落地 `/overview`（词库统计总览） |
+| 文案与壳层约束 | 工程运维导航 | 支持 Crisp Light / Slate Dark 双主题（`data-theme`）与 Comfortable / Compact 双密度（`data-density`，零 FOUC）；禁用 `shellNoSignal` 伪实时词与工程黑话、禁止 Emoji、渐变、`<canvas>` 与 `/dashboard`，非透明度显式禁用态（`opacity: 1`），`6px` 纯 CSS 状态圆点与 `tabular-nums`，纯实色 `/icon.svg` Favicon，内置 5 个精密数据可视化原语（`HeroKpiCard`、`SparklinePrimitive`、`DiscreteMatrixHeatmap`、`HealthBlockTimeline`、`DonutDistributionCard`） |
 | 鉴权 | `JWT_SECRET` 校验，fail-closed | 同样校验 `JWT_SECRET`（`src/middleware.ts`），排除 `/api/*` 供同源代理直通；`#129` 门禁对 `/dashboard` 及 `/dashboard/*` 在鉴权前直接返回 404 |
 | 关联文档 | [欧洲多语种话题雷达（Topic Radar）](./workflow-europe-topic-radar.md) | 本文档；业务口径见 [PRD v2.0](./prd-eu-sns-hashtag-auto-collection.md) |
 
@@ -120,7 +120,7 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
 
 | 列 | 表头 | 说明 / 校验 |
 |---|---|---|
-| A | `Hashtag` | 原生语种标签或关键词；Unicode NFC 规范化、去首尾空白、去前导 `#`、合并内部空白后 `lower()` 生成 `normalized_key`（保留变音字符 `ä ö ü ß é è ê ñ ç` 与波兰语特殊字符，不使用 casefold 改写 `ß`）。 |
+| A | `Hashtag` | 紧凑原生语种标签（`format_hashtag_display` 与前端 `formatHashtag` 统一去除内部空格与连字符，如 `#mouchebébé`、`#KarmieniePiersią`）；Unicode NFC 规范化、去首尾空白、去前导 `#` 生成 `normalized_key`（完整保留欧洲原生变音字符 `ä ö ü ß é è ê ñ ç ą ć ę ł ń ó ś ź ż` 等，不使用 casefold 改写 `ß`）；原始带空格 SEO 短语原样保存在第 19 列 `来源SEO关键词`（`seo_seed_keyword`）。 |
 | B | `标签含义` | 中文业务释义，不超过 500 字符；空值显式展示 `未标注`。 |
 | C | `话题量` | 主声量数值，按平台原生口径写入；无值显示 `不可获取` 或 `未测`。 |
 | D | `近期热度趋势` | **下拉校验**：`快速上升` / `稳定上升` / `稳定` / `下降` / `待观察`。 |
@@ -138,7 +138,7 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
 
 ### 4.2 核心规则
 
-- **Unicode NFC 与原生语种**：导入与存储前统一执行 NFC 规范化并保留原生语言（德/法/西/意/英/波兰语等），**不做机器翻译**，禁止把自动机翻文本写回 `Hashtag` 字段。
+- **Unicode NFC、紧凑 `#Hashtag` 与原生语种**：导入、展示与导出前统一执行 NFC 规范化并保留原生语言（德/法/西/意/英/波兰语等），**不做机器翻译**，禁止把自动机翻文本写回 `Hashtag` 字段；`Hashtag` 展示与 15/19 列 Excel 首列统一去除内部空格与连字符（零空格），Instagram 检索同步使用紧凑词干对接上游，并保留幂等库内紧缩助手 `compact_spaced_topic_items`（保留 `live_*` 与非零声量词条，不丢失实网证据）。
 - **安全去重**：同一 `(workspace, platform, locale, normalized_key)` 只保留一条记录，同词条再次导入或采集时按更高热度 / 最新指标更新，不产生重复行。
 - **下拉校验（共 7 条规则）**：导出 `.xlsx` 时在 `D / E / F / G / H / K / L` 列（对应 `近期热度趋势 / 适用国家 / 社媒平台 / 话题量统计口径 / 标签类型 / 品牌·品类相关性 / 使用优先级`）自动写入 **7 条标准 DataValidation 下拉规则**（`topic_radar_constants.py` 的 `EXCEL_DROPDOWN_ENUMS`，导出 XML 为 `<dataValidations count="7">` 含 7 个 `<dataValidation>` 元素）；导入时同样按服务端枚举校验并返回拒绝明细，不以客户端表格内容代替服务端校验。
 - **导入导出入口**：
@@ -160,117 +160,112 @@ uv run --directory apps/api python -m data_intelligence_hub.scripts.seed_topic_r
 - 导出与列表均支持 `product_line` 过滤；`GET /api/topic-radar/items/export?...&include_seo_cols=true` 输出 19 列，默认或 `include_seo_cols=false` 保持 15 列。
 - JSON 导出同步包含 4 个 SEO 字段；19 列 `.xlsx` / `.csv` 再次导入时可回填保留这 4 个字段。
 
-## 5. V2 页面操作指南
+## 5. v4.0 Powertools Craft 页面操作指南
 
-### 5.0 导航两大类、默认登录落地与 11 大预设业务视图
+### 5.0 64px 五项顶栏胶囊、二级子导航、双主题/双密度与 11 大预设业务视图
 
-侧栏导航分为两大类，共 9 个页面（路由不变）：
+v4.0 移除旧版 `240px` 常驻左侧栏，采用 `64px` 粘性顶栏 **5 项一级分段胶囊** + 按需渲染的 `SpringSegmentedTabs` 二级胶囊子导航，完整覆盖全部 9 个业务路由（路由 URL 全部保持不变）：
 
-| 分组 | 顺序 | 页面名称 | 路由 | 定位 |
-| :--- | :---: | :--- | :--- | :--- |
-| **Hashtag 采集与统计**（一期核心主战场，5 页） | 1 | Hashtag 词库 | `/topic-radar` | 选词底表、SEO 粘贴导入、词库全景仪表盘与 MC 待筛候选池 |
-| | 2 | 词库统计总览 | `/overview` | **默认登录落地页**：核心指标、5 大品线待筛与缺口提醒、上升标签 Top 6 |
-| | 3 | 重点监测与日更 | `/watchlist` | 重点监测队列、自动更新开关与调度 |
-| | 4 | 品线词根档案 | `/profiles` | 5 大品线与细分品类绑定、五维母语词根 |
-| | 5 | 采集连接与额度 | `/sources` | 数据源连接状态、三引擎今日额度与余额探针 |
-| **内容洞察参考 (2027)**（二期延伸参考层，4 页） | 6 | 热门视频参考 | `/virals` | 热门视频拍法与机制参考（只读归档） |
-| | 7 | 用户痛点原声 | `/voc` | 真实评论原声与痛点证据（只读归档） |
-| | 8 | 选题单 | `/briefs` | 汇集词库、档案、原声与视频证据形成选题 |
-| | 9 | 脚本草稿 | `/drafts` | 素人分享号与品牌官方号草稿与锁稿 |
+| 顶栏一级胶囊（5 项） | 二级胶囊子导航 | 页面标题（`<h1>`） | 路由 | 定位 |
+| :--- | :--- | :--- | :--- | :--- |
+| **总览** | 无 | 词库统计总览 | `/overview` | **默认登录落地页**：3 KPI、7×15 热力矩阵、5 品线环图、原生口径平台表与真实性校准上升榜 |
+| **词库** | 无 | Hashtag 词库 | `/topic-radar` | 零竖线底表、SEO 三档导入 FSM、品线全景统计与 MC 键盘待筛池 |
+| **词根与监测** | 词根档案 | 品线词根档案 | `/profiles` | 5 大品线与 15 细分品类绑定、五维母语词根与 Exa 社区拓词 |
+| | 重点监测 | 定时更新管理 | `/watchlist` | 重点监测队列、防抖乐观自动更新开关、体量变化与批次调度 |
+| **内容洞察** | 用户原声 | 用户痛点原声 | `/voc` | 真实母婴评论原声与 `<16ms` 瞬时复制开场白（只读归档） |
+| | 热门视频 | 热门视频拍法参考 | `/virals` | `J/K` 切行拍法表与三段基线时间轴拆解（只读归档） |
+| | 选题单 | 选题单 | `/briefs` | 汇集多页证据、支持 `localStorage` 自动保存与跨页锚点合并 |
+| | 脚本草稿 | 脚本草稿 | `/drafts` | `SpringSegmentedTabs` 双栏/单栏切换、当地合规披露隔离与 7 态定稿锁 |
+| **额度** | 无 | 数据连接与今日额度 | `/sources` | 分时采集遥测热力图、5×28 健康时间线、双联环图、事件明细与折叠诊断 |
 
+- **顶栏右侧全局控制**：提供密度切换（`comfortable` / `compact`，`data-density`）、主题切换（Powertools Crisp Light / Slate Dark，`data-theme`，首帧脚本零 FOUC）、全局刷新按钮（TanStack Query `invalidateQueries`）与账号登出；左侧提供 `WorkspaceSwitcher` 与边界状态指示。
 - **默认登录落地 `/overview`**：`DEFAULT_AUTHENTICATED_ROUTE = "/overview"`，登录成功后默认进入「词库统计总览」；未登录访问任意业务页跳转 `/login`；`/dashboard` 与 `/dashboard/*` 在鉴权前直接返回 `404`。
-- **11 大预设业务视图**（位于 `/topic-radar`）：在默认「欧洲总地图」全量视图之外，提供 11 个一键快捷视图——主题视图 4 个（**必带与重点推荐** `must_use`、**高热与上升趋势** `trending`、**按国家分组** `by_country`、**按品类分组** `by_category`）+ 市场快捷视图 7 个（**英国 `UK`**、**法国 `FR`**、**德国 `DE`**、**意大利 `IT`**、**西班牙 `ES`**、**波兰 `PL`**、**全球 `Global`**）；当前预设通过 URL 参数 `preset=...` 保持，可叠加国家、平台、品线、优先级、渠道等筛选。
+- **11 大预设业务视图**（位于 `/topic-radar`）：在默认「欧洲总地图」全量视图之外，提供横向滚动吸附的 11 个一键快捷视图——主题视图 4 个（**必带与重点推荐** `must_use`、**高热与上升趋势** `trending`、**按国家分组** `by_country`、**按品类分组** `by_category`）+ 市场快捷视图 7 个（**英国 `UK`**、**法国 `FR`**、**德国 `DE`**、**意大利 `IT`**、**西班牙 `ES`**、**波兰 `PL`**、**全球 `Global`**）；当前预设通过 URL 参数 `preset=...` 保持，可叠加国家、平台、品线、细分品类、优先级、渠道等筛选。
 
 ### 5.1 `/topic-radar` Hashtag 词库
 
-页面内提供三个视图标签：默认底表总表、`?view=analytics` 词库全景仪表盘、`?view=candidates` 各品线 MC 待筛候选池。
+页面顶部使用 `SpringSegmentedTabs` 提供三个视图标签：默认 `词库地图`（底表总表）、`?view=candidates` `待 MC 筛选`、`?view=analytics` `品线全景统计`。
 
-- **底表总表**：支持精简 8 列 / 完整 15 列切换；按国家、平台、品线、细分品类、标签类型、优先级（P0–P3 / 不建议使用）、营销渠道、数据来源与新鲜度组合筛选与排序；支持行内编辑、单条立即刷新（FB 禁用）、批量定级、一键复制当前筛选渠道 Hashtag 选词包、导出 15 列或 19 列（`include_seo_cols=true`）。
-- **飞书《欧洲SEO关键词》框选粘贴导入 SOP**：
+- **超净无竖线底表总表**：支持精简 8 列 / 完整 15 列切换，零竖向边框、水平发丝线与 `54px` 舒适行高；全圆角搜索胶囊与实色筛选胶囊支持按国家、平台、品线、细分品类、标签类型、优先级、营销渠道、数据来源与新鲜度组合筛选，完整兼容热力图钻取参数（`product_line` / `sub_category` / `country` / `data_origin` / `preset` / `view`）；状态列用 `6px` `.status-dot` + 文本，话题量列采用右对齐 `.num-stacked-cell` + `VolumeDeltaPulse`；单条刷新由 `X-Idempotency-Key` 与 8 秒进程内并发合并去重锁（`REFRESH_DEDUPE_TTL_SECONDS = 8.0`）保护连点不重复扣费，返回 `previous_primary_volume`、`volume_delta` 与 `deduped`。
+- **飞书《欧洲SEO关键词》框选粘贴导入 SOP（`seoImportMachine` 三档自主权）**：
   1. 在飞书只读表《欧洲SEO关键词》中框选多行数据区域，按 `Cmd+C` / `Ctrl+C` 复制（或准备 `.xlsx` / `.csv` / `.tsv` 文件）；
-  2. 在「Hashtag 词库」点击「从 SEO 词表导入」，打开「从 SEO 词表生成社媒标签」弹窗；
-  3. 将多行内容直接粘贴到文本框，或点击「上传 .xlsx / .csv」选择文件（文本文件按本地文本解析；`.xlsx` 通过 base64 JSON 上传）；
-  4. 可选设置「默认国家」「默认品线」「默认英语对照」（仅表格未标明时兜底），点击「识别并生成预览」；
-  5. 核对识别到的表头与预览表：原 SEO 词、派生 `#Hashtag`、国家、品线与品类、英语参考、目标平台（默认勾选 `IG / TT / YT`，可逐行勾选调整）；每行自动派生紧凑 `#Hashtag`，`/` 复合词自动拆分为多条候选，本地语缺失按英语参考回退，母语变音字符原样保留；
-  6. 选择入库模式：
-     - **先存入词库（不耗额度）`defer`**：零外部调用、零配额消耗；写入候选状态（`candidate` + 待筛选 deferred）且不开启自动更新，进入各品线 MC 待筛候选池；不会覆盖已有实网 `live_*` 词条的声量与来源；
-     - **存入并立即查实时热度 `live_now`**：先落库，再仅对本次导入触及的前 `10` 条（`MAX_LIVE_SEO_BATCH`）待查询候选执行实时采集；超出上限时提示剩余词条留待后续查询；任一实时查询失败或配额触顶时如实展示错误（配额触发 HTTP `429 daily_quota_reached`），不伪造成功。
-- **手工补词与档案挖掘**：支持「手动批量添加标签」录入单个或批量原生关键词；在 `/profiles` 基于产品档案生成探索主题并发起初始采集。
-- **标准底表导入**：支持上传《欧洲社媒 Hashtag 地图及使用指南》15 列或 19 列 `.xlsx` / `.csv`，导入校验不通过的行会被跳过并逐条列出原因。
+  2. 在「Hashtag 词库」点击「从 SEO 词表导入」（或由 `/overview`、全景缺口格通过 `?action=seo-import` 自动打开，关窗时仅剥离 `action` 并保留全部筛选参数），打开导入弹窗；弹窗草稿由 `seoImportMachine` 自动持久化至 `localStorage`；
+  3. 粘贴多行内容或上传 `.xlsx` / `.csv`，可选设置默认国家/品线/英语对照后点击「识别并生成预览」；
+  4. 后端 `POST /api/topic-radar/seo-keywords/parse` 返回紧凑零空格 `#Hashtag`（保留欧洲母语变音符、`/` 复合词自动拆分）与 `quota_estimate`（`total_platform_pairs`、`p0_platform_pairs`、`existing_in_workspace_count`、`remaining_daily_calls`、`network_mode`，零外部配额消耗）；
+  5. 在弹窗内通过 `SpringSegmentedTabs` 选择三档入库自主权：
+     - **`defer` 仅存待筛（0 额度）**：零外部调用、零配额消耗；写入 `candidate` 待筛状态且不开启自动更新，不覆盖已有 `live_*` 实网词条；
+     - **`live_p0_only` 仅查核心词（默认推荐）**：先全量落库，仅对 P0 核心词条执行实时采集，兼顾时效与配额；
+     - **`live_now` 立即全量查询**：先落库，再按单批上限（`MAX_LIVE_SEO_BATCH = 10`）执行实时查询；如遇配额触顶返回 HTTP `429 daily_quota_reached`，`seoImportMachine` 自动切入 `quota_fallback` 态，支持一键无损改走 `defer`（0 额度）落库，绝不伪造成功。
+- **手工补词与标准底表导入**：支持批量添加原生关键词与上传 15/19 列 `.xlsx` / `.csv`（服务端逐行枚举校验并给出拒绝明细）。
 
-### 5.2 词库全景仪表盘（`/topic-radar?view=analytics`）
+### 5.2 品线全景统计（`/topic-radar?view=analytics`）
 
-由原「覆盖缺口与平台分布」升级为《词库全景仪表盘》，聚合后端 `GET /api/topic-radar/analytics/summary`：
+聚合后端 `GET /api/topic-radar/analytics/summary`：
 
-1. **通栏主表《欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表》**（`product_line_country_matrix`）：
-   - 行维度为 `UK / FR / DE / IT / ES / PL / Global` 7 个市场，列维度为 5 大品线（附细分品类提示）；
-   - 每格展示 `已保留词数 (重点监测数)`：已保留词数为 `status=monitored`，重点监测数为 `status=monitored` 且 `auto_update_enabled=True` 且非 FB，待筛数为 `status=candidate`；归档与剔除不计入已保留/待筛；
-   - 0 词空白格（`retained_count + pending_count == 0` 或 `status=gap`）标轻量红色胶囊 `0 词 · 去导入 SEO 词`，点击后直接打开 SEO 导入弹窗并预填对应国家与品线；
-   - 状态标记：`covered`（已保留 ≥ 3）、`thin`（已保留 < 3）、`gap`（已保留与待筛均为 0）；未知品类不伪造归入任何品线。
-2. **左下卡《各品线 MC 人工筛选与重点监测进度》**（`mc_triage_progress`）：
-   - 按 5 大品线展示 `总采 / MC保留 / 重点监测 / 待判断`，使用纯色单层水平比例条与 `tabular-nums`；
-   - 提供 `[去清零待筛池]` 按钮跳转 `/topic-radar?view=candidates`。
-3. **右下卡《各社媒平台原生口径统计（不跨平台混加）》**（`platform_caliber_breakdown.platforms / groups`）：
-   - 严格按平台原生口径分栏：**IG（帖子量）**、**TT（视频浏览量）**、**YT（视频量 + 样本播放量参考）**、**FB（存量手工维护）**；
-   - 展示各平台词数、已测数量、原生口径中位数、上升趋势词数、P0/P1 词数、手工维护词数及边界说明；绝不把不同平台声量数值相加。
-4. 原有矩阵（国家×品类、标签类型×优先级、渠道覆盖）与 `min_n` 参数保持兼容，数据缺失时显示 `未测`，不伪造计数。
+1. **上半部《欧洲 7 市场 × 5 大品线(P0/P1) 离散热力缺口矩阵》**（`product_line_country_matrix`）：
+   - 7 个市场（`UK / FR / DE / IT / ES / PL / Global`）× 5 大品线，采用 `--heat-0..4` 离散色块展示 `已保留词数 (重点监测数)`；
+   - 0 词空白格显式标示并支持点击直达 SEO 导入弹窗（自动预填对应国家与品线）；未知品类不伪造归入任何品线。
+2. **下半部《五大品线 MC 梳理进度》与《各社媒平台原生口径统计》**：
+   - 使用 `DonutDistributionCard`（`size={168}`、`layout="split"`、`--cat-1..5` + 15 格迷你离散进度条）展示总采 / MC 保留 / 重点监测 / 待判断，一键跳转 `/topic-radar?view=candidates`；
+   - 零竖线 4 平台原生口径表严格分离 **IG（帖子量）**、**TT（视频浏览量）**、**YT（视频量 + 样本播放量参考）**、**FB（存量手工维护）**，绝不跨平台混加不同量纲。
 
-### 5.3 各品线 MC 待筛候选池（`/topic-radar?view=candidates`）与 420px Top-3 原帖语境核对抽屉
+### 5.3 各品线 MC 待筛候选池（`/topic-radar?view=candidates`）与 `ResizableDrawer` 可调宽抽屉
 
-- **候选池列表**：
-  - 每行展示：原生 Hashtag、来源标签（`SEO 词表转化` / `档案采集` / `社区拓词` / `手工导入`，不显示内部英文字段）、国家 · 平台、所属品线与英语参考（未标注显式兜底）、实测话题量（原生口径 + 单位）、数据来源与更新时间；
-  - 行尾与顶部批量栏同步提供 MC 三键极速分拣按钮：**`[保留+监测]`**、**`[仅保留]`**、**`[剔除]`**，以及批量指派 `品线 MC 负责人` 输入框；操作失败时展示真实错误，不伪造成功。
-- **三键状态语义**（`POST /api/topic-radar/items/batch-classify`，可选 `mc_action` + `owner_name`；单条 `PATCH /api/topic-radar/items/{id}` 三态兼容）：
+- **键盘极速分拣队列与 5 秒 `UndoToastBar`**：
+  - 接入 `useTriageCommandQueue`：支持 `J` / `ArrowDown` 与 `K` / `ArrowUp` 切换候选行、`Enter` / `Space` 开关抽屉、候选态 `1`（保留+监测）/ `2`（仅保留）/ `3`（剔除）与 `Z` 撤销（在表单输入控件内自动忽略快捷键）；
+  - 每次分拣通过 FIFO 异步命令缓冲 `<16ms` 乐观更新并弹出 **5 秒实色 `UndoToastBar`**，5 秒内点击撤销或按 `Z` 调用后端幂等恢复分拣前的 `status`、`usage_priority`、`auto_update_enabled` 与 `owner_name` 快照；同时支持批量指派 `品线 MC 负责人`。
+- **三键状态语义**（`POST /api/topic-radar/items/batch-classify` 与单条 `PATCH /api/topic-radar/items/{id}`）：
 
-| 按钮 | `mc_action` | 状态与优先级结果 | 自动日更 | 后续流向 |
+| 按钮 / 快捷键 | `mc_action` | 状态与优先级结果 | 自动日更 | 后续流向 |
 | :--- | :--- | :--- | :--- | :--- |
-| **保留+监测** | `retain_monitor` | `status=monitored`；未显式指定时按品线自动赋 `P0必须使用`（P0 品线）或 `P1重点推荐`（P1 品线），缺省回退 `P1重点推荐` | 开启（`auto_update_enabled=True`；**FB 强制关闭**且 `next_scheduled_at=None`） | 进入正式词库与重点监测日更队列 |
-| **仅保留** | `retain_only` | `status=monitored` | 关闭（`auto_update_enabled=False`、`next_scheduled_at=None`） | 留在正式词库、不日更、离开候选池 |
-| **剔除** | `exclude` | `status=archived`、`usage_priority=不建议使用` | 关闭（`auto_update_enabled=False`、`next_scheduled_at=None`） | 可逆归档、离开候选池、不物理删除 |
+| **保留+监测（`1`）** | `retain_monitor` | `status=monitored`；未显式指定时按品线自动赋 `P0必须使用`（P0 品线）或 `P1重点推荐`（P1 品线），缺省回退 `P1重点推荐` | 开启（`auto_update_enabled=True`；**FB 强制关闭**且 `next_scheduled_at=None`） | 进入正式词库与重点监测日更队列 |
+| **仅保留（`2`）** | `retain_only` | `status=monitored` | 关闭（`auto_update_enabled=False`、`next_scheduled_at=None`） | 留在正式词库、不日更、离开候选池 |
+| **剔除（`3`）** | `exclude` | `status=archived`、`usage_priority=不建议使用` | 关闭（`auto_update_enabled=False`、`next_scheduled_at=None`） | 可逆归档、离开候选池、不物理删除 |
 
-- **420px 右侧语境核对抽屉**：
-  - 点击候选行从右侧滑出 420px 抽屉；**最顶部优先展示「热门原帖参考（Top 3）」**（取净化后的 `sample_posts` 前 3 条），显示原帖标题、作者、点赞/评论/播放等互动数据、发布日期、共现标签及原帖外链，供 MC 在数秒内核对母语语境是否“变味”；
-  - 下方可编辑：所属品线、功能/场景细分、英语翻译参考、来源 SEO 词、使用优先级、MC 负责人，以及标签含义、标签类型、相关性、趋势、国家、统计口径、状态、适用品类、目标人群、营销渠道等 15 列属性；
-  - 底部操作：立即刷新（Facebook 词条禁用并显式提示仅支持手工维护）、归档、写选题、保存修改；所有文本展示前均经 `text-sanitize` 净化。
+- **`ResizableDrawer` 可调宽语境核对抽屉**（替代旧版固定 420px 抽屉）：
+  - 默认宽度 `460px`，支持左侧 `12px` 透明热区在 `380–680px` 范围指针拖拽（`4px` 启动迟滞、`440px / 580px` `±10px` 磁吸停靠、拖拽中按 `Escape` 回滚至起始宽度，宽度持久化到 `localStorage`）；
+  - 顶部优先展示核心话题量与净化后的 **热门原帖参考**（标题、作者、互动数据、发布日期、共现标签及原帖外链），供 MC 数秒内核对母语语境；
+  - 下方可编辑所属品线、功能/场景细分、英语翻译参考、来源 SEO 词、MC 负责人与 15 列属性；底部提供立即刷新（FB 禁用）、归档、写选题与保存修改。
 
 ### 5.4 `/overview` 词库统计总览（默认登录落地页）
 
-- **顶部 4 张极简指标卡**：`词库已保留总标签`、`重点监测日更标签`、`待各品线 MC 筛选`、`实时已验量标签`。
-- **左栏《5 大品线待 MC 筛选与缺口提醒》**：逐品线展示总采 / MC 保留 / 重点监测 / 待判断与缺口/空白格数，并提供 `[去待筛池]`（跳转 `/topic-radar?view=candidates`）与 `[去补词]`（跳转 `/topic-radar?view=analytics`）。
-- **右栏《近期高热度上升标签 Top 6（一键写选题）》**：从词条中筛选 `快速上升` / `稳定上升`，按热度分降序取前 6 条，展示 Hashtag、国家 · 平台、趋势与热度，提供 `[去写选题]` 跳转 `/briefs?item_id=...`。
-- 缺失数据显式显示 `未测`，不伪造统计数值；页面标题为「词库统计总览」，不出现旧页面名与工程黑话。
+- **第 1 层（3 张 `HeroKpiCard`）**：`词库总标签`（`6px` 圆点拆解已保留 / 待 MC 筛选 / 手工补录）、`实时已验量标签`、`重点监测与必带词`。
+- **第 2 层（`DiscreteMatrixHeatmap`）**：《欧洲 7 市场 × 15 细分品类词库热力矩阵》，右上 `SpringSegmentedTabs` 瞬时切换 `保留词量` / `实时热度` / `重点监测`，点击任意单元格带参数钻取至 `/topic-radar`。
+- **第 3 层（`DonutDistributionCard`）**：《五大品线词量分布与 MC 梳理进度》（`size={168}`、`layout="split"`、`--cat-1..5` + 15 格迷你进度块）。
+- **第 4 层（零竖线平台原生口径表 + 真实性校准上升榜）**：严格分离 IG/TT/YT/FB 量纲；上升趋势榜（及后端 `get_overview` `rising_hashtags`）经过真实性校准——剔除归档项与负增量离线种子，按 `live_*` 实网已验优先、`快速上升` 优于 `稳定上升`、热度与主声量降序展示，提供 `[去写选题]` 跳转 `/briefs?item_id=...`。
 
-### 5.5 `/watchlist` 重点监测与日更
+### 5.5 `/watchlist` 定时更新管理
 
-- 集中治理重点监测词条：状态流转、相关性/使用优先级/负责人维护、自动更新开关（`auto_update_enabled`）与 `top_n` 配置、单条增量刷新，以及手动触发每日自动更新调度（`POST /api/topic-radar/scheduler/run`）。
-- 自动更新资格：仅 `status=monitored`、`auto_update_enabled=True`、非 `archived` 且非 Facebook 的词条进入调度队列；`仅保留` 与 `defer` 候选不会自动消耗日更额度；Facebook 词条手工维护，手动刷新会被后端拒绝。
-- 展示数据更新时间与新鲜度状态（fresh / stale / manual_maintenance 等）；过期监测项显式提醒，不伪造最新时间。
+- 顶部 3 张 `HeroKpiCard`（`重点监测总数`、`已开启日更`、`今日鲜度与待更新`）+ 全圆角搜索/筛选胶囊 + 零竖线监测主表（`54px` 行高、`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观 `auto_update_enabled` 开关与非透明禁用态）+ 底部批次运行历史表。
+- 自动更新资格：仅 `status=monitored`、`auto_update_enabled=True`、非 `archived` 且非 Facebook 的词条进入每日调度队列（`POST /api/topic-radar/scheduler/run`）；Facebook 词条静默标明 `手工维护（不支持自动抓取）`。
 
 ### 5.6 `/profiles` 品线词根档案
 
-- 管理目标市场产品档案（目标语种、国家、品类线、细分品类、产品名等），支持绑定 **5 大品线（P0/P1）** 与 **15 细分品类**：创建表单选择「所属品线（P0/P1）」与按品线联动的「细分品类」，提交 `category_line="mother_baby"` 与 `sub_category`；后端 `ProfileResponse` 派生可选 `product_line`。
-- 列表展示档案所属品线与细分品类，顶部提供 `全部 + 5 大品线` 过滤器；点击/展开档案查看五维母语词根：目标人群（`audience`）、用户痛点（`pain_points`）、使用场景（`scenarios`）、功能卖点（`selling_points`）、产品属性（`product_attributes`）。
-- 支持基于档案生成探索主题并提交初始采集；支持 Exa 母语语境拓词（`POST /api/topic-radar/profiles/{profile_id}/exa-expand`，不翻译成中文，预览勾选或批量采集；离线或未配置 `EXA_API_KEY` 时如实提示未启用实网语义拓词）。
+- 顶部 3 张 `HeroKpiCard`（`品线档案总数`、`母语词根覆盖`、`关联精选标签`）+ `34% / 66%` 分栏工作区（左侧无边框 `var(--bg-subtle)` 品线栈配 `--cat-*` 圆点与覆盖条，右侧单层白底卡片）。
+- 管理 5 大品线（P0/P1）与 15 细分品类绑定及五维母语词根（`audience` / `pain_points` / `scenarios` / `selling_points` / `product_attributes`）；支持档案探索采集与 Exa 母语社区拓词（`POST /api/topic-radar/profiles/{profile_id}/exa-expand`，不翻译成中文，附来源域名锚点核验可信度）。
 
-### 5.7 `/sources` 采集连接与额度
+### 5.7 `/sources` 数据连接与今日额度（v4.0 分时遥测仪表盘）
 
-- 集中投影后端 `/api/platform-packages/providers/status` 实测状态、采集目录只读信息与 `phase2_live_engines` 三引擎状态。
-- 映射规则：后端 6 态 `availability` 与 14 天 `evidence_freshness` TTL 统一投影为五态（`live` / `pending_quota` / `limited` / `broken` / `not_built`）；`config-gated` 显示为 `pending_quota` 而非 0；`policy_block_reason` 非空时标为受限阻断。
-- 展示三引擎（TikHub / Monid / Exa）今日调用次数、日上限、美元消耗、日预算与上游余额探针（`POST /api/trend-workbench/sources/probe-balances`，服务端 5 分钟缓存）；环境变量与密钥状态只输出布尔 `key_configured`，绝不返回 API Key 或账号隐私。
-- 显式标注「YouTube / Reddit 官方直连未接入」与离线/受限样本边界，不把离线模式谎报为实网可用。
+- 消费只读遥测接口 `GET /api/trend-workbench/sources/telemetry?window_days=7&events_limit=30`（按 `workspace_id` 严格隔离，仅聚合 `trend_provider_usage_ledger`，零新增迁移、零外部调用、零密钥/令牌泄漏）及余额探针 `POST /api/trend-workbench/sources/probe-balances`（服务端 5 分钟缓存）。
+- **第 1 层（3 张 `HeroKpiCard`）**：`今日采集请求`（含 `6px` 圆点成功/失败/跳过拆解与 12 桶 `SparklinePrimitive`）、`今日配额使用率`（调用量/上限、费用/日上限与均次费用）、`通道可用总余额`（右上支持窗口切换 `7 天 / 14 天 / 30 天` 与非透明禁用 `刷新余额`）。
+- **第 2 层（7×24 `DiscreteMatrixHeatmap`）**：《分时采集用量热力图》（168 格），右上 `SpringSegmentedTabs` 切换 `调用次数` / `费用`（`$0.0000` 精度浮层）。
+- **第 3 层（5×28 `HealthBlockTimeline`）**：覆盖 `TikHub · Instagram`、`TikHub · TikTok`、`TikHub · YouTube`、`Monid · IG 总量校准`、`Exa · 母语社区拓词` 5 条固定通道 × 28 个离散状态槽与右侧 `tabular-nums` 成功率。
+- **第 4 层（双联 `DonutDistributionCard`）**：左卡 `调用分布`、右卡 `费用分布`，分别以 `--cat-1`（TikHub）、`--cat-2`（Monid）、`--cat-3`（Exa）实色分段呈现。
+- **第 5 层（零竖线近期采集事件明细表）**：展示时间、引擎与平台、`6px` `.status-dot` 状态、延迟（`ms`）、操作与单次费用，动态文本经 `sanitizeText` 净化。
+- **第 6 层（默认折叠底层诊断）**：底部默认关闭的 `<details>` 内保留 `<AdvancedDiagnostics />`，确保首屏零工程黑话、零密钥字段。
 
-### 5.8 内容洞察参考 (2027)
+### 5.8 内容洞察四页 v4.0 工作流（`/voc`、`/virals`、`/briefs`、`/drafts`）
 
-以下四个页面归入「内容洞察参考 (2027)」分组，定位为二期延伸参考层，核心仍以 Hashtag 采集与统计为优先：
+四页归入顶栏「内容洞察」分组的二级 `SpringSegmentedTabs` 子导航，均已升级至 v4.0 Powertools Craft（每页 3 张 `HeroKpiCard`、单层外框、零嵌套边框与全站反黑话）：
 
-1. **`/virals` 热门视频参考**：读取 `INSIGHT_VIRAL_DIR` 与 `INSIGHT_REPORTS_DIR` 只读归档，展示爆款视频母题、机制簇、可复刻性分层、饱和度与季节性拆解；明确样本量与冻结批次时间，样本不足时显示 `insufficient` / `unmeasured`，不可外推。
-2. **`/voc` 用户痛点原声**：读取 `VOC_ARTIFACTS_DIR` 只读归档，呈现真实评论语义、框架计数、量化指标、平台分布与证据评级；区分数据模式与样本状态，禁止输出越界结论。
-3. **`/briefs` 选题单**：汇聚词库 Hashtag、产品档案五维原生词根、用户痛点原声与视频参考机制，形成结构化选题单；保存草稿或提交「待拍板（`pending_approval`）」→ 人工核对事实锚点与证据边界后执行人工批准（`POST /api/trend-workbench/briefs/{id}/approve`），生成素人分享号与品牌官方号草稿；机器不自动拍板、不自动发布，已转草稿的简报禁止重复批准。
-4. **`/drafts` 脚本草稿**：对比与编辑两类身份文稿，查看事实锚点、商业披露隔离标注（如德国站 `Anzeige / Werbung`）与证据来源；支持人工编辑、按规则重新生成（`regenerate`）、人工审校后锁稿（`lock`，状态 `locked`），并导出 Markdown；发布仍需业务按既有渠道流程人工执行。
+1. **`/voc` 用户痛点原声**：读取 `VOC_ARTIFACTS_DIR` 只读归档；顶部 3 张 `HeroKpiCard` + 切入角度/品线/渠道全圆角筛选胶囊；无边框口播开场白条支持 `<16ms` 瞬时 `[复制开场白]`，底部 `line-clamp-3` 原声（`overflow-anchor: auto`）支持一键带入 `/briefs?voc_id=...`；右上「样本来源说明」抽屉如实披露样本边界。
+2. **`/virals` 热门视频拍法参考**：读取 `INSIGHT_VIRAL_DIR` 与 `INSIGHT_REPORTS_DIR` 只读归档；顶部 3 张 `HeroKpiCard` 显式区分常青日常样本（224 条）与节日标记样本（64 条）；左侧 `42%` 零竖线拍法表支持 `J/K` 键盘切行，右侧 `58%` 单层拆解卡呈现 `00-03s` / `03-15s` / `15-30s` 基线对齐三段拍法、`[复制拍法提纲]`（`<16ms` 瞬时反馈）、参考视频样本、评论互动案例及 `[用此拍法建选题单]`。
+3. **`/briefs` 选题单**：顶部 3 张 `HeroKpiCard` + `36% / 64%` 单层编辑区；通过 `briefDraftStorage` 自动保存本地草稿至 `localStorage`，在跨页补充 `?item_id` / `?voc_id` / `?viral_cluster` 素材锚点时无损保留用户已键入正文并去重合并新锚点；人工确认通过后生成达人种草稿与品牌官方稿并跳转 `/drafts`，绝不自动发布。
+4. **`/drafts` 脚本草稿**：顶部 3 张 `HeroKpiCard` + `SpringSegmentedTabs` 视图切换（`双栏并排对照` / `达人种草稿单栏` / `品牌官方稿单栏`）；1:1 同步无嵌套双栏画布为每栏独立展示当地广告合规披露条（`Anzeige / Werbung`、`Collaboration commerciale`、`Publicidad`、`Pubblicità`、`Współpraca reklamowa`）与三段口播，支持单段与含合规标识全文 `<16ms` 复制；底部 `定稿核对` 由 7 态 `draftSignoffMachine` 严格守护——未勾满 4 项时显式提示剩余项并以非透明禁用态锁定定稿按钮，定稿锁定后全部输入切入只读态，仅保留复制与 `导出 Markdown`。
 
 ### 5.9 各品线 MC 录屏 + 语音选词规则 SOP 协作机制
 
-1. **录屏 + 语音口述**：各品线 MC 在 `/topic-radar?view=candidates` 筛选候选并打开 420px 抽屉核对原帖时录屏口述：保留/仅保留/剔除的依据、母语原词与误译“变味”案例、当地真实搜索与打标习惯、易混淆词根及正反例。
+1. **录屏 + 语音口述**：各品线 MC 在 `/topic-radar?view=candidates` 筛选候选并打开 `ResizableDrawer` 可调宽抽屉核对原帖时录屏口述：保留/仅保留/剔除的依据、母语原词与误译“变味”案例、当地真实搜索与打标习惯、易混淆词根及正反例。
 2. **沉淀规则与提示文档**：业务/产品整理为《品线选词规则 SOP》与提示文档（词根分类、适用国家与平台、优先级建议、反例清单），内部归档并脱敏，不进入公开仓库。
 3. **迭代词表与档案**：将确认的词根补充到 `/profiles` 品线词根档案（绑定所属品线与细分品类），并通过 SEO 粘贴导入与候选池筛选持续修正词表和档案。
 4. **批次复盘**：结合 `mc_triage_progress`、全景仪表盘 0 词空白格与 `/overview` 缺口提醒，按周/批次复盘补词与规则迭代。
@@ -455,7 +450,7 @@ VERIFY_ADMIN_PASSWORD="<admin-secret>" \
 node scripts/verify-prod-geo.mjs
 ```
 
-覆盖项：TLS 证书链与主机名匹配、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、11 个前端视图 `200`（含 `/overview`、`/topic-radar`、`/topic-radar?view=analytics`、`/topic-radar?view=candidates` 等）、`/api/health` schema（自适应 offline `202612220074` / restricted `202612240076`）、话题雷达数据与矩阵、`.xlsx` 导出 15 列表头与 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）、`voc/summary`、`virals/summary`、选题单与 Markdown 导出、素人/品牌官号草稿、`sources/registry`（offline 4/90 离线采集器；restricted 校验 `phase2_live_engines` 三引擎就绪、`schema_head=202612240076` 与零密钥泄漏，并核验存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条）以及登出 `204` 清 Cookie。
+覆盖项：TLS 证书链与主机名匹配、`GET /icon.svg` 200 且零 CSS/SVG 渐变、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、全部 9 个受保护业务路由（及 `?view=analytics` / `?view=candidates`）`200` + 唯一 `<h1>` + SSR 零工程黑话、`/api/health` schema（`202612240076`）、5 大品线 × 15 细分品类与 35 格矩阵、`POST /api/topic-radar/seo-keywords/parse` 返回 `quota_estimate` + 紧凑零空格 Hashtag + 零配额消耗、15 列与 19 列 `.xlsx` 导出 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）+ 首列紧凑 `#Hashtag` 零空格校验（同时兼容 `sharedStrings.xml` 与 `inlineStr`）、`voc/summary` 与 423 条自然原声、`virals/summary` 与 F1 三段拆解、`overview` 展示文本零黑话、选题单与 Markdown 导出、脚本草稿、`GET /api/trend-workbench/sources/telemetry?window_days=7` 分时遥测结构（12 桶 sparkline / 168 格热力图 / 5×28 健康时间线 / 3 引擎分布）与递归零密钥泄漏校验、`sources/registry`（offline 4/90 离线采集器；restricted 校验 `phase2_live_engines` 三引擎就绪、`schema_head=202612240076` 与零密钥泄漏，并核验存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条）以及登出 `204` 清 Cookie。
 
 ### 8.5 本地开发启动
 

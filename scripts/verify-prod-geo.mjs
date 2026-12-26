@@ -112,11 +112,13 @@ const EXPECTED_ROUTE_H1 = {
 };
 const BANNED_OLD_UI_COPY = [
   "G7 定量情绪占比锁定为未测",
+  "G7 BLOCKED",
   "G7",
   "离线夹具",
   "冻结快照",
   "abi_migtest",
   "snapshot_only",
+  "source_status",
   "7 要素",
   "7要素",
   "FC-01",
@@ -124,6 +126,9 @@ const BANNED_OLD_UI_COPY = [
   "多身份",
   "双身份",
   "话题雷达",
+  "驾驶舱",
+  "数据大盘",
+  "实时监控",
   "实网",
   "离线",
   "trend_content_briefs",
@@ -417,7 +422,7 @@ function collectOverviewDisplayStrings(payload) {
   return strings;
 }
 
-function extractZipEntry(buf, targetSuffix) {
+function tryExtractZipEntry(buf, targetSuffix) {
   let eocd = -1;
   const minOffset = Math.max(0, buf.length - 22 - 65535);
   for (let i = buf.length - 22; i >= minOffset; i -= 1) {
@@ -450,7 +455,135 @@ function extractZipEntry(buf, targetSuffix) {
     }
     cursor += 46 + nameLen + extraLen + commentLen;
   }
-  throw new Error(`ZIP entry not found: ${targetSuffix}`);
+  return null;
+}
+
+function extractZipEntry(buf, targetSuffix) {
+  const entry = tryExtractZipEntry(buf, targetSuffix);
+  if (!entry) {
+    throw new Error(`ZIP entry not found: ${targetSuffix}`);
+  }
+  return entry;
+}
+
+function parseSharedStrings(buf) {
+  const entry = tryExtractZipEntry(buf, "xl/sharedStrings.xml");
+  if (!entry) return [];
+  const xml = entry.data.toString("utf8");
+  const strings = [];
+  for (const siMatch of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+    const inner = siMatch[1];
+    const parts = [...inner.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) =>
+      decodeXmlEntities(m[1]),
+    );
+    strings.push(parts.join(""));
+  }
+  return strings;
+}
+
+function resolveXlsxCellValue(attrs, body, sharedStrings) {
+  const typeMatch = attrs.match(/\bt="([^"]+)"/);
+  const cellType = typeMatch ? typeMatch[1] : "";
+  if (cellType === "s") {
+    const valMatch = body.match(/<v\b[^>]*>(\d+)<\/v>/);
+    if (!valMatch) return "";
+    const idx = Number(valMatch[1]);
+    return sharedStrings[idx] ?? "";
+  }
+  if (cellType === "inlineStr") {
+    const parts = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) =>
+      decodeXmlEntities(m[1]),
+    );
+    return parts.join("");
+  }
+  const valMatch = body.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+  if (valMatch) return decodeXmlEntities(valMatch[1]);
+  const textParts = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) =>
+    decodeXmlEntities(m[1]),
+  );
+  return textParts.join("");
+}
+
+function assertXlsxCompactHashtags(buf) {
+  const sharedStrings = parseSharedStrings(buf);
+  const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
+  const cellRe = /<c\b([^>]*\br="A(\d+)"[^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  let inspectedRows = 0;
+  const offenders = [];
+  for (const match of sheet.matchAll(cellRe)) {
+    const attrs = match[1];
+    const rowNum = Number(match[2]);
+    if (rowNum <= 1) continue;
+    const body = match[3] || "";
+    const value = resolveXlsxCellValue(attrs, body, sharedStrings);
+    inspectedRows += 1;
+    if (!value.startsWith("#") || value.length <= 1 || /\s/.test(value)) {
+      offenders.push(`A${rowNum}=${JSON.stringify(value)}`);
+    }
+  }
+  assert(
+    inspectedRows >= 1,
+    "exported xlsx Column A contains 0 data rows",
+  );
+  assert(
+    offenders.length === 0,
+    `exported xlsx Column A has non-compact or invalid hashtags: ${offenders.slice(0, 5).join("; ")}`,
+  );
+  return { inspectedRows };
+}
+
+const TELEMETRY_BENIGN_SCHEMA_KEYS = new Set(["channel_key", "color_token"]);
+const TELEMETRY_FORBIDDEN_KEY_RE =
+  /(?:api[_-]?key|apikey|secret|token|password|passwd|credential|authorization|bearer|private[_-]?key|access_key|secret_key|cookie|^key$)/i;
+const TELEMETRY_RAW_SECRET_VALUE_PATTERNS = [
+  /\bsk-[A-Za-z0-9_\-]{8,}/,
+  /\bexa_[A-Za-z0-9_\-]{8,}/i,
+  /\bapify_api_[A-Za-z0-9]{12,}/,
+  /\bBearer\s+(?!\[redacted\])[A-Za-z0-9._\-~+/]{8,}/i,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+  /-----BEGIN\s+[A-Z ]*PRIVATE KEY-----/,
+  /(?:api[_-]?key|x-api-key|token|secret|password|authorization)\s*[:=]\s*(?!\[redacted\])\S{6,}/i,
+];
+
+function verifyTelemetryZeroSecrets(payload) {
+  const offenders = [];
+  const visit = (node, path) => {
+    if (typeof node === "string") {
+      for (const pattern of TELEMETRY_RAW_SECRET_VALUE_PATTERNS) {
+        if (pattern.test(node)) {
+          offenders.push(`${path}: raw secret-like string matched ${pattern}`);
+          break;
+        }
+      }
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => visit(item, `${path}[${idx}]`));
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (TELEMETRY_BENIGN_SCHEMA_KEYS.has(key)) {
+        if (key === "color_token") {
+          if (typeof value !== "string" || !/^--cat-[1-6]$/.test(value)) {
+            offenders.push(`${path}.${key}: unexpected color_token value`);
+          }
+        } else if (key === "channel_key") {
+          if (typeof value !== "string" || !/^[a-z0-9_]+$/.test(value)) {
+            offenders.push(`${path}.${key}: unexpected channel_key value`);
+          }
+        }
+      } else if (TELEMETRY_FORBIDDEN_KEY_RE.test(key)) {
+        offenders.push(`${path}.${key}: forbidden secret-like field name`);
+      }
+      visit(value, `${path}.${key}`);
+    }
+  };
+  visit(payload, "$");
+  assert(
+    offenders.length === 0,
+    `sources/telemetry leaked secret-like fields or values: ${offenders.slice(0, 5).join("; ")}`,
+  );
 }
 
 function verifyEnvHygiene(payload) {
@@ -553,12 +686,12 @@ function verifyPhase2Hygiene(payload) {
 function assertXlsxColumnsAndValidations(buf, expectedColumns, expectedDvColumns) {
   assert(buf.length > 1000, `xlsx payload too small: ${buf.length}`);
   assert(buf[0] === 0x50 && buf[1] === 0x4b, "missing PK zip header");
+  const sharedStrings = parseSharedStrings(buf);
   const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
-  const decoded = decodeXmlEntities(sheet);
 
   const headerCells = [
-    ...decoded.matchAll(/<c r="([A-Z]+)1"[^>]*>.*?<t[^>]*>(.*?)<\/t>/g),
-  ].map((m) => m[2]);
+    ...sheet.matchAll(/<c\b([^>]*\br="([A-Z]+)1"[^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g),
+  ].map((m) => resolveXlsxCellValue(m[1], m[3] || "", sharedStrings));
   assert(
     headerCells.length === expectedColumns.length,
     `expected ${expectedColumns.length} header columns, got ${headerCells.length}`,
@@ -589,7 +722,13 @@ function assertXlsxColumnsAndValidations(buf, expectedColumns, expectedDvColumns
     JSON.stringify(columns) === JSON.stringify(expectedDvColumns),
     `expected DataValidation columns ${expectedDvColumns.join(",")}, got ${columns.join(",")}`,
   );
-  return { columnCount: headerCells.length, dvCount: dvElements.length, columns };
+  const compact = assertXlsxCompactHashtags(buf);
+  return {
+    columnCount: headerCells.length,
+    dvCount: dvElements.length,
+    columns,
+    inspectedRows: compact.inspectedRows,
+  };
 }
 
 async function main() {
@@ -619,6 +758,21 @@ async function main() {
       `certificate expired or invalid valid_to=${info.validTo}`,
     );
     return `CN=${info.subjectCN}, issuer=${info.issuer}, valid_to=${info.validTo}`;
+  });
+
+  await check("GET /icon.svg -> 200 + solid SVG (zero gradients)", async () => {
+    const res = await fetch(`${BASE_URL}/icon.svg`, {
+      redirect: "manual",
+      headers: { Accept: "image/svg+xml, */*" },
+    });
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const body = await res.text();
+    assert(/<svg\b/i.test(body), "/icon.svg response missing <svg root");
+    assert(
+      !/linear-gradient|radial-gradient|<linearGradient|<radialGradient/i.test(body),
+      "/icon.svg must not contain CSS or SVG gradients",
+    );
+    return `HTTP 200, solid SVG (${body.length} bytes, zero gradients)`;
   });
 
   await check("Unauth GET /dashboard -> 404 (no redirect)", async () => {
@@ -854,7 +1008,7 @@ async function main() {
     return `total=${data.total}, countries=${countries.join("/")}, pl_matrix=${plCellCount} cells (${plRows.length}x${EXPECTED_PRODUCT_LINES.length}), mc_triage=${mcLines.length} lines`;
   });
 
-  await check("POST /api/topic-radar/seo-keywords/parse -> 200 飞书 TSV + 零配额消耗", async () => {
+  await check("POST /api/topic-radar/seo-keywords/parse -> 200 飞书 TSV + quota_estimate + compact hashtags + 零配额消耗", async () => {
     const readEngineUsage = async () => {
       const res = await fetch(`${BASE_URL}/api/trend-workbench/sources/registry`, {
         headers: { Cookie: cookieHeader },
@@ -895,6 +1049,34 @@ async function main() {
       candidates.some((candidate) => candidate.product_line === "服纺(P1)"),
       "parsed candidates missing 服纺(P1)",
     );
+    for (const [idx, candidate] of candidates.entries()) {
+      const tag = candidate?.hashtag;
+      assert(
+        typeof tag === "string" && tag.startsWith("#") && tag.length > 1,
+        `candidate[${idx}].hashtag invalid: ${JSON.stringify(tag)}`,
+      );
+      assert(
+        !/\s/.test(tag),
+        `candidate[${idx}].hashtag contains whitespace: ${JSON.stringify(tag)}`,
+      );
+    }
+    const qe = data.quota_estimate;
+    assert(qe && typeof qe === "object", "seo parse response missing quota_estimate");
+    for (const field of [
+      "total_platform_pairs",
+      "p0_platform_pairs",
+      "existing_in_workspace_count",
+      "remaining_daily_calls",
+    ]) {
+      assert(
+        typeof qe[field] === "number" && Number.isFinite(qe[field]) && qe[field] >= 0,
+        `quota_estimate.${field} must be non-negative number, got ${JSON.stringify(qe[field])}`,
+      );
+    }
+    assert(
+      qe.network_mode === "offline" || qe.network_mode === "restricted",
+      `quota_estimate.network_mode expected offline|restricted, got ${JSON.stringify(qe.network_mode)}`,
+    );
     const usageAfter = await readEngineUsage();
     for (const provider of Object.keys(usageBefore)) {
       const before = usageBefore[provider];
@@ -908,10 +1090,10 @@ async function main() {
         `seo parse consumed ${provider} cost: ${before.cost} -> ${after.cost}`,
       );
     }
-    return `parsed_count=${data.parsed_count}, warnings=${(data.warnings || []).length}, quota_delta=0 calls/$0`;
+    return `parsed_count=${data.parsed_count}, compact_hashtags=${candidates.length}/${candidates.length}, quota_estimate(pairs=${qe.total_platform_pairs}, p0=${qe.p0_platform_pairs}, existing=${qe.existing_in_workspace_count}, remaining=${qe.remaining_daily_calls}, mode=${qe.network_mode}), warnings=${(data.warnings || []).length}, quota_delta=0 calls/$0`;
   });
 
-  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）", async () => {
+  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation + 紧凑 Hashtag 零空格", async () => {
     const res = await fetch(`${BASE_URL}/api/topic-radar/items/export?format=xlsx`, {
       headers: { Cookie: cookieHeader },
     });
@@ -922,10 +1104,10 @@ async function main() {
       EXPECTED_XLSX_COLUMNS,
       EXPECTED_DATA_VALIDATION_COLUMNS,
     );
-    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")})`;
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows`;
   });
 
-  await check("GET /api/topic-radar/items/export?format=xlsx&include_seo_cols=true -> 19 cols + 7 条 DataValidation", async () => {
+  await check("GET /api/topic-radar/items/export?format=xlsx&include_seo_cols=true -> 19 cols + 7 条 DataValidation + 紧凑 Hashtag 零空格", async () => {
     const res = await fetch(
       `${BASE_URL}/api/topic-radar/items/export?format=xlsx&include_seo_cols=true`,
       { headers: { Cookie: cookieHeader } },
@@ -937,7 +1119,7 @@ async function main() {
       EXPECTED_XLSX_COLUMNS_19,
       EXPECTED_DATA_VALIDATION_COLUMNS,
     );
-    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")})`;
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows`;
   });
 
   await check("GET /api/trend-workbench/voc/summary -> 423 records / g7 BLOCKED / 12 FC", async () => {
@@ -1297,6 +1479,69 @@ async function main() {
       `expected allowed_collectors_count=${EXPECTED_OFFLINE_COLLECTORS}, got ${gate.allowed_collectors_count}`,
     );
     return `network_mode=${gate.network_mode}, offline=${gate.offline_collectors_count}/${gate.total_collectors}, snapshots=2/2, env_var_statuses boolean-only, phase2_live_engines zero secret leak`;
+  });
+
+  await check("GET /api/trend-workbench/sources/telemetry?window_days=7 -> 200 + v4.0 遥测契约 + 零密钥泄漏", async () => {
+    const res = await fetch(
+      `${BASE_URL}/api/trend-workbench/sources/telemetry?window_days=7`,
+      { headers: { Cookie: cookieHeader } },
+    );
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const data = await res.json();
+    assert(
+      typeof data.workspace_id === "string" && data.workspace_id.length > 0,
+      "telemetry workspace_id missing",
+    );
+    assert(data.window_days === 7, `expected window_days=7, got ${data.window_days}`);
+    assert(
+      typeof data.generated_at === "string" && data.generated_at.length > 0,
+      "telemetry generated_at missing",
+    );
+    const kpis = data.hero_kpis;
+    assert(kpis && typeof kpis === "object", "telemetry hero_kpis missing");
+    for (const field of [
+      "today_total_calls",
+      "succeeded_count",
+      "failed_count",
+      "cached_or_skipped_count",
+      "quota_usage_pct",
+      "daily_call_cap",
+      "today_cost_usd",
+      "daily_cost_cap_usd",
+      "avg_cost_usd",
+    ]) {
+      assert(
+        typeof kpis[field] === "number" && Number.isFinite(kpis[field]),
+        `telemetry hero_kpis.${field} invalid: ${JSON.stringify(kpis[field])}`,
+      );
+    }
+    assert(
+      Array.isArray(kpis.hourly_sparkline) && kpis.hourly_sparkline.length === 12,
+      `expected 12 hourly_sparkline buckets, got ${Array.isArray(kpis.hourly_sparkline) ? kpis.hourly_sparkline.length : "non-array"}`,
+    );
+    assert(
+      Array.isArray(data.usage_heatmap) && data.usage_heatmap.length === 168,
+      `expected 168 usage_heatmap cells (7x24), got ${Array.isArray(data.usage_heatmap) ? data.usage_heatmap.length : "non-array"}`,
+    );
+    assert(
+      Array.isArray(data.channel_health_timeline) &&
+        data.channel_health_timeline.length === 5,
+      `expected 5 channel_health_timeline rows, got ${Array.isArray(data.channel_health_timeline) ? data.channel_health_timeline.length : "non-array"}`,
+    );
+    for (const row of data.channel_health_timeline) {
+      assert(
+        Array.isArray(row?.slots) && row.slots.length === 28,
+        `channel ${row?.channel_key} expected 28 slots, got ${Array.isArray(row?.slots) ? row.slots.length : "non-array"}`,
+      );
+    }
+    assert(
+      Array.isArray(data.provider_distribution) &&
+        data.provider_distribution.length === 3,
+      `expected 3 provider_distribution rows, got ${Array.isArray(data.provider_distribution) ? data.provider_distribution.length : "non-array"}`,
+    );
+    assert(Array.isArray(data.recent_events), "telemetry recent_events must be array");
+    verifyTelemetryZeroSecrets(data);
+    return `window_days=${data.window_days}, today_calls=${kpis.today_total_calls}/${kpis.daily_call_cap}, heatmap=168, timeline=5x28, providers=3, recent_events=${data.recent_events.length}, zero secrets`;
   });
 
   await check("GET /api/topic-radar/items -> restricted 实网母婴词条含非空 sample_posts", async () => {

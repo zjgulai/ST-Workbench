@@ -2,7 +2,7 @@
 name: adr-010-extract-social-trend-workbench
 description: 裁决在 ST-Workbench 平行抽离独立业务工作台 apps/trend-workbench（起势 · 内容趋势观星台，端口 3002）的职责边界、零耦合共享策略、后端底座复用原则，以及证据边界五态显式化与 voc_pipeline / insight_pipeline 薄聚合 API 扩展契约。
 status: accepted
-updated: 2026-12-23
+updated: 2026-12-26
 scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insight_pipeline
 ---
 
@@ -68,7 +68,7 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 | 目标用户 | 平台工程 / 采集运维 / 数据工程 | 全球社媒负责人 / 内容策略师 / 品牌运营 |
 | 核心任务 | 采集配置、平台包、quick-collect、项目/任务/运行/原始记录、ABI 数据集、凭证与 Provider 状态、排障 | 趋势观星（今日起势/话题雷达/爆款拆解/评论洞察）、内容策源（选题简报/多身份草稿/产品档案）、采集治理（重点监测与调度/数据源与能力边界） |
 | 界面思维 | 工程参数、采集器名、RawRecord/TaskRun/Source、Provider 状态机 | 业务问题与证据判据；技术参数与原始错误收进折叠「技术诊断」 |
-| 视觉体系 | `opendesign/design-systems/data-intelligence-product`（暖纸底 `#f7f2ed` + 玫瑰主色 `#9b4355` + `272px` 侧栏） | 独立 `voc-workbench` 浅色分析台（`#FFFFFF` 画布 + `#1D4ED8` 品牌蓝 + `240px / 64px` 侧栏），见 `docs/design/DESIGN-social-trend-workbench.md` |
+| 视觉体系 | `opendesign/design-systems/data-intelligence-product`（暖纸底 `#f7f2ed` + 玫瑰主色 `#9b4355` + `272px` 侧栏） | 独立 Powertools Craft v4.0 双主题精密分析台（Crisp Light + Slate Dark、Comfortable/Compact 双密度、`64px` 顶栏 5 项分段胶囊 + 二级胶囊子导航，取代早期 `240px` 侧栏），见 `docs/design/DESIGN-social-trend-workbench.md` |
 | 禁止事项 | — | 不暴露爬虫脚本/Provider 密钥/API 参数编辑；不做自动外发或自动发布 |
 
 **零耦合共享策略**：
@@ -241,4 +241,29 @@ scope: apps/trend-workbench, apps/scraper-console, apps/api, voc_pipeline, insig
 - **持久化配额与美元硬熔断**：`services/live_quota_ledger.py` 在每次 TikHub / Exa / Monid 外呼前校验出站策略与当日 UTC 账本累计调用次数/成本；`TIKHUB_DAILY_CALL_LIMIT=200`、`EXA_DAILY_CALL_LIMIT=100`、`MONID_DAILY_CALL_LIMIT=50`、`MONID_MAX_COST_PER_CALL_USD=0.05`、`MONID_DAILY_BUDGET_USD=1.00` 任一触顶即阻断并返回结构化 HTTP `429 daily_quota_reached`，前端映射至 D10 `quota_reached`（`已达今日上限`）；调用无论成败均落账。`POST /api/trend-workbench/sources/probe-balances` 提供 5 分钟缓存的 TikHub / Monid 余额探针，`/sources` 展示三引擎账本、余额与状态胶囊且响应零密钥泄漏。
 - **生产 Compose 显式透传**：`configs/deploy/trend-workbench/docker-compose.prod.yml` 的 `api.environment` 显式映射 `TOPIC_RADAR_PROVIDER`、`TIKHUB_API_KEY`、`TIKHUB_BASE_URL`、`EXA_API_KEY`、`MONID_API_KEY`、`MONID_BASE_URL`、`COLLECTION_HTTP_PROXY_URL`、`TIKHUB_DAILY_CALL_LIMIT`、`EXA_DAILY_CALL_LIMIT`、`MONID_DAILY_CALL_LIMIT`、`MONID_MAX_COST_PER_CALL_USD`、`MONID_DAILY_BUDGET_USD`（安全默认值），`trend-workbench` 同步接收 `COLLECTION_NETWORK_MODE`；`SCHEDULER_ENABLED=false` 保持自动全刷关闭。生产密钥仅由部署机 `.env`（`0600`）注入，不落 Git、日志与签收报告。
 - **投产变更 SOP**：先对 `st_trend_workbench_db` 执行 `pg_dump -Fc` 备份至 `/opt/st-trend-workbench/backups/`（`0600`），按 release SHA 目录切换 `/opt/st-trend-workbench/current` 软链，`docker compose ... build api trend-workbench` → `run --rm --no-deps api alembic upgrade head`（确认 `202612230075`）→ `up -d api trend-workbench` 等待双容器 healthy 与 `http://172.20.0.1:13302/api/health` 返回 `schema_head=202612230075`；严禁触碰 `ai_video_nginx`（`172.20.0.1:13302` 保持不变）及同服其余存量容器。
-- **公网验收**：`scripts/verify-prod-geo.mjs` 自适应 offline / restricted：restricted 下断言 `schema_head === "202612230075"`、`phase2_live_engines` 三引擎就绪且响应零密钥泄漏、存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条；同时用 Playwright 真浏览器验收 `/sources`、`/topic-radar` 15 列抽屉实网样本净化展示与 `/profiles` Exa 入口。
+- **公网验收**：`scripts/verify-prod-geo.mjs` 自适应 offline / restricted：restricted 下断言 `schema_head === "202612240076"`（自 Phase 2 `202612230075` 演进至 v3.0/v4.0 单一线性 head）、`phase2_live_engines` 三引擎就绪且响应零密钥泄漏、存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条；同时覆盖 v4.0 Powertools Craft 契约（见 §8）。
+
+---
+
+## 8. v4.0 Powertools Craft 终态架构补充（2026-12-26）
+
+在保持 D1（双前端零耦合）、D2（后端单一事实源与 `provider_call=false`）及单一线性迁移 head（`202612240076`，`202612240076_seo_mapping_and_product_lines`，零新增迁移）不变的前提下，`apps/trend-workbench` 与对应薄聚合 API 完成 v4.0 Powertools Craft 全站收官：
+
+1. **全球壳层与双主题/双密度设计体系**：
+   - 以 `64px` 顶栏严格 5 项一级胶囊（`总览` / `词库` / `词根与监测` / `内容洞察` / `额度`）与 `SpringSegmentedTabs` 二级胶囊子导航取代旧版 `240px` 常驻左侧栏，完整覆盖全部 9 个业务路由（`/overview`、`/topic-radar`、`/profiles`、`/watchlist`、`/sources`、`/voc`、`/virals`、`/briefs`、`/drafts`）；`/dashboard` 仍在中间件鉴权前硬返回 `404`。
+   - 落地 Powertools Crisp Light & Slate Dark 双主题（`data-theme`）与 Comfortable / Compact 双密度（`data-density`），由首帧前注入脚本防 FOUC 持久化；全站强制非透明度显式禁用令牌（`opacity: 1`）、零 CSS/SVG 渐变、零 `<canvas>`、`6px` 纯 CSS 状态圆点、`tabular-nums` 与纯实色 `/icon.svg` Favicon。
+   - 沉淀 5 个精密数据可视化与卡片原语：`HeroKpiCard`、`SparklinePrimitive`、`DiscreteMatrixHeatmap`、`HealthBlockTimeline`、`DonutDistributionCard`（纯几何实色 SVG 仅限 `SparklinePrimitive`、`DonutDistributionCard` 与 Lucide UI 图标）。
+2. **`/sources` 只读分时遥测仪表盘**：
+   - 新增只读端点 `GET /api/trend-workbench/sources/telemetry`（`services/trend_workbench_telemetry.py`），按当前认证 `workspace_id` 严格隔离，仅聚合 `trend_provider_usage_ledger`，零新增迁移、零外部调用、零密钥/令牌明文（错误码经 `sanitize_error_code` 脱敏）。
+   - 返回 `hero_kpis`（含 12 桶 `hourly_sparkline`）、`usage_heatmap`（7×24 = 168 格）、`channel_health_timeline`（5 固定通道 × 28 槽）、`provider_distribution`（TikHub / Monid / Exa 调用与费用双分布）及 `recent_events`；底层工程诊断保留在默认折叠 `<details>` 内。
+3. **`/topic-radar`、`/profiles`、`/watchlist` 精密交互与后端契约**：
+   - 主表采用零竖线水平发丝线排版；SEO 导入接入有限状态机 `seoImportMachine`，消费 `POST /api/topic-radar/seo-keywords/parse` 返回的 `quota_estimate`（`total_platform_pairs` / `p0_platform_pairs` / `existing_in_workspace_count` / `remaining_daily_calls` / `network_mode`），并由 `POST /api/topic-radar/seo-keywords/commit` 支持三档自主权（`defer` / `live_p0_only` / `live_now`），遇 HTTP `429` 无损切换至 `defer`。
+   - MC 候选池接入 `useTriageCommandQueue`（`J/K/1/2/3/Z` 键盘分拣 + FIFO 队列）与 5 秒 `UndoToastBar`（对接 `PATCH /api/topic-radar/items/{id}` 与 `POST /api/topic-radar/items/batch-classify` 幂等状态还原）；右侧抽屉升级为 `ResizableDrawer`（默认 `460px`，`380–680px` 拖拽 + `4px` 启动迟滞 + `440/580px` 磁吸停靠 + `Escape` 回滚）。
+   - 单条刷新 `POST /api/topic-radar/items/{item_id}/refresh` 支持 `X-Idempotency-Key` 与 8 秒进程内并发合并/去重锁（`REFRESH_DEDUPE_TTL_SECONDS = 8.0`），返回 `previous_primary_volume`、`volume_delta` 与 `deduped`，前端以 `VolumeDeltaPulse` 呈现体量增量。
+4. **紧凑 `#Hashtag` 口径与 `/overview` 上升趋势真实性校准**：
+   - `format_hashtag_display` 与前端 `formatHashtag` 统一剥离内部空格与连字符，原样保留欧洲母语变音字符；15/19 列 Excel 首列输出零空格紧凑 `#Hashtag`，第 19 列 `来源SEO关键词` 原样保留 `seo_seed_keyword`；Instagram 实网检索统一传递紧凑词干；提供幂等清理助手 `compact_spaced_topic_items`（保留实网与非零数据，合并重复元数据）。
+   - `/overview` 上升趋势榜与 `get_overview` 新增 `rising_hashtags` 实施真实性校准：排除归档与负增量词条（杜绝负增量离线种子上榜），按 `live_*` 优先、`快速上升` > `稳定上升`、热度与主声量降序排列。
+5. **内容洞察四页 v4.0 终态（`/voc`、`/virals`、`/briefs`、`/drafts`）**：
+   - 四页统一接入 3 张 `HeroKpiCard`、单层边框卡片与零工程黑话文案；`/voc` 提供无边框口播开场白条与 `<16ms` 瞬时复制确认；`/virals` 提供 `42% / 58%` 无竖线拍法表（`J/K` 切行）与三段基线时间轴；`/briefs` 引入 `briefDraftStorage`（`localStorage` 自动保存）与跨页素材锚点无损合并；`/drafts` 引入 7 态 `draftSignoffMachine` 显式人工定稿锁、`SpringSegmentedTabs` 双栏/单栏切换及各国当地广告合规披露隔离条。
+6. **公网验收升级**：
+   - `scripts/verify-prod-geo.mjs` 增补 5 项 v4.0 强校验：`/icon.svg` 200 且零渐变、`GET /api/trend-workbench/sources/telemetry?window_days=7` 遥测契约与递归零密钥检查、`seo-keywords/parse` `quota_estimate` 与紧凑 Hashtag 校验、15/19 列 Excel 首列紧凑 Hashtag 零空格检查（兼容 `sharedStrings` 与 `inlineStr`），以及全部 9 个受保护路由 SSR 零工程黑话门禁。
