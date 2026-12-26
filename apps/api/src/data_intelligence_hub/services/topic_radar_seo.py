@@ -15,19 +15,35 @@ import csv
 import io
 import re
 import unicodedata
+import uuid
+from datetime import date
 from typing import Any
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from data_intelligence_hub.core.config import Settings, get_settings
+from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.models.workspace import Workspace
+from data_intelligence_hub.services.live_quota_ledger import (
+    PROVIDER_MONID,
+    PROVIDER_TIKHUB,
+    get_daily_usage,
+)
+from data_intelligence_hub.services.topic_radar_metrics import (
+    format_hashtag_display,
+    normalize_topic_key,
+)
 from data_intelligence_hub.topic_radar_constants import (
     AUTO_COLLECT_PLATFORMS,
     COUNTRY_CODES,
+    COUNTRY_LOCALE_MAP,
     DEFAULT_TOP_N,
     PRODUCT_LINE_PRIORITY_MAP,
     derive_compact_hashtag,
     normalize_country_code,
+    normalize_locale,
     normalize_product_line,
     normalize_seo_word_type,
     normalize_sub_category,
@@ -606,9 +622,116 @@ async def commit_seo_keywords(
     )
 
 
+async def estimate_seo_parse_quota(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    candidates: list[dict[str, Any]],
+    *,
+    settings: Settings | None = None,
+    day: date | None = None,
+) -> dict[str, Any]:
+    """估算本次 SEO 解析候选的平台配额、工作区已存在数与今日剩余额度。"""
+    resolved_settings = settings or get_settings()
+    total_platform_pairs = 0
+    p0_platform_pairs = 0
+    pair_key_variants: dict[tuple[str, str, str], set[str]] = {}
+    normalized_keys: set[str] = set()
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        raw_platforms = candidate.get("platforms")
+        platforms = _normalize_platform_list(
+            [str(p) for p in raw_platforms] if isinstance(raw_platforms, list) else []
+        )
+        pair_count = len(platforms)
+        total_platform_pairs += pair_count
+        if candidate.get("usage_priority") == "P0必须使用":
+            p0_platform_pairs += pair_count
+
+        raw_keyword = (
+            candidate.get("keyword")
+            or candidate.get("seo_seed_keyword")
+            or candidate.get("hashtag")
+        )
+        if not raw_keyword:
+            continue
+
+        candidate_keys: set[str] = set()
+        for candidate_raw in (
+            raw_keyword,
+            candidate.get("hashtag"),
+            format_hashtag_display(str(raw_keyword)),
+        ):
+            if not candidate_raw:
+                continue
+            try:
+                candidate_keys.add(normalize_topic_key(str(candidate_raw)))
+            except ValueError:
+                continue
+        if not candidate_keys:
+            continue
+
+        canonical_source = candidate.get("hashtag") or format_hashtag_display(
+            str(raw_keyword)
+        )
+        try:
+            canonical_key = normalize_topic_key(str(canonical_source))
+        except ValueError:
+            canonical_key = next(iter(candidate_keys))
+
+        country = _parse_country(candidate.get("country_code"))
+        raw_locale = _nfc(candidate.get("locale"))
+        if raw_locale:
+            try:
+                locale = normalize_locale(raw_locale)
+            except ValueError:
+                locale = COUNTRY_LOCALE_MAP.get(country, "Global")
+        else:
+            locale = COUNTRY_LOCALE_MAP.get(country, "Global")
+
+        normalized_keys.update(candidate_keys)
+        for platform in platforms:
+            slot = (platform, locale, canonical_key)
+            pair_key_variants.setdefault(slot, set()).update(candidate_keys)
+
+    existing_in_workspace_count = 0
+    if normalized_keys:
+        stmt = select(
+            TopicRadarItem.platform,
+            TopicRadarItem.locale,
+            TopicRadarItem.normalized_key,
+        ).where(
+            TopicRadarItem.workspace_id == workspace_id,
+            TopicRadarItem.normalized_key.in_(normalized_keys),
+        )
+        rows = (await session.execute(stmt)).all()
+        existing_set = {(str(r[0]), str(r[1]), str(r[2])) for r in rows}
+        existing_in_workspace_count = sum(
+            1
+            for (platform, locale, _canonical), variants in pair_key_variants.items()
+            if any((platform, locale, key) in existing_set for key in variants)
+        )
+
+    tikhub_used, _ = await get_daily_usage(session, PROVIDER_TIKHUB, day=day)
+    monid_used, _ = await get_daily_usage(session, PROVIDER_MONID, day=day)
+    tikhub_remaining = max(0, int(resolved_settings.tikhub_daily_call_limit) - tikhub_used)
+    monid_remaining = max(0, int(resolved_settings.monid_daily_call_limit) - monid_used)
+    remaining_daily_calls = tikhub_remaining + monid_remaining
+
+    return {
+        "total_platform_pairs": total_platform_pairs,
+        "p0_platform_pairs": p0_platform_pairs,
+        "existing_in_workspace_count": existing_in_workspace_count,
+        "remaining_daily_calls": remaining_daily_calls,
+        "network_mode": resolved_settings.effective_collection_network_mode,
+    }
+
+
 __all__ = [
     "ParsedSeoRow",
     "caliber_for_platform",
+    "estimate_seo_parse_quota",
     "parse_seo_keywords",
     "commit_seo_keywords",
 ]

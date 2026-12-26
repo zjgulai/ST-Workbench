@@ -18,6 +18,7 @@ from data_intelligence_hub.schemas.trend_workbench import (
     DraftLockRequest,
     DraftRegenerateRequest,
     DraftUpdateRequest,
+    SourcesTelemetryResponse,
 )
 from data_intelligence_hub.services.live_quota_ledger import (
     build_phase2_live_engines,
@@ -50,6 +51,9 @@ from data_intelligence_hub.services.trend_workbench_sources import (
     SOURCES_EXPORT_FILENAME,
     build_sources_export,
     build_sources_registry,
+)
+from data_intelligence_hub.services.trend_workbench_telemetry import (
+    build_sources_telemetry,
 )
 from data_intelligence_hub.services.trend_workbench_virals import (
     get_viral_mechanism_detail,
@@ -491,6 +495,23 @@ async def probe_trend_workbench_source_balances(
         context.workspace,
         settings=get_settings(),
     )
+
+
+@router.get("/sources/telemetry", response_model=SourcesTelemetryResponse)
+async def get_trend_workbench_sources_telemetry(
+    session: SessionDep,
+    context: AuthContextDep,
+    window_days: Annotated[int, Query(ge=1, le=30)] = 7,
+    events_limit: Annotated[int, Query(ge=1, le=100)] = 30,
+) -> SourcesTelemetryResponse:
+    result = await build_sources_telemetry(
+        session,
+        context.workspace.id,
+        settings=get_settings(),
+        window_days=window_days,
+        events_limit=events_limit,
+    )
+    return SourcesTelemetryResponse.model_validate(result)
 
 
 @router.get("/sources/export")

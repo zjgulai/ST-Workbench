@@ -23,6 +23,7 @@ from data_intelligence_hub.models.trend_workbench import (
 from data_intelligence_hub.services.live_quota_ledger import (
     resolve_active_topic_provider,
 )
+from data_intelligence_hub.services.topic_radar_metrics import format_hashtag_display
 from data_intelligence_hub.services.trend_workbench_boundary import (
     build_evidence_boundary,
 )
@@ -47,6 +48,8 @@ from data_intelligence_hub.topic_radar_constants import (
 )
 
 P0_P1_PRIORITIES = {"P0必须使用", "P1重点推荐"}
+_RISING_TRENDS = frozenset({"快速上升", "稳定上升"})
+_TOP_RISING_LIMIT = 6
 REQUIRED_CHECKLIST_IDS = (
     "native_oral_proofread",
     "local_disclosure_placed",
@@ -121,8 +124,21 @@ def _clean_optional(value: Any) -> str | None:
 
 
 def _hashtag_display(keyword: str) -> str:
-    normalized = keyword.strip()
-    return normalized if normalized.startswith("#") else f"#{normalized}"
+    return format_hashtag_display(keyword)
+
+
+def _is_live_topic_item(item: TopicRadarItem) -> bool:
+    return str(item.data_origin or "").startswith("live_")
+
+
+def _has_negative_delta(item: TopicRadarItem) -> bool:
+    if item.heat_delta is not None and float(item.heat_delta) < 0:
+        return True
+    return (
+        item.previous_primary_volume is not None
+        and item.primary_volume is not None
+        and int(item.primary_volume) < int(item.previous_primary_volume)
+    )
 
 
 def _normalize_locale_value(
@@ -2189,7 +2205,12 @@ async def get_overview(
         and item.status != "archived"
     ]
     unbriefed_items.sort(
-        key=lambda item: (-_safe_float(item.heat_score), item.keyword.casefold())
+        key=lambda item: (
+            0 if _is_live_topic_item(item) else 1,
+            1 if _has_negative_delta(item) else 0,
+            -_safe_float(item.heat_score),
+            item.keyword.casefold(),
+        )
     )
     high_heat_unbriefed_hashtags: list[dict[str, Any]] = [
         {
@@ -2197,6 +2218,34 @@ async def get_overview(
             "action_href": f"/briefs?item_id={item.id}",
         }
         for item in unbriefed_items
+    ]
+
+    rising_candidates = [
+        item
+        for item in items
+        if item.status != "archived"
+        and str(item.heat_trend or "").strip() in _RISING_TRENDS
+        and not _has_negative_delta(item)
+    ]
+    rising_candidates.sort(
+        key=lambda item: (
+            0 if _is_live_topic_item(item) else 1,
+            0 if str(item.heat_trend or "").strip() == "快速上升" else 1,
+            0 if (item.heat_delta is not None and float(item.heat_delta) > 0) else 1,
+            -_safe_float(item.heat_score),
+            -int(item.primary_volume or 0),
+            item.keyword.casefold(),
+        )
+    )
+    rising_hashtags: list[dict[str, Any]] = [
+        {
+            **_item_rich(item),
+            "primary_volume": int(item.primary_volume or 0),
+            "heat_delta": item.heat_delta,
+            "data_origin": item.data_origin,
+            "action_href": f"/briefs?item_id={item.id}",
+        }
+        for item in rising_candidates[:_TOP_RISING_LIMIT]
     ]
 
     # 待拍板选题简报（draft / pending_approval）
@@ -2565,6 +2614,7 @@ async def get_overview(
             "total_actionable": total_actionable,
         },
         "metrics": metrics,
+        "rising_hashtags": rising_hashtags,
         "voc_highlights": voc_highlights,
         "viral_low_saturation_mechanisms": viral_low_saturation_mechanisms,
         "profile_coverage": profile_coverage,

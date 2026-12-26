@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
+import time
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Any, NoReturn
 
@@ -12,6 +15,7 @@ from fastapi import (
     APIRouter,
     File,
     Form,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -64,7 +68,10 @@ from data_intelligence_hub.services.live_quota_ledger import (
 from data_intelligence_hub.services.topic_radar_metrics import (
     format_hashtag_display,
 )
-from data_intelligence_hub.services.topic_radar_seo import parse_seo_keywords
+from data_intelligence_hub.services.topic_radar_seo import (
+    estimate_seo_parse_quota,
+    parse_seo_keywords,
+)
 from data_intelligence_hub.services.topic_radar_service import (
     CollectionRunSummary,
     SubmissionOutcome,
@@ -796,6 +803,7 @@ async def batch_classify_topic_radar_items(
             auto_update_enabled=payload.auto_update_enabled,
             promote_to_monitored=payload.promote_to_monitored,
             mc_action=payload.mc_action,
+            owner_name_set="owner_name" in payload.model_fields_set,
         )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
@@ -841,6 +849,74 @@ async def batch_update_topic_radar_auto_update(
     return [_item_response(item) for item in items]
 
 
+REFRESH_DEDUPE_TTL_SECONDS = 8.0
+
+
+@dataclass
+class _InFlightRefresh:
+    event: asyncio.Event = field(default_factory=asyncio.Event)
+    response: RefreshItemResponse | None = None
+    error: BaseException | None = None
+
+
+_refresh_inflight: dict[tuple[uuid.UUID, uuid.UUID], _InFlightRefresh] = {}
+_refresh_recent_cache: dict[
+    tuple[uuid.UUID, uuid.UUID], tuple[float, RefreshItemResponse]
+] = {}
+_refresh_idem_cache: dict[
+    tuple[uuid.UUID, uuid.UUID, str], tuple[float, RefreshItemResponse]
+] = {}
+
+
+def reset_refresh_dedupe_state() -> None:
+    """清空单条刷新进程内合并锁与短时去重缓存（供测试隔离使用）。"""
+    _refresh_inflight.clear()
+    _refresh_recent_cache.clear()
+    _refresh_idem_cache.clear()
+
+
+def _normalize_idempotency_key(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    return cleaned[:128]
+
+
+def _prune_refresh_caches(now_mono: float) -> None:
+    expired_items = [
+        item_key
+        for item_key, (expires_at, _) in _refresh_recent_cache.items()
+        if expires_at <= now_mono
+    ]
+    for item_key in expired_items:
+        _refresh_recent_cache.pop(item_key, None)
+    expired_idems = [
+        idem_cache_key
+        for idem_cache_key, (expires_at, _) in _refresh_idem_cache.items()
+        if expires_at <= now_mono
+    ]
+    for idem_cache_key in expired_idems:
+        _refresh_idem_cache.pop(idem_cache_key, None)
+
+
+def _cached_refresh_response(
+    item_key: tuple[uuid.UUID, uuid.UUID],
+    idem_key: str | None,
+    now_mono: float,
+) -> RefreshItemResponse | None:
+    _prune_refresh_caches(now_mono)
+    if idem_key is not None:
+        idem_entry = _refresh_idem_cache.get((item_key[0], item_key[1], idem_key))
+        if idem_entry is not None and idem_entry[0] > now_mono:
+            return idem_entry[1].model_copy(update={"deduped": True})
+    entry = _refresh_recent_cache.get(item_key)
+    if entry is not None and entry[0] > now_mono:
+        return entry[1].model_copy(update={"deduped": True})
+    return None
+
+
 @router.post(
     "/items/{item_id}/refresh",
     response_model=RefreshItemResponse,
@@ -849,15 +925,56 @@ async def refresh_topic_radar_item(
     item_id: uuid.UUID,
     session: SessionDep,
     context: AuthContextDep,
+    x_idempotency_key: Annotated[str | None, Header(alias="X-Idempotency-Key")] = None,
 ) -> RefreshItemResponse:
+    workspace_id = context.workspace.id
+    item_key = (workspace_id, item_id)
+    idem_key = _normalize_idempotency_key(x_idempotency_key)
+    now_mono = time.monotonic()
+
+    cached = _cached_refresh_response(item_key, idem_key, now_mono)
+    if cached is not None:
+        return cached
+
+    existing_flight = _refresh_inflight.get(item_key)
+    if existing_flight is not None:
+        await existing_flight.event.wait()
+        if existing_flight.error is not None:
+            if isinstance(existing_flight.error, TopicRadarError):
+                _raise_domain_error(existing_flight.error)
+            raise existing_flight.error
+        if existing_flight.response is not None:
+            return existing_flight.response.model_copy(update={"deduped": True})
+
+    flight = _InFlightRefresh()
+    _refresh_inflight[item_key] = flight
     try:
         outcome = await refresh_item(session, context.workspace, item_id)
-    except TopicRadarError as exc:
-        _raise_domain_error(exc)
-    return RefreshItemResponse(
-        item=_item_response(outcome.item),
-        run=_run_response(outcome.run),
-    )
+        response = RefreshItemResponse(
+            item=_item_response(outcome.item),
+            run=_run_response(outcome.run),
+            previous_primary_volume=outcome.previous_primary_volume,
+            volume_delta=outcome.volume_delta,
+            deduped=False,
+        )
+    except BaseException as exc:
+        flight.error = exc
+        if isinstance(exc, TopicRadarError):
+            _raise_domain_error(exc)
+        raise
+    else:
+        expires_at = time.monotonic() + REFRESH_DEDUPE_TTL_SECONDS
+        _refresh_recent_cache[item_key] = (expires_at, response)
+        if idem_key is not None:
+            _refresh_idem_cache[(workspace_id, item_id, idem_key)] = (
+                expires_at,
+                response,
+            )
+        flight.response = response
+        return response
+    finally:
+        _refresh_inflight.pop(item_key, None)
+        flight.event.set()
 
 
 @router.post("/scheduler/run", response_model=SchedulerRunResponse)
@@ -914,9 +1031,9 @@ async def get_topic_radar_analytics_summary(
 @router.post("/seo-keywords/parse", response_model=SeoKeywordParseResponse)
 async def parse_seo_keywords_route(
     request: Request,
+    session: SessionDep,
     context: AuthContextDep,
 ) -> dict[str, Any]:
-    del context
     content_type = request.headers.get("content-type", "").lower()
     raw_text: str | None = None
     file_content: bytes | None = None
@@ -983,12 +1100,19 @@ async def parse_seo_keywords_route(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="raw_text 或文件内容不能为空",
         )
-    return parse_seo_keywords(
+    parsed = parse_seo_keywords(
         raw_text=raw_text,
         file_content=file_content,
         filename=filename,
         default_platforms=default_platforms,
     )
+    parsed["quota_estimate"] = await estimate_seo_parse_quota(
+        session,
+        context.workspace.id,
+        parsed["candidates"],
+        settings=get_settings(),
+    )
+    return parsed
 
 @router.post("/seo-keywords/commit", response_model=SeoKeywordCommitResponse)
 async def commit_seo_keywords_route(

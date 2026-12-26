@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -404,3 +404,85 @@ class OverviewResponse(BaseModel):
     profile_coverage: list[dict[str, Any]] = Field(default_factory=list)
     d10_state: str = "unconfigured"
     evidence_boundary: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# 采集用量遥测响应模型
+# ---------------------------------------------------------------------------
+
+
+class TelemetryHeroKpisResponse(BaseModel):
+    today_total_calls: int
+    succeeded_count: int
+    failed_count: int
+    cached_or_skipped_count: int
+    quota_usage_pct: float
+    daily_call_cap: int
+    today_cost_usd: float
+    daily_cost_cap_usd: float
+    avg_cost_usd: float
+    hourly_sparkline: list[int]
+
+
+class TelemetryHeatmapCellResponse(BaseModel):
+    row_index: int = Field(ge=0, le=6)
+    col_index: int = Field(ge=0, le=23)
+    row_label: str
+    col_label: str
+    calls: int
+    cost_usd: float
+    level: Literal[0, 1, 2, 3, 4]
+
+
+class ChannelHealthSlotResponse(BaseModel):
+    slot_index: int = Field(ge=0, le=27)
+    slot_label: str
+    status: Literal["idle", "healthy", "warning", "error"]
+    calls: int
+    succeeded: int
+    failed: int
+    avg_latency_ms: int | None = None
+
+
+class ChannelHealthRowResponse(BaseModel):
+    channel_key: str
+    label: str
+    provider: str
+    platform: str
+    success_rate_pct: float | None = None
+    total_calls: int
+    slots: list[ChannelHealthSlotResponse]
+
+
+class ProviderDistributionRowResponse(BaseModel):
+    provider: str
+    label: str
+    calls: int
+    calls_pct: float
+    cost_usd: float
+    cost_pct: float
+    color_token: Literal["--cat-1", "--cat-2", "--cat-3"]
+
+
+class TelemetryEventRowResponse(BaseModel):
+    id: str
+    created_at: str
+    provider: str
+    platform: str | None = None
+    operation: str
+    succeeded: bool
+    http_status: int | None = None
+    latency_ms: int | None = None
+    cost_usd: float
+    error_code: str | None = None
+
+
+class SourcesTelemetryResponse(BaseModel):
+    workspace_id: str
+    window_days: int
+    generated_at: str
+    hero_kpis: TelemetryHeroKpisResponse
+    usage_heatmap: list[TelemetryHeatmapCellResponse]
+    channel_health_timeline: list[ChannelHealthRowResponse]
+    provider_distribution: list[ProviderDistributionRowResponse]
+    recent_events: list[TelemetryEventRowResponse]

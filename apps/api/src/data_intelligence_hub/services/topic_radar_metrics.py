@@ -19,6 +19,7 @@ from data_intelligence_hub.topic_radar_constants import (
 )
 
 _WHITESPACE_RE = re.compile(r"\s+")
+_HASHTAG_COMPACT_STRIP_RE = re.compile(r"[\s\-\u2010-\u2015]+")
 
 
 class TopicMetricError(ValueError):
@@ -164,13 +165,14 @@ def extract_platform_metrics(
 
 
 def format_hashtag_display(keyword: str) -> str:
-    """将原生关键词格式化为带单个前导 # 的展示 Hashtag（NFC 保真）。"""
+    """将原生关键词格式化为紧凑单前导 # 的展示 Hashtag（NFC 保真，去空白与连字符）。"""
     if not isinstance(keyword, str):
         return "#"
     text = unicodedata.normalize("NFC", keyword).strip()
     while text.startswith("#"):
         text = text[1:].strip()
-    return f"#{text}" if text else "#"
+    compact = _HASHTAG_COMPACT_STRIP_RE.sub("", text)
+    return f"#{compact}" if compact else "#"
 
 
 def split_multi_value(raw: object) -> list[str]:

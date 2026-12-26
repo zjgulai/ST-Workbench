@@ -864,6 +864,9 @@ class ImportResponse(BaseModel):
 class RefreshItemResponse(BaseModel):
     item: TopicRadarItemResponse
     run: CollectionRunResponse
+    previous_primary_volume: int | float | None = None
+    volume_delta: int | float | None = None
+    deduped: bool = False
 
 
 class SchedulerRunRequest(BaseModel):
@@ -939,6 +942,14 @@ class SeoKeywordParseRequest(BaseModel):
         return _validate_platforms(value)
 
 
+class SeoQuotaEstimate(BaseModel):
+    total_platform_pairs: int = 0
+    p0_platform_pairs: int = 0
+    existing_in_workspace_count: int = 0
+    remaining_daily_calls: int = 0
+    network_mode: str = "offline"
+
+
 class SeoKeywordParseResponse(BaseModel):
     candidates: list[SeoKeywordCandidate] = Field(default_factory=list)
     total_rows: int = 0
@@ -947,6 +958,7 @@ class SeoKeywordParseResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     detected_headers: list[str] = Field(default_factory=list)
     source_format: str = "text"
+    quota_estimate: SeoQuotaEstimate | None = None
 
 
 class SeoKeywordCommitCandidate(BaseModel):
@@ -970,7 +982,7 @@ class SeoKeywordCommitCandidate(BaseModel):
 class SeoKeywordCommitRequest(BaseModel):
     candidates: list[SeoKeywordCommitCandidate] = Field(min_length=1)
     platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
-    collect_mode: Literal["defer", "live_now"] = "defer"
+    collect_mode: Literal["defer", "live_p0_only", "live_now"] = "defer"
     top_n: int = Field(default=20, ge=1, le=200)
     auto_update_enabled: bool = True
     max_results: int = Field(default=8, ge=1, le=30)

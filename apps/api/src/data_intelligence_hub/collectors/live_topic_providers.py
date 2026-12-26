@@ -46,6 +46,7 @@ _TIKHUB_TIMEOUT_SECONDS = 30.0
 _TIKHUB_LIVE_HEADERS_USER_AGENT = "DataIntelligenceHub-TrendWorkbench/1.0"
 
 _HASHTAG_RE = re.compile(r"#([^\W_][\w]*)", re.UNICODE)
+_COMPACT_HASHTAG_STRIP_RE = re.compile(r"[\s\-\u2010-\u2015]+")
 _TOKEN_RE = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", re.UNICODE)
 _NUMBER_RE = re.compile(r"\d+(?:[\s\u00a0\u202f\u2009.,'’]\d+)*")
 
@@ -132,7 +133,7 @@ def _display_hashtag(raw: str) -> str:
     cleaned = _unicode_nfc(raw)
     while cleaned.startswith("#"):
         cleaned = cleaned[1:].strip()
-    compact = "".join(cleaned.split())
+    compact = _COMPACT_HASHTAG_STRIP_RE.sub("", cleaned)
     return f"#{compact}" if compact else ""
 
 
@@ -1377,7 +1378,9 @@ class _BaseLiveTopicProvider:
         settings = get_settings()
         keyword = _unicode_nfc(query.keyword)
         search_term = _strip_hash(keyword)
+        compact_stem = _display_hashtag(keyword).lstrip("#") or search_term
         seed_key = normalize_topic_key(keyword)
+        compact_seed_key = normalize_topic_key(compact_stem)
         sample_limit = _sample_limit(query)
         tikhub_key = (
             provider_api_key(PROVIDER_TIKHUB, settings) if self.allow_tikhub else ""
@@ -1399,7 +1402,7 @@ class _BaseLiveTopicProvider:
                 "everyinfra",
                 "/instagram/hashtag_search",
                 operation="instagram_hashtag_search",
-                body={"keyword": search_term},
+                body={"keyword": compact_stem},
                 platform="instagram",
                 estimated_cost_usd=_KNOWN_MONID_COSTS_USD[
                     ("everyinfra", "/instagram/hashtag_search")
@@ -1410,13 +1413,13 @@ class _BaseLiveTopicProvider:
                 engines_used.append("monid")
                 exact_post_count, related_monid = _parse_everyinfra_hashtag_output(
                     monid_result.output,
-                    seed_key=seed_key,
+                    seed_key=compact_seed_key,
                 )
 
         if tikhub_key:
             tikhub_result = await _tikhub_get(
                 "/api/v1/instagram/v2/general_search",
-                {"keyword": search_term},
+                {"keyword": compact_stem},
                 operation="instagram_search",
                 platform="instagram",
                 settings=settings,
@@ -1424,7 +1427,7 @@ class _BaseLiveTopicProvider:
             if tikhub_result.ok and tikhub_result.data is not None:
                 samples = _parse_instagram_items(
                     tikhub_result.data,
-                    seed_key=seed_key,
+                    seed_key=compact_seed_key,
                     limit=sample_limit,
                 )
                 tikhub_ok = bool(samples)
@@ -1442,7 +1445,7 @@ class _BaseLiveTopicProvider:
                 "/apify/instagram-hashtag-scraper",
                 operation="instagram_apify_hashtag_fallback",
                 body={
-                    "hashtags": [search_term],
+                    "hashtags": [compact_stem],
                     "resultsLimit": min(sample_limit, 10),
                 },
                 platform="instagram",
@@ -1452,7 +1455,7 @@ class _BaseLiveTopicProvider:
             if apify_result.ok:
                 samples = _parse_ig_apify_output(
                     apify_result.output,
-                    seed_key=seed_key,
+                    seed_key=compact_seed_key,
                     limit=min(sample_limit, 10),
                 )
                 if samples:
@@ -1505,13 +1508,13 @@ class _BaseLiveTopicProvider:
             for sample in samples:
                 for display in _dedupe_hashtags(
                     [tag for tag in sample.post["co_hashtags"]],
-                    exclude_key=seed_key,
+                    exclude_key=compact_seed_key,
                 ):
                     key = normalize_topic_key(display)
                     co_counts[key] += 1
                     co_display.setdefault(key, display)
             ordered_related: list[tuple[str, str]] = []
-            seen_related: set[str] = {seed_key}
+            seen_related: set[str] = {seed_key, compact_seed_key}
             for key, _count in co_counts.most_common():
                 if key in seen_related:
                     continue

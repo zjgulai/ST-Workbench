@@ -1,0 +1,488 @@
+"""Trend Workbench 采集用量遥测聚合服务。
+
+只读聚合 ``trend_provider_usage_ledger``，严格按 ``workspace_id`` 隔离，
+不新增迁移、不发起任何外部请求、不读取或返回任何密钥/令牌/环境变量值。
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from data_intelligence_hub.core.config import Settings, get_settings
+from data_intelligence_hub.models.topic_radar import TrendProviderUsageLedger
+from data_intelligence_hub.services.live_quota_ledger import (
+    PROVIDER_EXA,
+    PROVIDER_MONID,
+    PROVIDER_TIKHUB,
+)
+
+DEFAULT_WINDOW_DAYS = 7
+MIN_WINDOW_DAYS = 1
+MAX_WINDOW_DAYS = 30
+DEFAULT_EVENTS_LIMIT = 30
+MIN_EVENTS_LIMIT = 1
+MAX_EVENTS_LIMIT = 100
+
+SPARKLINE_BUCKETS = 12
+TIMELINE_SLOTS = 28
+HEATMAP_ROWS = 7
+HEATMAP_COLS = 24
+
+_WEEKDAY_LABELS: tuple[str, ...] = (
+    "周一",
+    "周二",
+    "周三",
+    "周四",
+    "周五",
+    "周六",
+    "周日",
+)
+
+_CACHED_OR_SKIPPED_ERROR_CODES: frozenset[str] = frozenset(
+    {"cached", "cache_hit", "skipped", "deduped", "quota_skipped"}
+)
+
+
+@dataclass(frozen=True)
+class _ChannelSpec:
+    channel_key: str
+    label: str
+    provider: str
+    platform: str
+    match_platforms: tuple[str | None, ...]
+
+
+_CHANNEL_SPECS: tuple[_ChannelSpec, ...] = (
+    _ChannelSpec(
+        channel_key="tikhub_instagram",
+        label="TikHub · Instagram",
+        provider=PROVIDER_TIKHUB,
+        platform="instagram",
+        match_platforms=("instagram",),
+    ),
+    _ChannelSpec(
+        channel_key="tikhub_tiktok",
+        label="TikHub · TikTok",
+        provider=PROVIDER_TIKHUB,
+        platform="tiktok",
+        match_platforms=("tiktok",),
+    ),
+    _ChannelSpec(
+        channel_key="tikhub_youtube",
+        label="TikHub · YouTube",
+        provider=PROVIDER_TIKHUB,
+        platform="youtube",
+        match_platforms=("youtube",),
+    ),
+    _ChannelSpec(
+        channel_key="monid_ig_calibrate",
+        label="Monid · IG 总量校准",
+        provider=PROVIDER_MONID,
+        platform="instagram",
+        match_platforms=("instagram",),
+    ),
+    _ChannelSpec(
+        channel_key="exa_community",
+        label="Exa · 母语社区拓词",
+        provider=PROVIDER_EXA,
+        platform="web",
+        match_platforms=("web", "exa", "", None),
+    ),
+)
+
+_PROVIDER_SPECS: tuple[tuple[str, str, str], ...] = (
+    (PROVIDER_TIKHUB, "TikHub", "--cat-1"),
+    (PROVIDER_MONID, "Monid", "--cat-2"),
+    (PROVIDER_EXA, "Exa", "--cat-3"),
+)
+
+_URL_USERINFO_RE = re.compile(r"://[^/@\s]+@")
+_URL_QUERY_OR_FRAGMENT_RE = re.compile(r"(https?://[^\s?#]+)[?#][^\s]*", re.IGNORECASE)
+_INLINE_QUERY_SECRET_RE = re.compile(r"\?[^\s#]*")
+_BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-~+/]+=*")
+_KV_SECRET_RE = re.compile(
+    r"(?i)\b(api[_-]?key|x-api-key|token|access[_-]?token|refresh[_-]?token|"
+    r"secret|password|authorization)\s*([:=])\s*[^\s,;\"']+"
+)
+_SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _to_utc(value: datetime | None, fallback: datetime) -> datetime:
+    if value is None:
+        return fallback
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def sanitize_error_code(raw: str | None) -> str | None:
+    """移除错误码中可能夹带的 URL 查询串、凭据键值或令牌片段。"""
+    if raw is None:
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    text = _URL_USERINFO_RE.sub("://[redacted]@", text)
+    text = _URL_QUERY_OR_FRAGMENT_RE.sub(r"\1", text)
+    text = _INLINE_QUERY_SECRET_RE.sub("", text)
+    text = _BEARER_RE.sub("Bearer [redacted]", text)
+    text = _KV_SECRET_RE.sub(r"\1\2[redacted]", text)
+    text = _SK_TOKEN_RE.sub("[redacted]", text)
+    text = _WHITESPACE_RE.sub(" ", text).strip()
+    if not text:
+        return None
+    return text[:100]
+
+
+def _normalize_platform(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().lower()
+    return cleaned or None
+
+
+def _is_cached_or_skipped(row: TrendProviderUsageLedger) -> bool:
+    if row.http_status == 304:
+        return True
+    err = (row.error_code or "").strip().lower()
+    if err in _CACHED_OR_SKIPPED_ERROR_CODES:
+        return True
+    op = (row.operation or "").strip().lower()
+    return "cache" in op or "skip" in op
+
+
+def _heatmap_level(calls: int, max_calls: int) -> int:
+    if calls <= 0 or max_calls <= 0:
+        return 0
+    ratio = calls / max_calls
+    if ratio <= 0.25:
+        return 1
+    if ratio <= 0.50:
+        return 2
+    if ratio <= 0.75:
+        return 3
+    return 4
+
+
+def _slot_status(calls: int, succeeded: int, failed: int) -> str:
+    if calls <= 0:
+        return "idle"
+    if failed <= 0:
+        return "healthy"
+    if failed >= calls or (succeeded / calls) < 0.5:
+        return "error"
+    return "warning"
+
+
+def _safe_cost(value: float | None) -> float:
+    return max(0.0, float(value or 0.0))
+
+
+def _build_hero_kpis(
+    window_rows: list[TrendProviderUsageLedger],
+    *,
+    now_utc: datetime,
+    settings: Settings,
+) -> dict[str, Any]:
+    today_date = now_utc.date()
+    today_rows = [row for row in window_rows if row.usage_date == today_date]
+
+    today_total_calls = len(today_rows)
+    succeeded_count = 0
+    failed_count = 0
+    cached_or_skipped_count = 0
+    today_cost = 0.0
+
+    for row in today_rows:
+        today_cost += _safe_cost(row.cost_usd)
+        if _is_cached_or_skipped(row):
+            cached_or_skipped_count += 1
+        elif row.succeeded:
+            succeeded_count += 1
+        else:
+            failed_count += 1
+
+    daily_call_cap = (
+        int(settings.tikhub_daily_call_limit)
+        + int(settings.exa_daily_call_limit)
+        + int(settings.monid_daily_call_limit)
+    )
+    daily_cost_cap_usd = round(float(settings.monid_daily_budget_usd), 4)
+    today_cost_usd = round(today_cost, 6)
+    avg_cost_usd = (
+        round(today_cost_usd / today_total_calls, 6) if today_total_calls > 0 else 0.0
+    )
+    quota_usage_pct = (
+        round((today_total_calls / daily_call_cap) * 100.0, 1)
+        if daily_call_cap > 0
+        else 0.0
+    )
+
+    current_hour = now_utc.replace(minute=0, second=0, microsecond=0)
+    sparkline_start = current_hour - timedelta(hours=SPARKLINE_BUCKETS - 1)
+    hourly_sparkline = [0] * SPARKLINE_BUCKETS
+    for row in window_rows:
+        ts = _to_utc(row.created_at, now_utc)
+        offset_hours = int((ts - sparkline_start).total_seconds() // 3600)
+        if 0 <= offset_hours < SPARKLINE_BUCKETS:
+            hourly_sparkline[offset_hours] += 1
+
+    return {
+        "today_total_calls": today_total_calls,
+        "succeeded_count": succeeded_count,
+        "failed_count": failed_count,
+        "cached_or_skipped_count": cached_or_skipped_count,
+        "quota_usage_pct": quota_usage_pct,
+        "daily_call_cap": daily_call_cap,
+        "today_cost_usd": today_cost_usd,
+        "daily_cost_cap_usd": daily_cost_cap_usd,
+        "avg_cost_usd": avg_cost_usd,
+        "hourly_sparkline": hourly_sparkline,
+    }
+
+
+def _build_usage_heatmap(
+    window_rows: list[TrendProviderUsageLedger],
+    *,
+    now_utc: datetime,
+) -> list[dict[str, Any]]:
+    calls_grid = [[0] * HEATMAP_COLS for _ in range(HEATMAP_ROWS)]
+    cost_grid = [[0.0] * HEATMAP_COLS for _ in range(HEATMAP_ROWS)]
+
+    for row in window_rows:
+        row_idx = row.usage_date.weekday()
+        col_idx = _to_utc(row.created_at, now_utc).hour
+        calls_grid[row_idx][col_idx] += 1
+        cost_grid[row_idx][col_idx] += _safe_cost(row.cost_usd)
+
+    max_calls = max(
+        (calls_grid[r][c] for r in range(HEATMAP_ROWS) for c in range(HEATMAP_COLS)),
+        default=0,
+    )
+    cells: list[dict[str, Any]] = []
+    for row_idx in range(HEATMAP_ROWS):
+        row_label = _WEEKDAY_LABELS[row_idx]
+        for col_idx in range(HEATMAP_COLS):
+            calls = calls_grid[row_idx][col_idx]
+            cells.append(
+                {
+                    "row_index": row_idx,
+                    "col_index": col_idx,
+                    "row_label": row_label,
+                    "col_label": f"{col_idx:02d}",
+                    "calls": calls,
+                    "cost_usd": round(cost_grid[row_idx][col_idx], 6),
+                    "level": _heatmap_level(calls, max_calls),
+                }
+            )
+    return cells
+
+
+def _build_channel_health_timeline(
+    window_rows: list[TrendProviderUsageLedger],
+    *,
+    window_days: int,
+    now_utc: datetime,
+) -> list[dict[str, Any]]:
+    window_start = now_utc - timedelta(days=window_days)
+    total_seconds = max(1.0, (now_utc - window_start).total_seconds())
+    slot_span = total_seconds / TIMELINE_SLOTS
+    label_fmt = "%m-%d" if slot_span >= 86400 else "%m-%d %H:00"
+    slot_labels = [
+        (window_start + timedelta(seconds=slot_span * idx)).strftime(label_fmt)
+        for idx in range(TIMELINE_SLOTS)
+    ]
+
+    channels: list[dict[str, Any]] = []
+    for spec in _CHANNEL_SPECS:
+        slot_calls = [0] * TIMELINE_SLOTS
+        slot_succeeded = [0] * TIMELINE_SLOTS
+        slot_failed = [0] * TIMELINE_SLOTS
+        slot_latencies: list[list[int]] = [[] for _ in range(TIMELINE_SLOTS)]
+
+        for row in window_rows:
+            if row.provider.strip().lower() != spec.provider:
+                continue
+            normalized_platform = _normalize_platform(row.platform)
+            if normalized_platform not in spec.match_platforms:
+                continue
+            ts = _to_utc(row.created_at, now_utc)
+            raw_idx = int((ts - window_start).total_seconds() // slot_span)
+            idx = max(0, min(TIMELINE_SLOTS - 1, raw_idx))
+            slot_calls[idx] += 1
+            if row.succeeded:
+                slot_succeeded[idx] += 1
+            else:
+                slot_failed[idx] += 1
+            if row.latency_ms is not None:
+                slot_latencies[idx].append(max(0, int(row.latency_ms)))
+
+        total_calls = sum(slot_calls)
+        total_succeeded = sum(slot_succeeded)
+        success_rate_pct = (
+            round((total_succeeded / total_calls) * 100.0, 1)
+            if total_calls > 0
+            else None
+        )
+        slots: list[dict[str, Any]] = []
+        for idx in range(TIMELINE_SLOTS):
+            lat_values = slot_latencies[idx]
+            avg_latency_ms = (
+                int(round(sum(lat_values) / len(lat_values)))
+                if lat_values
+                else None
+            )
+            slots.append(
+                {
+                    "slot_index": idx,
+                    "slot_label": slot_labels[idx],
+                    "status": _slot_status(
+                        slot_calls[idx], slot_succeeded[idx], slot_failed[idx]
+                    ),
+                    "calls": slot_calls[idx],
+                    "succeeded": slot_succeeded[idx],
+                    "failed": slot_failed[idx],
+                    "avg_latency_ms": avg_latency_ms,
+                }
+            )
+
+        channels.append(
+            {
+                "channel_key": spec.channel_key,
+                "label": spec.label,
+                "provider": spec.provider,
+                "platform": spec.platform,
+                "success_rate_pct": success_rate_pct,
+                "total_calls": total_calls,
+                "slots": slots,
+            }
+        )
+    return channels
+
+
+def _build_provider_distribution(
+    window_rows: list[TrendProviderUsageLedger],
+) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {key: 0 for key, _, _ in _PROVIDER_SPECS}
+    costs: dict[str, float] = {key: 0.0 for key, _, _ in _PROVIDER_SPECS}
+
+    for row in window_rows:
+        provider_key = row.provider.strip().lower()
+        if provider_key not in counts:
+            continue
+        counts[provider_key] += 1
+        costs[provider_key] += _safe_cost(row.cost_usd)
+
+    total_calls = sum(counts.values())
+    total_cost = sum(costs.values())
+    distribution: list[dict[str, Any]] = []
+    for provider_key, label, color_token in _PROVIDER_SPECS:
+        calls = counts[provider_key]
+        cost_usd = round(costs[provider_key], 6)
+        calls_pct = (
+            round((calls / total_calls) * 100.0, 1) if total_calls > 0 else 0.0
+        )
+        cost_pct = (
+            round((costs[provider_key] / total_cost) * 100.0, 1)
+            if total_cost > 0.0
+            else 0.0
+        )
+        distribution.append(
+            {
+                "provider": provider_key,
+                "label": label,
+                "calls": calls,
+                "calls_pct": calls_pct,
+                "cost_usd": cost_usd,
+                "cost_pct": cost_pct,
+                "color_token": color_token,
+            }
+        )
+    return distribution
+
+
+def _build_recent_events(
+    window_rows: list[TrendProviderUsageLedger],
+    *,
+    events_limit: int,
+    now_utc: datetime,
+) -> list[dict[str, Any]]:
+    ordered = sorted(
+        window_rows,
+        key=lambda row: (_to_utc(row.created_at, now_utc), str(row.id)),
+        reverse=True,
+    )
+    events: list[dict[str, Any]] = []
+    for row in ordered[:events_limit]:
+        events.append(
+            {
+                "id": str(row.id),
+                "created_at": _to_utc(row.created_at, now_utc).isoformat(),
+                "provider": row.provider,
+                "platform": _normalize_platform(row.platform),
+                "operation": sanitize_error_code(row.operation) or row.operation,
+                "succeeded": bool(row.succeeded),
+                "http_status": row.http_status,
+                "latency_ms": row.latency_ms,
+                "cost_usd": round(_safe_cost(row.cost_usd), 6),
+                "error_code": sanitize_error_code(row.error_code),
+            }
+        )
+    return events
+
+
+async def build_sources_telemetry(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    settings: Settings | None = None,
+    window_days: int = DEFAULT_WINDOW_DAYS,
+    events_limit: int = DEFAULT_EVENTS_LIMIT,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """按工作区汇总窗口期内的采集账本遥测指标。"""
+    resolved_settings = settings or get_settings()
+    resolved_window = max(MIN_WINDOW_DAYS, min(MAX_WINDOW_DAYS, int(window_days)))
+    resolved_limit = max(MIN_EVENTS_LIMIT, min(MAX_EVENTS_LIMIT, int(events_limit)))
+    now_utc = _to_utc(now, datetime.now(UTC))
+    today_date = now_utc.date()
+    window_start_date = today_date - timedelta(days=resolved_window - 1)
+
+    stmt = (
+        select(TrendProviderUsageLedger)
+        .where(
+            TrendProviderUsageLedger.workspace_id == workspace_id,
+            TrendProviderUsageLedger.usage_date >= window_start_date,
+            TrendProviderUsageLedger.usage_date <= today_date,
+        )
+        .order_by(
+            TrendProviderUsageLedger.created_at.desc(),
+            TrendProviderUsageLedger.id.desc(),
+        )
+    )
+    rows = list((await session.execute(stmt)).scalars().all())
+
+    return {
+        "workspace_id": str(workspace_id),
+        "window_days": resolved_window,
+        "generated_at": now_utc.isoformat(),
+        "hero_kpis": _build_hero_kpis(
+            rows, now_utc=now_utc, settings=resolved_settings
+        ),
+        "usage_heatmap": _build_usage_heatmap(rows, now_utc=now_utc),
+        "channel_health_timeline": _build_channel_health_timeline(
+            rows, window_days=resolved_window, now_utc=now_utc
+        ),
+        "provider_distribution": _build_provider_distribution(rows),
+        "recent_events": _build_recent_events(
+            rows, events_limit=resolved_limit, now_utc=now_utc
+        ),
+    }

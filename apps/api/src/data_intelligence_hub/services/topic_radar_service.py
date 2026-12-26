@@ -28,6 +28,7 @@ from data_intelligence_hub.core.config import get_settings
 from data_intelligence_hub.models.project import Project
 from data_intelligence_hub.models.raw_record import RawRecord
 from data_intelligence_hub.models.topic_radar import TopicRadarItem, TopicRadarProfile
+from data_intelligence_hub.models.trend_workbench import TrendContentBrief
 from data_intelligence_hub.models.workspace import Workspace
 from data_intelligence_hub.repositories.projects import get_project
 from data_intelligence_hub.repositories.raw_records import list_raw_records
@@ -485,6 +486,18 @@ class SubmissionOutcome:
 class RefreshOutcome:
     item: TopicRadarItem
     run: CollectionRunSummary
+    previous_primary_volume: int | None = None
+    volume_delta: int | None = None
+    deduped: bool = False
+
+
+def compute_volume_delta(
+    previous_volume: int | float | None,
+    current_volume: int | float | None,
+) -> int | float | None:
+    if previous_volume is None or current_volume is None:
+        return None
+    return current_volume - previous_volume
 
 
 @dataclass(frozen=True)
@@ -2472,6 +2485,7 @@ async def batch_classify_items(
     auto_update_enabled: bool | None = None,
     promote_to_monitored: bool = False,
     mc_action: str | None = None,
+    owner_name_set: bool = False,
     now: datetime | None = None,
 ) -> list[TopicRadarItem]:
     """批量治理：设置优先级/相关性/渠道/负责人并一键转入重点监测。"""
@@ -2489,6 +2503,7 @@ async def batch_classify_items(
         if marketing_channels is not None
         else None
     )
+    should_update_owner = owner_name_set or owner_name is not None
     clean_owner = (
         _normalize_optional_owner(owner_name) if owner_name is not None else None
     )
@@ -2525,7 +2540,7 @@ async def batch_classify_items(
             item.relevance_level = clean_relevance
         if clean_channels is not None:
             item.marketing_channels = list(clean_channels)
-        if clean_owner is not None:
+        if should_update_owner:
             item.owner_name = clean_owner
         if clean_tag_type:
             item.tag_type = clean_tag_type
@@ -2592,6 +2607,9 @@ async def refresh_item(
     project_id = await ensure_topic_radar_project(session, workspace, None)
     snapshot_version = max(0, int(item.collection_revision)) + 1
     old_heat = float(item.heat_score)
+    previous_primary_volume_raw: int | None = (
+        None if item.primary_volume is None else int(item.primary_volume)
+    )
     old_primary_volume = int(item.primary_volume or 0)
     keyword = (
         item.keyword
@@ -2675,7 +2693,23 @@ async def refresh_item(
         error_message=outcome.run.error_message,
         raw_record_ids=tuple(str(record.id) for record in raw_records),
     )
-    return RefreshOutcome(item=refreshed, run=summary)
+    current_primary_volume_raw: int | None = (
+        None if refreshed.primary_volume is None else int(refreshed.primary_volume)
+    )
+    volume_delta_raw = compute_volume_delta(
+        previous_primary_volume_raw,
+        current_primary_volume_raw,
+    )
+    volume_delta: int | None = (
+        int(volume_delta_raw) if volume_delta_raw is not None else None
+    )
+    return RefreshOutcome(
+        item=refreshed,
+        run=summary,
+        previous_primary_volume=previous_primary_volume_raw,
+        volume_delta=volume_delta,
+        deduped=False,
+    )
 
 
 async def run_due_auto_updates(
@@ -3471,11 +3505,8 @@ def _seo_tag_type(candidate: dict[str, Any]) -> tuple[str | None, str]:
 
 
 def _seo_display_hashtag(value: Any) -> str:
-    text = unicodedata.normalize("NFC", str(value or "")).strip()
-    while text.startswith("#"):
-        text = text[1:].strip()
-    compact = "".join(text.split())
-    return f"#{compact}" if compact else ""
+    formatted = format_hashtag_display(str(value or ""))
+    return "" if formatted == "#" else formatted
 
 
 def _seo_stat_caliber(platform: str, candidate: dict[str, Any]) -> str:
@@ -3563,16 +3594,42 @@ async def _upsert_deferred_seo_item(
     if not resolved_platforms:
         return 0, 0, 1, touched_ids
 
+    compact_keys: list[str] = [normalized_key]
+    for compact_source in (hashtag, format_hashtag_display(keyword)):
+        if not compact_source or compact_source == "#":
+            continue
+        try:
+            compact_key = normalize_topic_key(compact_source)
+        except ValueError:
+            continue
+        if compact_key not in compact_keys:
+            compact_keys.append(compact_key)
+
     for platform in resolved_platforms:
         result = await session.execute(
             select(TopicRadarItem).where(
                 TopicRadarItem.workspace_id == workspace.id,
                 TopicRadarItem.platform == platform,
                 TopicRadarItem.locale == locale,
-                TopicRadarItem.normalized_key == normalized_key,
+                TopicRadarItem.normalized_key.in_(compact_keys),
             )
         )
-        existing = result.scalar_one_or_none()
+        matched_rows = list(result.scalars().all())
+        if not matched_rows:
+            existing = None
+        elif len(matched_rows) == 1:
+            existing = matched_rows[0]
+        else:
+            existing = max(
+                matched_rows,
+                key=lambda row: (
+                    1 if _is_live_origin(row.data_origin) else 0,
+                    1 if int(row.primary_volume or 0) > 0 else 0,
+                    1 if len(row.sample_posts or []) > 0 else 0,
+                    int(row.primary_volume or 0),
+                    1 if row.normalized_key == normalized_key else 0,
+                ),
+            )
         stat_caliber = _seo_stat_caliber(platform, candidate)
         if existing is None:
             item = TopicRadarItem(
@@ -3689,11 +3746,15 @@ async def commit_seo_keywords(
 
     - ``defer``：零外部调用，仅落库为待观察候选，不自动排程，
       ``auto_update_enabled`` 仅保留调用兼容；
+    - ``live_p0_only``：全部候选落库，再仅对本次导入触及的 ``P0必须使用``
+      待查询词条跑实时采集（受 ``MAX_LIVE_SEO_BATCH`` 保护），其余保持 deferred；
     - ``live_now``：先落库，再仅对本次导入触及的前 ``MAX_LIVE_SEO_BATCH``
-      个待查询词条跑实网采集，其余候选保持 deferred 以保护每日配额。
+      个待查询词条跑实时采集，其余候选保持 deferred 以保护每日配额。
     """
-    if collect_mode not in {"defer", "live_now"}:
-        raise TopicRadarValidationError("collect_mode must be defer or live_now")
+    if collect_mode not in {"defer", "live_p0_only", "live_now"}:
+        raise TopicRadarValidationError(
+            "collect_mode must be defer, live_p0_only, or live_now"
+        )
     if not candidates:
         raise TopicRadarValidationError("candidates must not be empty")
     if not 1 <= top_n <= 200:
@@ -3733,7 +3794,7 @@ async def commit_seo_keywords(
 
     runs: list[CollectionRunSummary] = []
     live_batch_capped = False
-    if collect_mode == "live_now" and touched_ids:
+    if collect_mode in {"live_p0_only", "live_now"} and touched_ids:
         unique_touched = list(dict.fromkeys(touched_ids))
         touched_result = await session.execute(
             select(TopicRadarItem).where(
@@ -3749,6 +3810,10 @@ async def commit_seo_keywords(
             and by_id[item_id].status == "candidate"
             and by_id[item_id].last_collection_status == "deferred"
             and by_id[item_id].platform != "facebook"
+            and (
+                collect_mode != "live_p0_only"
+                or by_id[item_id].usage_priority == "P0必须使用"
+            )
         ]
         if len(eligible) > MAX_LIVE_SEO_BATCH:
             eligible = eligible[:MAX_LIVE_SEO_BATCH]
@@ -3777,3 +3842,265 @@ async def commit_seo_keywords(
         live_batch_capped=live_batch_capped,
         max_live_batch_limit=MAX_LIVE_SEO_BATCH,
     )
+
+
+def _is_live_origin(origin: str | None) -> bool:
+    return str(origin or "").startswith("live_")
+
+
+def _compaction_item_rank(item: TopicRadarItem) -> tuple[int, int, int, int]:
+    is_live = 1 if _is_live_origin(item.data_origin) else 0
+    volume = int(item.primary_volume or 0)
+    has_volume = 1 if volume > 0 else 0
+    has_samples = 1 if len(item.sample_posts or []) > 0 else 0
+    return (is_live, has_volume, has_samples, volume)
+
+
+def _merge_missing_seo_metadata(
+    survivor: TopicRadarItem,
+    source: TopicRadarItem,
+    *,
+    fallback_seed_phrase: str | None = None,
+) -> None:
+    if not (survivor.seo_seed_keyword or "").strip():
+        candidate_seed = (source.seo_seed_keyword or "").strip() or (
+            fallback_seed_phrase or ""
+        ).strip()
+        if candidate_seed:
+            survivor.seo_seed_keyword = candidate_seed[:300]
+    if not (survivor.product_line or "").strip() and (source.product_line or "").strip():
+        survivor.product_line = source.product_line
+    if not (survivor.sub_scenario or "").strip() and (source.sub_scenario or "").strip():
+        survivor.sub_scenario = source.sub_scenario
+    if not (survivor.english_ref or "").strip() and (source.english_ref or "").strip():
+        survivor.english_ref = source.english_ref
+    survivor_meaning = (survivor.meaning_zh or "").strip()
+    source_meaning = (source.meaning_zh or "").strip()
+    if (
+        (not survivor_meaning or survivor_meaning == "未标注")
+        and source_meaning
+        and source_meaning != "未标注"
+    ):
+        survivor.meaning_zh = source_meaning
+
+
+async def _repoint_briefs_from_duplicate(
+    session: AsyncSession,
+    *,
+    workspace_id: uuid.UUID,
+    duplicate_id: uuid.UUID,
+    survivor_id: uuid.UUID,
+) -> int:
+    result = await session.execute(
+        select(TrendContentBrief).where(
+            TrendContentBrief.workspace_id == workspace_id
+        )
+    )
+    duplicate_str = str(duplicate_id)
+    survivor_str = str(survivor_id)
+    updated_count = 0
+    for brief in result.scalars().all():
+        changed = False
+        if brief.primary_item_id == duplicate_id:
+            brief.primary_item_id = survivor_id
+            changed = True
+        raw_ids = list(brief.hashtag_ids or [])
+        if duplicate_str in raw_ids:
+            new_ids: list[str] = []
+            for entry in raw_ids:
+                mapped = survivor_str if entry == duplicate_str else entry
+                if mapped not in new_ids:
+                    new_ids.append(mapped)
+            brief.hashtag_ids = new_ids
+            changed = True
+        if changed:
+            session.add(brief)
+            updated_count += 1
+    return updated_count
+
+
+async def compact_spaced_topic_items(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | None = None,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """幂等清洗含空格/连字符的 TopicRadarItem.keyword 与 normalized_key。
+
+    - 保留原始短语到 ``seo_seed_keyword``（若原先为空）；
+    - 无冲突则原地压缩，不丢声量/样本/来源/状态；
+    - 存在冲突时按 ``(is_live, primary_volume > 0, len(sample_posts) > 0, primary_volume)``
+      保留高价值行并补齐缺失 SEO 元数据；仅删除零声量非实网重复行（删除前先重绑
+      ``TrendContentBrief`` 引用）；若双方均为 ``live_*`` 或低秩行含非零数据则跳过并记录。
+    """
+    stmt = select(TopicRadarItem).order_by(
+        TopicRadarItem.created_at.asc(), TopicRadarItem.id.asc()
+    )
+    if workspace_id is not None:
+        stmt = stmt.where(TopicRadarItem.workspace_id == workspace_id)
+    all_rows = list((await session.execute(stmt)).scalars().all())
+
+    by_key: dict[tuple[uuid.UUID, str, str, str], TopicRadarItem] = {
+        (row.workspace_id, row.platform, row.locale, row.normalized_key): row
+        for row in all_rows
+    }
+    deleted_ids: set[uuid.UUID] = set()
+    compacted = 0
+    merged = 0
+    skipped = 0
+    skipped_conflicts: list[dict[str, Any]] = []
+    report_items: list[dict[str, Any]] = []
+
+    for item in all_rows:
+        if item.id in deleted_ids:
+            continue
+        raw_stripped = unicodedata.normalize("NFC", item.keyword or "").strip()
+        while raw_stripped.startswith("#"):
+            raw_stripped = raw_stripped[1:].strip()
+        compact_kw = format_hashtag_display(item.keyword).lstrip("#")
+        if raw_stripped == compact_kw:
+            continue
+        if not compact_kw:
+            skipped += 1
+            entry = {
+                "id": str(item.id),
+                "action": "skipped",
+                "reason": "empty_compact_keyword",
+                "old_keyword": item.keyword,
+                "new_keyword": None,
+                "platform": item.platform,
+                "locale": item.locale,
+            }
+            skipped_conflicts.append(entry)
+            report_items.append(entry)
+            continue
+
+        compact_key = normalize_topic_key(compact_kw)
+        old_tuple = (item.workspace_id, item.platform, item.locale, item.normalized_key)
+        target_tuple = (item.workspace_id, item.platform, item.locale, compact_key)
+        conflict = by_key.get(target_tuple)
+        if conflict is not None and (
+            conflict.id == item.id or conflict.id in deleted_ids
+        ):
+            conflict = None
+
+        if conflict is None:
+            if not dry_run:
+                if not (item.seo_seed_keyword or "").strip():
+                    item.seo_seed_keyword = raw_stripped[:300]
+                item.keyword = compact_kw
+                item.normalized_key = compact_key
+                session.add(item)
+                await session.flush()
+            if by_key.get(old_tuple) is item:
+                by_key.pop(old_tuple, None)
+            by_key[target_tuple] = item
+            compacted += 1
+            report_items.append(
+                {
+                    "id": str(item.id),
+                    "action": "compacted",
+                    "old_keyword": raw_stripped,
+                    "new_keyword": compact_kw,
+                    "platform": item.platform,
+                    "locale": item.locale,
+                }
+            )
+            continue
+
+        # 存在目标键冲突：严禁丢弃任何 live_* 或非零声量/样本数据。
+        if _is_live_origin(item.data_origin) and _is_live_origin(conflict.data_origin):
+            skipped += 1
+            conflict_entry = {
+                "id": str(item.id),
+                "conflict_id": str(conflict.id),
+                "action": "skipped",
+                "reason": "both_live_conflict",
+                "old_keyword": raw_stripped,
+                "new_keyword": compact_kw,
+                "platform": item.platform,
+                "locale": item.locale,
+            }
+            skipped_conflicts.append(conflict_entry)
+            report_items.append(conflict_entry)
+            continue
+
+        item_rank = _compaction_item_rank(item)
+        conflict_rank = _compaction_item_rank(conflict)
+        if item_rank > conflict_rank:
+            survivor, duplicate = item, conflict
+        else:
+            survivor, duplicate = conflict, item
+
+        duplicate_is_zero_non_live = (
+            not _is_live_origin(duplicate.data_origin)
+            and int(duplicate.primary_volume or 0) == 0
+            and len(duplicate.sample_posts or []) == 0
+        )
+        if not duplicate_is_zero_non_live:
+            skipped += 1
+            conflict_entry = {
+                "id": str(item.id),
+                "conflict_id": str(conflict.id),
+                "action": "skipped",
+                "reason": "non_zero_duplicate_conflict",
+                "old_keyword": raw_stripped,
+                "new_keyword": compact_kw,
+                "platform": item.platform,
+                "locale": item.locale,
+            }
+            skipped_conflicts.append(conflict_entry)
+            report_items.append(conflict_entry)
+            continue
+
+        if not dry_run:
+            _merge_missing_seo_metadata(
+                survivor,
+                duplicate,
+                fallback_seed_phrase=raw_stripped,
+            )
+            await _repoint_briefs_from_duplicate(
+                session,
+                workspace_id=duplicate.workspace_id,
+                duplicate_id=duplicate.id,
+                survivor_id=survivor.id,
+            )
+            await session.delete(duplicate)
+            await session.flush()
+            if survivor.id == item.id:
+                if not (survivor.seo_seed_keyword or "").strip():
+                    survivor.seo_seed_keyword = raw_stripped[:300]
+                survivor.keyword = compact_kw
+                survivor.normalized_key = compact_key
+            session.add(survivor)
+            await session.flush()
+
+        deleted_ids.add(duplicate.id)
+        if by_key.get(old_tuple) is item:
+            by_key.pop(old_tuple, None)
+        by_key[target_tuple] = survivor
+        merged += 1
+        report_items.append(
+            {
+                "id": str(item.id),
+                "survivor_id": str(survivor.id),
+                "deleted_id": str(duplicate.id),
+                "action": "merged",
+                "old_keyword": raw_stripped,
+                "new_keyword": compact_kw,
+                "platform": item.platform,
+                "locale": item.locale,
+            }
+        )
+
+    if not dry_run and (compacted > 0 or merged > 0):
+        await session.commit()
+
+    return {
+        "scanned": len(all_rows),
+        "compacted": compacted,
+        "merged": merged,
+        "skipped": skipped,
+        "skipped_conflicts": skipped_conflicts,
+        "items": report_items,
+    }

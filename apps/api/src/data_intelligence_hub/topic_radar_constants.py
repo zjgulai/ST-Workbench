@@ -236,7 +236,7 @@ def derive_compact_hashtag(phrase: str) -> str:
     normalized = unicodedata.normalize("NFC", phrase).strip().lstrip("#")
     # Remove whitespace, hyphens, and punctuation while preserving international letters/diacritics.
     compact = re.sub(
-        r"[\s\-.,!?;:'\"()\[\]{}<>/\\|@#$%^&*+=~`_·・，。、！？；：（）【】《》]+",
+        r"[\s\-\u2010-\u2015.,!?;:'\"()\[\]{}<>/\\|@#$%^&*+=~`_·・，。、！？；：（）【】《》]+",
         "",
         normalized,
     )
