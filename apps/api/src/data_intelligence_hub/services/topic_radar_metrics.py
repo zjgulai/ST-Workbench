@@ -164,15 +164,51 @@ def extract_platform_metrics(
     )
 
 
+def _pascal_token(token: str) -> str:
+    """将单个词元转为首字母大写，保留内部大写缩写与德语 ß。"""
+    first = token[0]
+    head = first if first == "ß" else first.upper()
+    return head + token[1:]
+
+
 def format_hashtag_display(keyword: str) -> str:
-    """将原生关键词格式化为紧凑单前导 # 的展示 Hashtag（NFC 保真，去空白与连字符）。"""
+    """将原生关键词格式化为紧凑单前导 # 的展示 Hashtag（多词 PascalCase，保留变音符与 ß）。"""
     if not isinstance(keyword, str):
         return "#"
     text = unicodedata.normalize("NFC", keyword).strip()
     while text.startswith("#"):
         text = text[1:].strip()
-    compact = _HASHTAG_COMPACT_STRIP_RE.sub("", text)
-    return f"#{compact}" if compact else "#"
+    tokens = [token for token in _HASHTAG_COMPACT_STRIP_RE.split(text) if token]
+    if not tokens:
+        return "#"
+    if len(tokens) == 1:
+        return f"#{tokens[0]}"
+    return f"#{''.join(_pascal_token(token) for token in tokens)}"
+
+
+def resolve_item_hashtag_display(
+    keyword: str,
+    seo_seed_keyword: str | None = None,
+    seed_keyword: str | None = None,
+) -> str:
+    """为话题条目解析 PascalCase 展示 Hashtag；若存量词干全小写，优先从带分隔符种子还原。"""
+    base = format_hashtag_display(keyword)
+    stem = base.lstrip("#")
+    if stem and stem == stem.lower():
+        stem_lower = stem.lower()
+        for seed in (seo_seed_keyword, seed_keyword):
+            if not isinstance(seed, str):
+                continue
+            cleaned_seed = unicodedata.normalize("NFC", seed).strip()
+            while cleaned_seed.startswith("#"):
+                cleaned_seed = cleaned_seed[1:].strip()
+            if not cleaned_seed or not _HASHTAG_COMPACT_STRIP_RE.search(cleaned_seed):
+                continue
+            candidate = format_hashtag_display(cleaned_seed)
+            candidate_stem = candidate.lstrip("#")
+            if candidate_stem and candidate_stem.lower() == stem_lower:
+                return candidate
+    return base
 
 
 def split_multi_value(raw: object) -> list[str]:

@@ -316,6 +316,7 @@ export const FRESHNESS_FILTER_OPTIONS: readonly { value: string; label: string }
   ];
 
 export const SORT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "default", label: "真实性与优先级推荐" },
   { value: "priority_desc", label: "优先级 P0 到 P3" },
   { value: "heat_desc", label: "热度从高到低" },
   { value: "primary_desc", label: "话题量从高到低" },
@@ -332,13 +333,24 @@ export function normalizeNfc(value: string): string {
   return value.normalize(UNICODE_NORMALIZATION_FORM).trim();
 }
 
+function pascalCaseToken(token: string): string {
+  const chars = Array.from(token);
+  if (chars.length === 0) return "";
+  const first = chars[0]!;
+  const upperFirst = first === "ß" ? "ß" : first.toLocaleUpperCase();
+  return upperFirst + chars.slice(1).join("");
+}
+
 export function formatHashtag(value: string | null | undefined): string {
   if (typeof value !== "string") return "#";
-  const cleaned = normalizeNfc(value)
+  const stripped = normalizeNfc(value)
     .replace(/^(?:#+\s*)+/, "")
-    .trim()
-    .replace(/[\s\-\u2010-\u2015]+/g, "");
-  return cleaned.length > 0 ? `#${cleaned}` : "#";
+    .trim();
+  if (stripped.length === 0) return "#";
+  const tokens = stripped.split(/[\s\-\u2010-\u2015]+/).filter(Boolean);
+  if (tokens.length === 0) return "#";
+  if (tokens.length === 1) return `#${tokens[0]}`;
+  return `#${tokens.map(pascalCaseToken).join("")}`;
 }
 
 export function parseHashtagInput(raw: string): string[] {

@@ -1326,3 +1326,96 @@ async def test_refresh_updates_heat_trend_and_previous_volume(
     assert any(
         item["id"] == target["id"] for item in trend_filtered.json()["items"]
     )
+
+
+@pytest.mark.asyncio
+async def test_items_export_and_scheduler_v41_query_params(
+    client: AsyncClient,
+) -> None:
+    submit = await client.post(
+        "/api/topic-radar/keywords/batch",
+        json={
+            "keywords": ["nursing bra", "mouche bébé"],
+            "platforms": ["IG"],
+            "country_code": "FR",
+            "category_line": "mother_baby",
+            "top_n": 20,
+            "auto_update_enabled": True,
+        },
+    )
+    assert submit.status_code == 201, submit.text
+
+    listed = await client.get(
+        "/api/topic-radar/items",
+        params={
+            "platform": "IG",
+            "locale": "fr-FR",
+            "sort_by": "primary_volume",
+            "sort_dir": "desc",
+        },
+    )
+    assert listed.status_code == 200, listed.text
+    items = listed.json()["items"]
+    assert len(items) >= 2
+    volumes = [item["primary_volume"] for item in items]
+    assert volumes == sorted(volumes, reverse=True)
+    # PascalCase hashtag_display
+    displays = {item["hashtag_display"] for item in items}
+    assert "#NursingBra" in displays or "#MoucheBébé" in displays
+
+    # Reject one item -> hidden by default in /items & /items/export unless include_rejected=true
+    rejected_id = items[0]["id"]
+    patch_resp = await client.patch(
+        f"/api/topic-radar/items/{rejected_id}",
+        json={"usage_priority": "不建议使用"},
+    )
+    assert patch_resp.status_code == 200, patch_resp.text
+
+    default_resp = await client.get(
+        "/api/topic-radar/items",
+        params={"platform": "IG", "locale": "fr-FR", "limit": 100},
+    )
+    assert default_resp.status_code == 200
+    assert all(item["id"] != rejected_id for item in default_resp.json()["items"])
+
+    export_default = await client.get(
+        "/api/topic-radar/items/export",
+        params={"format": "json", "platform": "IG", "locale": "fr-FR"},
+    )
+    assert export_default.status_code == 200
+    export_data = export_default.json()
+    assert all(row["id"] != rejected_id for row in export_data["items"])
+    assert export_data["filters"]["exclude_rejected"] is True
+
+    export_included = await client.get(
+        "/api/topic-radar/items/export",
+        params={
+            "format": "json",
+            "platform": "IG",
+            "locale": "fr-FR",
+            "include_rejected": "true",
+        },
+    )
+    assert export_included.status_code == 200
+    assert any(row["id"] == rejected_id for row in export_included.json()["items"])
+
+    # Invalid sort_by / sort_dir returns 400
+    bad_sort = await client.get(
+        "/api/topic-radar/items",
+        params={"sort_by": "invalid_col"},
+    )
+    assert bad_sort.status_code == 400
+
+    # Scheduler query param max_items takes precedence over body max_items
+    future = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    sched = await client.post(
+        "/api/topic-radar/scheduler/run?max_items=1",
+        json={"now": future, "limit": 50, "max_items": 5},
+    )
+    assert sched.status_code == 200, sched.text
+    sched_body = sched.json()
+    assert sched_body["processed"] == 1
+    assert sched_body["refreshed_count"] == 1
+    assert sched_body["failed_count"] == 0
+    assert sched_body["remaining_due_count"] >= 1
+    assert sched_body["network_mode"] in {"offline", "restricted"}

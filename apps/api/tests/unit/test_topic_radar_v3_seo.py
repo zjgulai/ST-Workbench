@@ -260,7 +260,7 @@ def test_parse_seo_keywords_tsv_paste() -> None:
     result = parse_seo_keywords(raw_text=_SIMPLE_TSV)
     assert result["parsed_count"] == 1
     candidate = result["candidates"][0]
-    assert candidate["hashtag"] == "#wearablebreastpump"
+    assert candidate["hashtag"] == "#WearableBreastPump"
     assert candidate["product_line"] == "吸奶器(P0)"
     assert candidate["country_code"] == "UK"
     assert candidate["locale"] == "en-GB"
@@ -290,7 +290,7 @@ def test_parse_seo_keywords_countries_product_lines_slash_and_diacritics() -> No
         ("PL", "pl-PL"),
     }
     de = by_key[("DE", "Brustpumpe äöüß")]
-    assert de["hashtag"] == "#Brustpumpeäöüß"
+    assert de["hashtag"] == "#BrustpumpeÄöüß"
     assert de["product_line"] == "喂养(P0)"
     assert de["sub_category"] == "奶瓶清洗机"
     assert de["applicable_categories"] == ["奶瓶清洗机"]
@@ -307,14 +307,14 @@ def test_parse_seo_keywords_countries_product_lines_slash_and_diacritics() -> No
     assert es["product_line"] == "家纺与出行(P1)"
     assert es["sub_category"] == "婴儿推车"
     pl = by_key[("PL", "Nosidło dla dzieci")]
-    assert pl["hashtag"] == "#Nosidłodladzieci"
+    assert pl["hashtag"] == "#NosidłoDlaDzieci"
     assert pl["product_line"] == "家纺与出行(P1)"
     assert pl["sub_category"] == "婴儿背带"
     assert unicodedata.is_normalized("NFC", pl["keyword"])
     portable = by_key[("UK", "portable")]
     wearable = by_key[("UK", "wearable breast pump")]
     assert portable["hashtag"] == "#portable"
-    assert wearable["hashtag"] == "#wearablebreastpump"
+    assert wearable["hashtag"] == "#WearableBreastPump"
     assert portable["product_line"] == "吸奶器(P0)"
     assert wearable["product_line"] == "吸奶器(P0)"
     assert portable["english_ref"] == "Portable Wearable Breast Pump"
@@ -385,7 +385,7 @@ async def test_parse_route_auth_json_xlsx_and_multipart(
     body = response.json()
     assert body["parsed_count"] == 1
     assert body["warnings"] == []
-    assert body["candidates"][0]["hashtag"] == "#wearablebreastpump"
+    assert body["candidates"][0]["hashtag"] == "#WearableBreastPump"
     SeoKeywordParseResponse.model_validate(body)
     xlsx = _xlsx_bytes(
         [

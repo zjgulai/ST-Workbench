@@ -504,6 +504,9 @@ function resolveXlsxCellValue(attrs, body, sharedStrings) {
   return textParts.join("");
 }
 
+const OFFLINE_CARTESIAN_PSEUDO_WORD_RE =
+  /heavypram|rutschtbeim|réchauffagetroplent|MilchstauundSchmerzen|kaltesFläschchennachts|esterilizartodoslosdías|ansiadurantelananna|WhiteNoiseMachineNewParents|Przyszłemamy|kręgosłup/i;
+
 function assertXlsxCompactHashtags(buf) {
   const sharedStrings = parseSharedStrings(buf);
   const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
@@ -743,6 +746,95 @@ function assertXlsxColumnsAndValidations(buf, expectedColumns, expectedDvColumns
   };
 }
 
+function assertXlsxTop15AuthenticMotherBaby(
+  buf,
+  { liveHashtagsLowerSet = new Set(), networkMode = "" } = {},
+) {
+  const sharedStrings = parseSharedStrings(buf);
+  const sheet = extractZipEntry(buf, "xl/worksheets/sheet1.xml").data.toString("utf8");
+  const rowMap = new Map();
+  const cellRe = /<c\b([^>]*\br="([AL])(\d+)"[^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  for (const match of sheet.matchAll(cellRe)) {
+    const attrs = match[1];
+    const col = match[2];
+    const rowNum = Number(match[3]);
+    if (rowNum < 2 || rowNum > 16) continue;
+    const body = match[4] || "";
+    const value = resolveXlsxCellValue(attrs, body, sharedStrings).trim();
+    const entry = rowMap.get(rowNum) || { rowNum, hashtag: "", priority: "" };
+    if (col === "A") entry.hashtag = value;
+    if (col === "L") entry.priority = value;
+    rowMap.set(rowNum, entry);
+  }
+
+  const missingRows = [];
+  const invalidHashtags = [];
+  const rejectedRows = [];
+  const nonLiveRows = [];
+  const top15Tags = [];
+  let liveTopRows = 0;
+
+  for (let rowNum = 2; rowNum <= 16; rowNum += 1) {
+    const row = rowMap.get(rowNum);
+    if (!row || !row.hashtag) {
+      missingRows.push(`row ${rowNum}`);
+      continue;
+    }
+    const tag = row.hashtag.normalize("NFC");
+    const priority = row.priority.normalize("NFC");
+    top15Tags.push(tag);
+
+    if (
+      !tag.startsWith("#") ||
+      tag.length < 2 ||
+      tag.length > 28 ||
+      /\s/.test(tag) ||
+      OFFLINE_CARTESIAN_PSEUDO_WORD_RE.test(tag)
+    ) {
+      invalidHashtags.push(`A${rowNum}=${JSON.stringify(tag)} (len=${tag.length})`);
+    }
+    if (priority === "不建议使用") {
+      rejectedRows.push(`L${rowNum}=${JSON.stringify(priority)} (${tag})`);
+    }
+    const lowerTag = tag.toLowerCase();
+    const isLive =
+      liveHashtagsLowerSet instanceof Set && liveHashtagsLowerSet.has(lowerTag);
+    if (isLive) {
+      liveTopRows += 1;
+    } else if (networkMode === "restricted") {
+      nonLiveRows.push(`A${rowNum}=${JSON.stringify(tag)}`);
+    }
+  }
+
+  assert(
+    missingRows.length === 0,
+    `exported xlsx must contain at least 15 data rows (rows 2..16), missing: ${missingRows.join(", ")}`,
+  );
+  assert(
+    invalidHashtags.length === 0,
+    `exported xlsx top 15 rows contain invalid or offline pseudo-word hashtags: ${invalidHashtags.slice(0, 5).join("; ")}`,
+  );
+  assert(
+    rejectedRows.length === 0,
+    `exported xlsx top 15 rows contain rejected priority (不建议使用): ${rejectedRows.slice(0, 5).join("; ")}`,
+  );
+  if (networkMode === "restricted") {
+    assert(
+      liveHashtagsLowerSet instanceof Set && liveHashtagsLowerSet.size > 0,
+      "restricted mode requires live_* hashtags reference set before validating top 15 export rows",
+    );
+    assert(
+      nonLiveRows.length === 0,
+      `restricted mode requires ALL top 15 exported rows to come from live_* items, non-live rows: ${nonLiveRows.slice(0, 5).join("; ")}`,
+    );
+  }
+  return {
+    inspectedTopRows: top15Tags.length,
+    liveTopRows,
+    sampleTop3: top15Tags.slice(0, 3),
+  };
+}
+
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
     process.stderr.write(
@@ -843,17 +935,25 @@ async function main() {
     });
   }
 
-  await check("GET /api/health -> schema_head === 202612240076", async () => {
+  await check("GET /api/health -> status=ok + database=connected + schema_head=202612240076", async () => {
     const res = await fetch(`${BASE_URL}/api/health`, { headers: { Cookie: cookieHeader } });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();
+    assert(
+      data.status === "ok",
+      `expected status=ok, got ${JSON.stringify(data.status)}`,
+    );
+    assert(
+      data.database === "connected",
+      `expected database=connected, got ${JSON.stringify(data.database)}`,
+    );
     const schema = data.schema_head ?? data.schema ?? "";
     observedSchemaHead = schema;
     assert(
       schema === EXPECTED_SCHEMA_HEAD,
       `expected schema_head=${EXPECTED_SCHEMA_HEAD}, got ${schema}`,
     );
-    return `schema_head=${schema}`;
+    return `status=${data.status}, database=${data.database}, schema_head=${schema}`;
   });
 
   await check("GET /api/topic-radar/meta -> 5 大品线 + 15 细分品类", async () => {
@@ -862,6 +962,10 @@ async function main() {
     });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const meta = await res.json();
+    const effectiveMode = String(meta.effective_network_mode || meta.network_mode || "");
+    if (effectiveMode) {
+      observedNetworkMode = effectiveMode;
+    }
     const productLines = Array.isArray(meta.product_lines) ? meta.product_lines : [];
     const lineValues = productLines.map((entry) => String(entry?.value || ""));
     assert(
@@ -1105,7 +1209,38 @@ async function main() {
     return `parsed_count=${data.parsed_count}, compact_hashtags=${candidates.length}/${candidates.length}, quota_estimate(pairs=${qe.total_platform_pairs}, p0=${qe.p0_platform_pairs}, existing=${qe.existing_in_workspace_count}, remaining=${qe.remaining_daily_calls}, mode=${qe.network_mode}), warnings=${(data.warnings || []).length}, quota_delta=0 calls/$0`;
   });
 
-  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation + 紧凑 Hashtag 零空格", async () => {
+  const collectLiveHashtagsLowerSet = async () => {
+    const res = await fetch(`${BASE_URL}/api/topic-radar/items?limit=500`, {
+      headers: { Cookie: cookieHeader },
+    });
+    assert(res.status === 200, `topic-radar/items expected 200, got ${res.status}`);
+    const data = await res.json();
+    const items = Array.isArray(data) ? data : data.items || [];
+    const liveSet = new Set();
+    for (const item of items) {
+      const origin = String(item?.data_origin || "");
+      if (!origin.startsWith("live_")) continue;
+      if (typeof item.hashtag_display === "string" && item.hashtag_display.trim()) {
+        liveSet.add(item.hashtag_display.trim().normalize("NFC").toLowerCase());
+      }
+      if (typeof item.keyword === "string" && item.keyword.trim()) {
+        const compactKey = `#${item.keyword.trim().replace(/^#+/, "")}`;
+        liveSet.add(compactKey.normalize("NFC").toLowerCase());
+      }
+    }
+    return liveSet;
+  };
+
+  let cachedLiveHashtagsLowerSet = null;
+  const getLiveHashtagsLowerSet = async () => {
+    if (!cachedLiveHashtagsLowerSet) {
+      cachedLiveHashtagsLowerSet = await collectLiveHashtagsLowerSet();
+    }
+    return cachedLiveHashtagsLowerSet;
+  };
+
+  await check("GET /api/topic-radar/items/export?format=xlsx -> 15 cols + 7 条标准 DataValidation + 紧凑 Hashtag 零空格 + Top15 真实母婴词校验", async () => {
+    const liveHashtagsLowerSet = await getLiveHashtagsLowerSet();
     const res = await fetch(`${BASE_URL}/api/topic-radar/items/export?format=xlsx`, {
       headers: { Cookie: cookieHeader },
     });
@@ -1116,10 +1251,15 @@ async function main() {
       EXPECTED_XLSX_COLUMNS,
       EXPECTED_DATA_VALIDATION_COLUMNS,
     );
-    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows`;
+    const top15 = assertXlsxTop15AuthenticMotherBaby(buf, {
+      liveHashtagsLowerSet,
+      networkMode: observedNetworkMode,
+    });
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows, top15=${top15.inspectedTopRows}/15 (live=${top15.liveTopRows}/15, mode=${observedNetworkMode || "unknown"}, top3=${top15.sampleTop3.join(",")})`;
   });
 
-  await check("GET /api/topic-radar/items/export?format=xlsx&include_seo_cols=true -> 19 cols + 7 条 DataValidation + 紧凑 Hashtag 零空格", async () => {
+  await check("GET /api/topic-radar/items/export?format=xlsx&include_seo_cols=true -> 19 cols + 7 条 DataValidation + 紧凑 Hashtag 零空格 + Top15 真实母婴词校验", async () => {
+    const liveHashtagsLowerSet = await getLiveHashtagsLowerSet();
     const res = await fetch(
       `${BASE_URL}/api/topic-radar/items/export?format=xlsx&include_seo_cols=true`,
       { headers: { Cookie: cookieHeader } },
@@ -1131,7 +1271,11 @@ async function main() {
       EXPECTED_XLSX_COLUMNS_19,
       EXPECTED_DATA_VALIDATION_COLUMNS,
     );
-    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows`;
+    const top15 = assertXlsxTop15AuthenticMotherBaby(buf, {
+      liveHashtagsLowerSet,
+      networkMode: observedNetworkMode,
+    });
+    return `PK ok, ${summary.columnCount} cols, ${summary.dvCount} DataValidation (${summary.columns.join("/")}), compact_hashtags=${summary.inspectedRows} rows, top15=${top15.inspectedTopRows}/15 (live=${top15.liveTopRows}/15, mode=${observedNetworkMode || "unknown"}, top3=${top15.sampleTop3.join(",")})`;
   });
 
   await check("GET /api/trend-workbench/voc/summary -> 423 records / g7 BLOCKED / 12 FC", async () => {

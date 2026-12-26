@@ -5,16 +5,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Icon,
   LogOut,
   Menu,
   Moon,
   RefreshCw,
   Rows3,
+  Search,
   Sun,
   Telescope,
   User,
   X,
-} from "lucide-react";
+} from "@/components/ui/icon";
 import { fetchAuthSession, logout } from "@/lib/api/auth";
 import { getErrorMessage } from "@/lib/api-client";
 import {
@@ -31,25 +33,40 @@ import {
   type SegmentedTabItem,
 } from "@/components/ui/SpringSegmentedTabs";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
 import { BoundaryStatusBadge } from "@/components/shell/boundary-status-badge";
 import { WorkspaceSwitcher } from "@/components/shell/workspace-switcher";
 import { cn } from "@/lib/utils";
 
 export type TopBarProps = Readonly<{
   pathname: string;
+  onOpenPalette?: () => void;
+  onGlobalRefresh?: () => Promise<void>;
+  refreshing?: boolean;
+  lastRefreshedAt?: string | null;
 }>;
 
-export function TopBar({ pathname }: TopBarProps) {
+export function TopBar({
+  pathname,
+  onOpenPalette,
+  onGlobalRefresh,
+  refreshing: externalRefreshing,
+  lastRefreshedAt: externalLastRefreshedAt,
+}: TopBarProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { theme, density, toggleTheme, toggleDensity } = useThemeDensity();
 
   const [logoutError, setLogoutError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [localRefreshing, setLocalRefreshing] = useState(false);
+  const [localLastRefreshedAt, setLocalLastRefreshedAt] = useState<
+    string | null
+  >(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const spinTimerRef = useRef<number | null>(null);
   const mobileCloseRef = useRef<HTMLButtonElement | null>(null);
+
+  const refreshing = externalRefreshing ?? localRefreshing;
+  const lastRefreshedAt = externalLastRefreshedAt ?? localLastRefreshedAt;
 
   useFocusMemory(mobileOpen);
 
@@ -91,19 +108,29 @@ export function TopBar({ pathname }: TopBarProps) {
   }, [logoutMutation]);
 
   const handleGlobalRefresh = useCallback(async () => {
-    setRefreshing(true);
+    if (onGlobalRefresh) {
+      await onGlobalRefresh();
+      return;
+    }
+    setLocalRefreshing(true);
     if (spinTimerRef.current !== null) {
       window.clearTimeout(spinTimerRef.current);
     }
     try {
       await queryClient.invalidateQueries();
+      await queryClient.refetchQueries({ type: "active" });
+      const now = new Date();
+      const pad = (part: number): string => String(part).padStart(2, "0");
+      setLocalLastRefreshedAt(
+        `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+      );
     } finally {
       spinTimerRef.current = window.setTimeout(() => {
-        setRefreshing(false);
+        setLocalRefreshing(false);
         spinTimerRef.current = null;
       }, 540);
     }
-  }, [queryClient]);
+  }, [onGlobalRefresh, queryClient]);
 
   useEffect(() => {
     return () => {
@@ -190,6 +217,18 @@ export function TopBar({ pathname }: TopBarProps) {
 
             <button
               type="button"
+              data-testid="command-palette-trigger"
+              onClick={onOpenPalette}
+              aria-label="打开全局指令面板"
+              title="打开全局指令面板（⌘K / Ctrl+K）"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-3 text-[12px] leading-[16px] font-medium text-[var(--text-secondary)] transition-colors duration-[120ms] hover:bg-[var(--border-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <Icon icon={Search} size={13} />
+              <span className="font-mono text-[11px]">⌘K</span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleDensity}
               aria-label={
                 density === "compact" ? "切换为宽松布局" : "切换为紧凑布局"
@@ -216,18 +255,34 @@ export function TopBar({ pathname }: TopBarProps) {
 
             <button
               type="button"
-              onClick={handleGlobalRefresh}
+              data-testid="topbar-refresh-btn"
+              data-last-refreshed={lastRefreshedAt ?? ""}
+              onClick={() => void handleGlobalRefresh()}
               disabled={refreshing}
               aria-label="刷新页面数据"
-              title="刷新当前工作区数据"
+              title={
+                lastRefreshedAt
+                  ? `刷新当前工作区数据（已更新 ${lastRefreshedAt}）`
+                  : "刷新当前工作区数据"
+              }
               className={controlBtnClass}
             >
               <Icon
                 icon={RefreshCw}
                 size={15}
-                className={cn(refreshing ? "pt-spin-once" : undefined)}
+                className={cn(refreshing ? "animate-spin" : undefined)}
               />
             </button>
+
+            {lastRefreshedAt ? (
+              <span
+                data-testid="topbar-last-refreshed"
+                className="hidden tabular-nums text-[11px] leading-[16px] text-[var(--text-muted)] xl:inline"
+                title={`最近刷新时间 ${lastRefreshedAt}`}
+              >
+                {lastRefreshedAt}
+              </span>
+            ) : null}
 
             <span
               className="hidden items-center gap-1.5 border-l border-[var(--border-hairline)] pl-2 text-[13px] leading-[18px] text-[var(--text-secondary)] 2xl:inline-flex"

@@ -172,6 +172,10 @@ export type TopicRadarItemFilters = Readonly<{
   freshness_status?: string;
   data_origin?: string;
   sort?: string;
+  sort_by?: string;
+  sort_dir?: "asc" | "desc";
+  exclude_rejected?: boolean;
+  include_rejected?: boolean;
   limit?: number;
   offset?: number;
   product_line?: string;
@@ -397,6 +401,7 @@ export type SchedulerRunPayload = Readonly<{
   force?: boolean;
   now?: string;
   limit?: number;
+  max_items?: number;
 }>;
 
 export type SchedulerItemResult = Readonly<{
@@ -416,6 +421,10 @@ export type SchedulerRunResponse = Readonly<{
   succeeded: number;
   failed: number;
   results: SchedulerItemResult[];
+  refreshed_count?: number;
+  failed_count?: number;
+  remaining_due_count?: number;
+  network_mode?: string;
 }>;
 
 export type ImportRowError = Readonly<{
@@ -632,6 +641,8 @@ const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [
   "data_origin",
   "product_line",
   "sort",
+  "sort_by",
+  "sort_dir",
 ];
 
 export function buildTopicRadarItemQuery(
@@ -644,6 +655,12 @@ export function buildTopicRadarItemQuery(
       const trimmed = raw.trim();
       if (trimmed.length > 0) params.set(key, trimmed);
     }
+  }
+  if (typeof filters.exclude_rejected === "boolean") {
+    params.set("exclude_rejected", filters.exclude_rejected ? "true" : "false");
+  }
+  if (typeof filters.include_rejected === "boolean") {
+    params.set("include_rejected", filters.include_rejected ? "true" : "false");
   }
   if (filters.limit !== undefined) params.set("limit", String(filters.limit));
   if (filters.offset !== undefined) params.set("offset", String(filters.offset));

@@ -20,7 +20,7 @@ from typing import Any
 
 from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.services.topic_radar_metrics import (
-    format_hashtag_display,
+    resolve_item_hashtag_display,
 )
 from data_intelligence_hub.topic_radar_constants import (
     EXCEL_DROPDOWN_ENUMS,
@@ -156,7 +156,9 @@ def build_excel_row(item: TopicRadarItem, *, include_seo_cols: bool = False) -> 
     meaning = (item.meaning_zh or "").strip() or "未标注"
     owner = (item.owner_name or "").strip() or "未指派"
     row: list[Any] = [
-        format_hashtag_display(item.keyword),
+        resolve_item_hashtag_display(
+            item.keyword, item.seo_seed_keyword, item.seed_keyword
+        ),
         meaning,
         format_export_volume(item),
         item.heat_trend or "待观察",

@@ -507,7 +507,7 @@ export function TopicRadarFilters({
             />
             <SelectField
               label="排序方式"
-              value={filters.sort ?? "priority_desc"}
+              value={filters.sort ?? "default"}
               onChange={(value) => onUpdateFilter("sort", value)}
               options={SORT_OPTIONS}
             />

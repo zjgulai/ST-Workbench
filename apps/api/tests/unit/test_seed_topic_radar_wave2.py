@@ -642,3 +642,41 @@ async def test_collect_path_offline_does_not_pollute_live_items_and_reruns_idemp
         assert curated_final.primary_volume == 987654
         assert curated_final.secondary_volume == 88888
         assert curated_final.data_origin == "live_hybrid"
+
+
+@pytest.mark.asyncio
+async def test_seed_collect_generates_only_short_authentic_hashtags_lte_26(
+    seeded_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from data_intelligence_hub.services.topic_radar_metrics import (
+        resolve_item_hashtag_display,
+    )
+
+    monkeypatch.setenv("COLLECTION_NETWORK_MODE", "offline")
+    await seed_topic_radar(collect=True)
+
+    keywords_in_spec = {str(spec["keyword"]) for spec in DEMO_HASHTAGS}
+    assert "#GymnastikballMama" in keywords_in_spec
+    assert "#GymnastikballSchwangerschaft" not in keywords_in_spec
+
+    session_factory = seeded_env["session_factory"]
+    async with session_factory() as session:
+        rows = list((await session.execute(select(TopicRadarItem))).scalars().all())
+        assert rows
+        too_long = [
+            (
+                row.keyword,
+                resolve_item_hashtag_display(
+                    row.keyword, row.seo_seed_keyword, row.seed_keyword
+                ),
+            )
+            for row in rows
+            if len(
+                resolve_item_hashtag_display(
+                    row.keyword, row.seo_seed_keyword, row.seed_keyword
+                )
+            )
+            > 26
+        ]
+        assert too_long == [], f"seed generated hashtags > 26 chars: {too_long}"

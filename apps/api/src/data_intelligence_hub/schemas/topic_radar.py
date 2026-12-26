@@ -873,6 +873,7 @@ class SchedulerRunRequest(BaseModel):
     force: bool = False
     now: datetime | None = None
     limit: int = Field(default=100, ge=1, le=500)
+    max_items: int | None = Field(default=None, ge=1, le=500)
 
 
 class SchedulerItemResult(BaseModel):
@@ -891,6 +892,10 @@ class SchedulerRunResponse(BaseModel):
     processed: int
     succeeded: int
     failed: int
+    refreshed_count: int = 0
+    failed_count: int = 0
+    remaining_due_count: int = 0
+    network_mode: str = "offline"
     results: list[SchedulerItemResult]
 
 

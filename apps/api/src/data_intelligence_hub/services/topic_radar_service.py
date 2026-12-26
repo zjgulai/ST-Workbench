@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
@@ -69,6 +70,7 @@ from data_intelligence_hub.services.topic_radar_metrics import (
     format_hashtag_display,
     normalize_native_text,
     normalize_topic_key,
+    resolve_item_hashtag_display,
     split_multi_value,
 )
 from data_intelligence_hub.services.topic_radar_seo import caliber_for_platform
@@ -123,16 +125,35 @@ from data_intelligence_hub.topic_radar_constants import (
 EXPORT_MAX_ROWS = 10_000
 DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 500
+RESTRICTED_SCHEDULER_MAX_ITEMS = 8
+ALLOWED_SORT_BY = frozenset(
+    {"default", "primary_volume", "heat_score", "priority", "updated_at", "trend"}
+)
+ALLOWED_SORT_DIRS = frozenset({"asc", "desc"})
 ALLOWED_SORTS = frozenset(
     {
+        "default",
+        "authenticity_desc",
         "heat_desc",
         "heat_asc",
         "primary_desc",
+        "primary_asc",
         "priority_desc",
+        "priority_asc",
         "updated_desc",
+        "updated_asc",
+        "trend_desc",
+        "trend_asc",
         "last_collected_desc",
     }
 )
+_PRIORITY_RANK_MAP: dict[str, int] = {
+    "P0必须使用": 0,
+    "P1重点推荐": 1,
+    "P2灵活选用": 2,
+    "P3观察研究": 3,
+}
+_HASHTAG_SEP_RE = re.compile(r"[\s\-\u2010-\u2015]+")
 _HIGH_PRIORITIES = frozenset({"P0必须使用", "P1重点推荐"})
 _MC_ACTIONS = frozenset({"retain_monitor", "retain_only", "exclude"})
 _DISCOURAGED_PRIORITY = "不建议使用"
@@ -519,6 +540,10 @@ class SchedulerOutcome:
     succeeded: int
     failed: int
     results: tuple[SchedulerItemSummary, ...]
+    refreshed_count: int = 0
+    failed_count: int = 0
+    remaining_due_count: int = 0
+    network_mode: str = "offline"
 
 
 @dataclass(frozen=True)
@@ -543,7 +568,11 @@ class TopicItemFilters:
     freshness_status: str | None = None
     data_origin: str | None = None
     product_line: str | None = None
-    sort: str = "heat_desc"
+    sort: str = "default"
+    sort_by: str | None = None
+    sort_dir: str | None = None
+    exclude_rejected: bool = True
+    include_rejected: bool = False
     limit: int = DEFAULT_PAGE_LIMIT
     offset: int = 0
 
@@ -1990,10 +2019,11 @@ def _build_item_statement(
             TopicRadarItem.relevance_level
             == _validate_relevance_level(filters.relevance_level)
         )
+    normalized_priority: str | None = None
     if filters.usage_priority is not None:
+        normalized_priority = _validate_usage_priority(filters.usage_priority)
         statement = statement.where(
-            TopicRadarItem.usage_priority
-            == _validate_usage_priority(filters.usage_priority)
+            TopicRadarItem.usage_priority == normalized_priority
         )
     if filters.heat_trend is not None:
         statement = statement.where(
@@ -2088,9 +2118,21 @@ def _build_item_statement(
             raise TopicRadarValidationError(
                 "freshness_status must be one of fresh, stale, unevaluated"
             )
+    normalized_status: str | None = None
     if filters.status is not None:
+        normalized_status = _validate_status(filters.status)
+        statement = statement.where(TopicRadarItem.status == normalized_status)
+    if (
+        filters.exclude_rejected
+        and not filters.include_rejected
+        and normalized_priority != _DISCOURAGED_PRIORITY
+        and normalized_status != "archived"
+    ):
         statement = statement.where(
-            TopicRadarItem.status == _validate_status(filters.status)
+            or_(
+                TopicRadarItem.usage_priority.is_(None),
+                TopicRadarItem.usage_priority != _DISCOURAGED_PRIORITY,
+            )
         )
     if filters.profile_id is not None:
         statement = statement.where(TopicRadarItem.profile_id == filters.profile_id)
@@ -2113,7 +2155,163 @@ def _build_item_statement(
         raise TopicRadarValidationError(
             f"sort must be one of {', '.join(sorted(ALLOWED_SORTS))}"
         )
-    if filters.sort == "heat_desc":
+    sort_by_key: str | None = None
+    if filters.sort_by is not None and filters.sort_by.strip():
+        sort_by_key = filters.sort_by.strip()
+        if sort_by_key not in ALLOWED_SORT_BY:
+            raise TopicRadarValidationError(
+                f"sort_by must be one of {', '.join(sorted(ALLOWED_SORT_BY))}"
+            )
+    sort_dir_key: str | None = None
+    if filters.sort_dir is not None and filters.sort_dir.strip():
+        sort_dir_key = filters.sort_dir.strip().lower()
+        if sort_dir_key not in ALLOWED_SORT_DIRS:
+            raise TopicRadarValidationError(
+                f"sort_dir must be one of {', '.join(sorted(ALLOWED_SORT_DIRS))}"
+            )
+
+    origin_rank = case(
+        (TopicRadarItem.data_origin.like("live\\_%", escape="\\"), 0),
+        (TopicRadarItem.data_origin == DATA_ORIGIN_MANUAL_IMPORT, 1),
+        else_=2,
+    )
+    priority_rank = _priority_rank_sql_expr()
+    trend_rank = case(
+        (TopicRadarItem.heat_trend == "快速上升", 0),
+        (TopicRadarItem.heat_trend == "稳定上升", 1),
+        (TopicRadarItem.heat_trend == "稳定", 2),
+        (TopicRadarItem.heat_trend == "下降", 3),
+        else_=4,
+    )
+    measured_rank = case(
+        (
+            or_(
+                TopicRadarItem.primary_volume > 0,
+                TopicRadarItem.last_collected_at.is_not(None),
+            ),
+            0,
+        ),
+        else_=1,
+    )
+    effective_updated_expr = case(
+        (
+            TopicRadarItem.last_collected_at.is_not(None),
+            TopicRadarItem.last_collected_at,
+        ),
+        (TopicRadarItem.platform == "facebook", TopicRadarItem.updated_at),
+        else_=None,
+    )
+
+    if sort_by_key is not None:
+        resolved_by = sort_by_key
+        resolved_dir = sort_dir_key or "desc"
+        if resolved_by == "default":
+            statement = statement.order_by(
+                origin_rank.asc(),
+                priority_rank.asc(),
+                measured_rank.asc(),
+                TopicRadarItem.primary_volume.desc(),
+                TopicRadarItem.heat_score.desc(),
+                TopicRadarItem.updated_at.desc(),
+                TopicRadarItem.id.asc(),
+            )
+        elif resolved_by == "primary_volume":
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    TopicRadarItem.primary_volume.asc(),
+                    origin_rank.asc(),
+                    TopicRadarItem.heat_score.asc(),
+                    TopicRadarItem.id.asc(),
+                )
+            else:
+                statement = statement.order_by(
+                    TopicRadarItem.primary_volume.desc(),
+                    origin_rank.asc(),
+                    TopicRadarItem.heat_score.desc(),
+                    TopicRadarItem.id.asc(),
+                )
+        elif resolved_by == "heat_score":
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    TopicRadarItem.heat_score.asc(), TopicRadarItem.id.asc()
+                )
+            else:
+                statement = statement.order_by(
+                    TopicRadarItem.heat_score.desc(),
+                    TopicRadarItem.updated_at.desc(),
+                    TopicRadarItem.id.asc(),
+                )
+        elif resolved_by == "priority":
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    priority_rank.desc(),
+                    origin_rank.asc(),
+                    TopicRadarItem.primary_volume.asc(),
+                    TopicRadarItem.heat_score.asc(),
+                    TopicRadarItem.id.asc(),
+                )
+            else:
+                statement = statement.order_by(
+                    priority_rank.asc(),
+                    origin_rank.asc(),
+                    TopicRadarItem.primary_volume.desc(),
+                    TopicRadarItem.heat_score.desc(),
+                    TopicRadarItem.id.asc(),
+                )
+        elif resolved_by == "trend":
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    trend_rank.desc(),
+                    TopicRadarItem.heat_delta.asc().nullslast(),
+                    TopicRadarItem.primary_volume.asc(),
+                    TopicRadarItem.id.asc(),
+                )
+            else:
+                statement = statement.order_by(
+                    trend_rank.asc(),
+                    TopicRadarItem.heat_delta.desc().nullslast(),
+                    origin_rank.asc(),
+                    TopicRadarItem.primary_volume.desc(),
+                    TopicRadarItem.id.asc(),
+                )
+        else:  # updated_at
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    effective_updated_expr.asc().nullslast(),
+                    TopicRadarItem.updated_at.asc(),
+                    TopicRadarItem.id.asc(),
+                )
+            else:
+                statement = statement.order_by(
+                    effective_updated_expr.desc().nullslast(),
+                    TopicRadarItem.updated_at.desc(),
+                    TopicRadarItem.id.asc(),
+                )
+    elif filters.sort in {"default", "authenticity_desc"}:
+        statement = statement.order_by(
+            origin_rank.asc(),
+            priority_rank.asc(),
+            measured_rank.asc(),
+            TopicRadarItem.primary_volume.desc(),
+            TopicRadarItem.heat_score.desc(),
+            TopicRadarItem.updated_at.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "primary_desc":
+        statement = statement.order_by(
+            TopicRadarItem.primary_volume.desc(),
+            origin_rank.asc(),
+            TopicRadarItem.heat_score.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "primary_asc":
+        statement = statement.order_by(
+            TopicRadarItem.primary_volume.asc(),
+            origin_rank.asc(),
+            TopicRadarItem.heat_score.asc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "heat_desc":
         statement = statement.order_by(
             TopicRadarItem.heat_score.desc(),
             TopicRadarItem.updated_at.desc(),
@@ -2123,33 +2321,61 @@ def _build_item_statement(
         statement = statement.order_by(
             TopicRadarItem.heat_score.asc(), TopicRadarItem.id.asc()
         )
-    elif filters.sort == "primary_desc":
-        statement = statement.order_by(
-            TopicRadarItem.primary_volume.desc(), TopicRadarItem.id.asc()
-        )
     elif filters.sort == "priority_desc":
-        priority_order = case(
-            (TopicRadarItem.usage_priority == "P0必须使用", 0),
-            (TopicRadarItem.usage_priority == "P1重点推荐", 1),
-            (TopicRadarItem.usage_priority == "P2灵活选用", 2),
-            (TopicRadarItem.usage_priority == "P3观察研究", 3),
-            else_=4,
-        )
         statement = statement.order_by(
-            priority_order.asc(),
+            priority_rank.asc(),
+            origin_rank.asc(),
+            TopicRadarItem.primary_volume.desc(),
             TopicRadarItem.heat_score.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "priority_asc":
+        statement = statement.order_by(
+            priority_rank.desc(),
+            origin_rank.asc(),
+            TopicRadarItem.primary_volume.asc(),
+            TopicRadarItem.heat_score.asc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "trend_desc":
+        statement = statement.order_by(
+            trend_rank.asc(),
+            TopicRadarItem.heat_delta.desc().nullslast(),
+            origin_rank.asc(),
+            TopicRadarItem.primary_volume.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "trend_asc":
+        statement = statement.order_by(
+            trend_rank.desc(),
+            TopicRadarItem.heat_delta.asc().nullslast(),
+            TopicRadarItem.primary_volume.asc(),
             TopicRadarItem.id.asc(),
         )
     elif filters.sort == "updated_desc":
         statement = statement.order_by(
             TopicRadarItem.updated_at.desc(), TopicRadarItem.id.asc()
         )
-    else:
+    elif filters.sort == "updated_asc":
+        statement = statement.order_by(
+            TopicRadarItem.updated_at.asc(), TopicRadarItem.id.asc()
+        )
+    else:  # last_collected_desc
         statement = statement.order_by(
             TopicRadarItem.last_collected_at.desc().nullslast(),
             TopicRadarItem.id.asc(),
         )
     return statement
+
+
+def _priority_rank_sql_expr() -> Any:
+    return case(
+        (TopicRadarItem.usage_priority == "P0必须使用", 0),
+        (TopicRadarItem.usage_priority == "P1重点推荐", 1),
+        (TopicRadarItem.usage_priority == "P2灵活选用", 2),
+        (TopicRadarItem.usage_priority == "P3观察研究", 3),
+        else_=4,
+    )
 
 
 def _aware_escape_like(value: str) -> str:
@@ -2719,10 +2945,21 @@ async def run_due_auto_updates(
     now: datetime | None = None,
     force: bool = False,
     limit: int = 100,
+    max_items: int | None = None,
 ) -> SchedulerOutcome:
-    """执行到期的每日自动更新（或 force 立即全量刷新）。"""
+    """执行到期的每日自动更新（受控分批防 504，实网模式默认上限 8 条/批）。"""
     if not 1 <= limit <= 500:
         raise TopicRadarValidationError("limit must be between 1 and 500")
+    if max_items is not None and not 1 <= max_items <= 500:
+        raise TopicRadarValidationError("max_items must be between 1 and 500")
+    network_mode = get_settings().effective_collection_network_mode
+    if max_items is not None:
+        effective_limit = max_items
+    elif network_mode == "restricted":
+        effective_limit = min(limit, RESTRICTED_SCHEDULER_MAX_ITEMS)
+    else:
+        effective_limit = limit
+
     current = _aware(now or datetime.now(UTC))
     workspace_id = workspace.id
     conditions = [
@@ -2730,6 +2967,10 @@ async def run_due_auto_updates(
         TopicRadarItem.auto_update_enabled.is_(True),
         TopicRadarItem.status != "archived",
         TopicRadarItem.platform != "facebook",
+        or_(
+            TopicRadarItem.usage_priority.is_(None),
+            TopicRadarItem.usage_priority != _DISCOURAGED_PRIORITY,
+        ),
     ]
     if not force:
         conditions.append(
@@ -2738,16 +2979,29 @@ async def run_due_auto_updates(
                 TopicRadarItem.next_scheduled_at <= current,
             )
         )
+    total_due = int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(TopicRadarItem)
+                .where(*conditions)
+            )
+        ).scalar_one()
+    )
+    priority_rank = _priority_rank_sql_expr()
     result = await session.execute(
         select(TopicRadarItem)
         .where(*conditions)
         .order_by(
+            priority_rank.asc(),
+            TopicRadarItem.last_collected_at.asc().nullsfirst(),
             TopicRadarItem.next_scheduled_at.asc().nullsfirst(),
             TopicRadarItem.id.asc(),
         )
-        .limit(limit)
+        .limit(effective_limit)
     )
     due_items = list(result.scalars().all())
+    remaining_due_count = max(0, total_due - len(due_items))
     summaries: list[SchedulerItemSummary] = []
     succeeded = 0
     failed = 0
@@ -2804,6 +3058,10 @@ async def run_due_auto_updates(
         succeeded=succeeded,
         failed=failed,
         results=tuple(summaries),
+        refreshed_count=succeeded,
+        failed_count=failed,
+        remaining_due_count=remaining_due_count,
+        network_mode=network_mode,
     )
 
 
@@ -3243,7 +3501,9 @@ def _item_export_row(item: TopicRadarItem) -> dict[str, Any]:
         "category_line": item.category_line,
         "word_type": item.word_type,
         "keyword": item.keyword,
-        "hashtag": format_hashtag_display(item.keyword),
+        "hashtag": resolve_item_hashtag_display(
+            item.keyword, item.seo_seed_keyword, item.seed_keyword
+        ),
         "normalized_key": item.normalized_key,
         "seed_keyword": item.seed_keyword,
         "source_type": item.source_type,
@@ -3328,6 +3588,10 @@ async def export_items(
         data_origin=filters.data_origin,
         product_line=filters.product_line,
         sort=filters.sort,
+        sort_by=filters.sort_by,
+        sort_dir=filters.sort_dir,
+        exclude_rejected=filters.exclude_rejected,
+        include_rejected=filters.include_rejected,
         limit=EXPORT_MAX_ROWS,
         offset=0,
     )
@@ -3383,6 +3647,11 @@ async def export_items(
             "data_origin": applied.data_origin,
             "freshness_status": applied.freshness_status,
             "product_line": applied.product_line,
+            "sort": applied.sort,
+            "sort_by": applied.sort_by,
+            "sort_dir": applied.sort_dir,
+            "exclude_rejected": applied.exclude_rejected,
+            "include_rejected": applied.include_rejected,
         },
         "items": rows,
     }
@@ -4102,5 +4371,352 @@ async def compact_spaced_topic_items(
         "merged": merged,
         "skipped": skipped,
         "skipped_conflicts": skipped_conflicts,
+        "items": report_items,
+    }
+
+
+def _priority_rank_value(priority: str | None) -> int:
+    return _PRIORITY_RANK_MAP.get(str(priority or "").strip(), 4)
+
+
+def _curation_survivor_rank(item: TopicRadarItem) -> tuple[int, int, int, int, int]:
+    is_live = 1 if _is_live_origin(item.data_origin) else 0
+    volume = int(item.primary_volume or 0)
+    has_volume = 1 if volume > 0 else 0
+    sample_count = len(item.sample_posts or [])
+    is_monitored = 1 if item.status == "monitored" else 0
+    return (is_live, has_volume, volume, sample_count, is_monitored)
+
+
+def _strip_leading_hashes(value: str | None) -> str:
+    text = unicodedata.normalize("NFC", value or "").strip()
+    while text.startswith("#"):
+        text = text[1:].strip()
+    return text
+
+
+def _merge_sample_posts_lossless(
+    survivor_posts: list[dict[str, Any]] | None,
+    duplicate_posts: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    for post in [*(survivor_posts or []), *(duplicate_posts or [])]:
+        if not isinstance(post, dict):
+            continue
+        dedupe_key = str(
+            post.get("id") or post.get("url") or post.get("title") or ""
+        ).strip()
+        if dedupe_key:
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+        merged.append(dict(post))
+    return merged
+
+
+def _merge_curation_duplicate_into_survivor(
+    survivor: TopicRadarItem,
+    duplicate: TopicRadarItem,
+    *,
+    fallback_seed_phrase: str | None = None,
+) -> None:
+    _merge_missing_seo_metadata(
+        survivor,
+        duplicate,
+        fallback_seed_phrase=fallback_seed_phrase,
+    )
+    if duplicate.applicable_categories:
+        survivor.applicable_categories = _merge_unique_list(
+            survivor.applicable_categories, list(duplicate.applicable_categories)
+        )
+    if duplicate.target_audiences:
+        survivor.target_audiences = _merge_unique_list(
+            survivor.target_audiences, list(duplicate.target_audiences)
+        )
+    if duplicate.marketing_channels:
+        survivor.marketing_channels = _merge_unique_list(
+            survivor.marketing_channels, list(duplicate.marketing_channels)
+        )
+    survivor_owner = (survivor.owner_name or "").strip()
+    duplicate_owner = (duplicate.owner_name or "").strip()
+    if (
+        (not survivor_owner or survivor_owner == "未指派")
+        and duplicate_owner
+        and duplicate_owner != "未指派"
+    ):
+        survivor.owner_name = duplicate_owner
+
+    if _priority_rank_value(duplicate.usage_priority) < _priority_rank_value(
+        survivor.usage_priority
+    ):
+        survivor.usage_priority = duplicate.usage_priority
+    if survivor.status != "monitored" and duplicate.status == "monitored":
+        survivor.status = "monitored"
+    if survivor.platform != "facebook" and (
+        survivor.auto_update_enabled or duplicate.auto_update_enabled
+    ):
+        survivor.auto_update_enabled = True
+    survivor.sample_posts = _merge_sample_posts_lossless(
+        survivor.sample_posts, duplicate.sample_posts
+    )
+
+
+def _resolve_curation_pascal_display(
+    survivor: TopicRadarItem,
+    duplicates: list[TopicRadarItem],
+) -> str:
+    seed_candidates: list[str | None] = [
+        survivor.seo_seed_keyword,
+        survivor.seed_keyword,
+    ]
+    for dup in duplicates:
+        seed_candidates.extend([dup.keyword, dup.seo_seed_keyword, dup.seed_keyword])
+    display = format_hashtag_display(survivor.keyword)
+    stem = display.lstrip("#")
+    if stem and stem == stem.lower():
+        for seed in seed_candidates:
+            resolved = resolve_item_hashtag_display(survivor.keyword, seed, None)
+            resolved_stem = resolved.lstrip("#")
+            if resolved_stem and resolved_stem != resolved_stem.lower():
+                return resolved
+    return display
+
+
+async def compact_and_curate_topic_items(
+    session: AsyncSession,
+    workspace_id: uuid.UUID | None = None,
+    *,
+    dry_run: bool = False,
+    max_offline_hashtag_len: int = 26,
+) -> dict[str, Any]:
+    """两阶段幂等治理：PascalCase 全量去重合并 + 归档早期离线超长伪词。
+
+    Phase 1：按 ``(workspace_id, platform, locale, compact_key)`` 归并全部冲突
+    （含实网 vs 离线、实网高声量 vs 实网零声量带空格重复），无损保留高价值主行、
+    补齐 SEO/业务字段、取更高优先级、合并去重 ``sample_posts`` 并升级为 PascalCase。
+    Phase 2：将 ``offline_fixture`` 中展示长度超过 ``max_offline_hashtag_len`` 的
+    笛卡尔拼接长句标为 ``不建议使用`` + ``archived`` + 停止自动刷新；绝不触碰
+    ``live_*`` 与 ``manual_import``。
+    """
+    stmt = select(TopicRadarItem).order_by(
+        TopicRadarItem.created_at.asc(), TopicRadarItem.id.asc()
+    )
+    if workspace_id is not None:
+        stmt = stmt.where(TopicRadarItem.workspace_id == workspace_id)
+    all_rows = list((await session.execute(stmt)).scalars().all())
+
+    groups: dict[tuple[uuid.UUID, str, str, str], list[TopicRadarItem]] = {}
+    skipped = 0
+    skipped_conflicts: list[dict[str, Any]] = []
+    report_items: list[dict[str, Any]] = []
+
+    for row in all_rows:
+        desired_display = resolve_item_hashtag_display(
+            row.keyword, row.seo_seed_keyword, row.seed_keyword
+        )
+        desired_kw = desired_display.lstrip("#")
+        if not desired_kw:
+            skipped += 1
+            entry = {
+                "id": str(row.id),
+                "action": "skipped",
+                "reason": "empty_compact_keyword",
+                "old_keyword": row.keyword,
+                "new_keyword": None,
+                "platform": row.platform,
+                "locale": row.locale,
+            }
+            skipped_conflicts.append(entry)
+            report_items.append(entry)
+            continue
+        compact_key = normalize_topic_key(desired_kw)
+        group_key = (row.workspace_id, row.platform, row.locale, compact_key)
+        groups.setdefault(group_key, []).append(row)
+
+    compacted = 0
+    pascal_upgraded = 0
+    merged = 0
+    archived_long_offline = 0
+    survivors: list[tuple[TopicRadarItem, str, list[dict[str, Any]]]] = []
+
+    for (_, _, _, compact_key), group_rows in groups.items():
+        if len(group_rows) == 1:
+            item = group_rows[0]
+            raw_stripped = _strip_leading_hashes(item.keyword)
+            has_sep = bool(_HASHTAG_SEP_RE.search(raw_stripped))
+            desired_display = resolve_item_hashtag_display(
+                item.keyword, item.seo_seed_keyword, item.seed_keyword
+            )
+            desired_kw = desired_display.lstrip("#")
+            if has_sep or item.normalized_key != compact_key:
+                if not dry_run:
+                    if has_sep and not (item.seo_seed_keyword or "").strip():
+                        item.seo_seed_keyword = raw_stripped[:300]
+                    item.keyword = desired_kw
+                    item.normalized_key = compact_key
+                    session.add(item)
+                    await session.flush()
+                compacted += 1
+                report_items.append(
+                    {
+                        "id": str(item.id),
+                        "action": "compacted",
+                        "old_keyword": raw_stripped,
+                        "new_keyword": desired_kw,
+                        "platform": item.platform,
+                        "locale": item.locale,
+                    }
+                )
+            elif raw_stripped != desired_kw:
+                if not dry_run:
+                    item.keyword = desired_kw
+                    item.normalized_key = compact_key
+                    session.add(item)
+                    await session.flush()
+                pascal_upgraded += 1
+                report_items.append(
+                    {
+                        "id": str(item.id),
+                        "action": "pascal_upgraded",
+                        "old_keyword": raw_stripped,
+                        "new_keyword": desired_kw,
+                        "platform": item.platform,
+                        "locale": item.locale,
+                    }
+                )
+            survivors.append((item, desired_display, list(item.sample_posts or [])))
+            continue
+
+        indexed = list(enumerate(group_rows))
+        indexed.sort(
+            key=lambda pair: (_curation_survivor_rank(pair[1]), -pair[0]),
+            reverse=True,
+        )
+        survivor = indexed[0][1]
+        duplicates = [pair[1] for pair in indexed[1:]]
+        final_display = _resolve_curation_pascal_display(survivor, duplicates)
+        final_kw = final_display.lstrip("#")
+
+        fallback_spaced: str | None = None
+        for candidate_row in [survivor, *duplicates]:
+            raw_cand = _strip_leading_hashes(candidate_row.keyword)
+            if _HASHTAG_SEP_RE.search(raw_cand):
+                fallback_spaced = raw_cand
+                break
+
+        merged_posts = list(survivor.sample_posts or [])
+        for duplicate in duplicates:
+            merged_posts = _merge_sample_posts_lossless(
+                merged_posts, duplicate.sample_posts
+            )
+            if not dry_run:
+                _merge_curation_duplicate_into_survivor(
+                    survivor,
+                    duplicate,
+                    fallback_seed_phrase=fallback_spaced,
+                )
+                await _repoint_briefs_from_duplicate(
+                    session,
+                    workspace_id=duplicate.workspace_id,
+                    duplicate_id=duplicate.id,
+                    survivor_id=survivor.id,
+                )
+                await session.delete(duplicate)
+                await session.flush()
+            merged += 1
+            report_items.append(
+                {
+                    "id": str(duplicate.id),
+                    "survivor_id": str(survivor.id),
+                    "deleted_id": str(duplicate.id),
+                    "action": "merged",
+                    "old_keyword": _strip_leading_hashes(duplicate.keyword),
+                    "new_keyword": final_kw,
+                    "platform": survivor.platform,
+                    "locale": survivor.locale,
+                }
+            )
+
+        survivor_raw = _strip_leading_hashes(survivor.keyword)
+        if not dry_run:
+            if (
+                not (survivor.seo_seed_keyword or "").strip()
+                and fallback_spaced is not None
+            ):
+                survivor.seo_seed_keyword = fallback_spaced[:300]
+            survivor.keyword = final_kw
+            survivor.normalized_key = compact_key
+            session.add(survivor)
+            await session.flush()
+        elif survivor_raw != final_kw:
+            pascal_upgraded += 0  # merged conflict already tracked via merged counter
+
+        survivors.append((survivor, final_display, merged_posts))
+
+    # Phase 2: 归档早期离线笛卡尔超长伪词（严禁触碰 live_* 与 manual_import）
+    for survivor, final_display, _ in survivors:
+        if survivor.data_origin != DATA_ORIGIN_OFFLINE_FIXTURE:
+            continue
+        if len(final_display) <= max_offline_hashtag_len:
+            continue
+        already_archived = (
+            survivor.usage_priority == _DISCOURAGED_PRIORITY
+            and survivor.status == "archived"
+            and not bool(survivor.auto_update_enabled)
+            and survivor.next_scheduled_at is None
+        )
+        if already_archived:
+            continue
+        if not dry_run:
+            survivor.usage_priority = _DISCOURAGED_PRIORITY
+            survivor.status = "archived"
+            survivor.auto_update_enabled = False
+            survivor.next_scheduled_at = None
+            session.add(survivor)
+        archived_long_offline += 1
+        report_items.append(
+            {
+                "id": str(survivor.id),
+                "action": "archived_long_offline",
+                "old_keyword": final_display,
+                "new_keyword": final_display,
+                "platform": survivor.platform,
+                "locale": survivor.locale,
+            }
+        )
+
+    if not dry_run and (
+        compacted > 0
+        or pascal_upgraded > 0
+        or merged > 0
+        or archived_long_offline > 0
+    ):
+        await session.commit()
+
+    spaced_remaining = sum(
+        1
+        for _, final_display, _ in survivors
+        if _HASHTAG_SEP_RE.search(final_display.lstrip("#"))
+    )
+    live_count = sum(
+        1 for survivor, _, _ in survivors if _is_live_origin(survivor.data_origin)
+    )
+    live_sample_posts = sum(
+        len(posts)
+        for survivor, _, posts in survivors
+        if _is_live_origin(survivor.data_origin)
+    )
+    return {
+        "scanned": len(all_rows),
+        "compacted": compacted,
+        "pascal_upgraded": pascal_upgraded,
+        "merged": merged,
+        "archived_long_offline": archived_long_offline,
+        "skipped": skipped,
+        "skipped_conflicts": skipped_conflicts,
+        "spaced_remaining": spaced_remaining,
+        "live_count": live_count,
+        "live_sample_posts": live_sample_posts,
         "items": report_items,
     }

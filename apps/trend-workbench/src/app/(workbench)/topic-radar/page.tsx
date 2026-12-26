@@ -113,9 +113,11 @@ import {
   TopicRadarMainTable,
   type VolumeDeltaEntry,
 } from "@/components/topic-radar/topic-radar-main-table";
+import { nextTableSortState } from "@/lib/interaction/table-sort";
 
 const DEFAULT_FILTERS: TopicRadarItemFilters = {
-  sort: "priority_desc",
+  sort: "default",
+  sort_by: "default",
   limit: 50,
   offset: 0,
 };
@@ -880,7 +882,35 @@ function TopicRadarPageContent() {
 
   function updateFilter(key: keyof TopicRadarItemFilters, value: string): void {
     setRecentlyAddedNotice(null);
-    setFilters((previous) => ({ ...previous, [key]: value, offset: 0 }));
+    setFilters((previous) => {
+      if (key === "sort") {
+        return {
+          ...previous,
+          sort: value,
+          sort_by: value === "default" ? "default" : undefined,
+          sort_dir: undefined,
+          offset: 0,
+        };
+      }
+      return { ...previous, [key]: value, offset: 0 };
+    });
+  }
+
+  function handleToggleSort(sortKey: string): void {
+    setRecentlyAddedNotice(null);
+    setFilters((previous) => {
+      const next = nextTableSortState(
+        { sortBy: previous.sort_by ?? "default", sortDir: previous.sort_dir },
+        sortKey,
+      );
+      return {
+        ...previous,
+        sort: next.sortDir ? undefined : "default",
+        sort_by: next.sortBy,
+        sort_dir: next.sortDir,
+        offset: 0,
+      };
+    });
   }
 
   function resetFilters(): void {
@@ -1499,6 +1529,9 @@ function TopicRadarPageContent() {
               limit={limit}
               currentPage={currentPage}
               totalPages={totalPages}
+              sortBy={filters.sort_by}
+              sortDir={filters.sort_dir}
+              onToggleSort={handleToggleSort}
               volumeDeltas={volumeDeltas}
               refreshingItemId={refreshingItemId}
               savingPriorityItemId={savingPriorityItemId}

@@ -110,11 +110,25 @@ function cleanSeoStringList(value: unknown): string[] {
   return result;
 }
 
-function compactSeoHashtag(value: string): string {
-  let text = value.trim();
-  while (text.startsWith("#")) text = text.slice(1).trim();
-  const compact = text.replace(/\s+/g, "");
-  return compact.length > 0 ? `#${compact}` : "";
+function pascalCaseSeoToken(token: string): string {
+  const chars = Array.from(token);
+  if (chars.length === 0) return "";
+  const first = chars[0]!;
+  const upperFirst = first === "ß" ? "ß" : first.toLocaleUpperCase();
+  return upperFirst + chars.slice(1).join("");
+}
+
+export function compactSeoHashtag(value: string): string {
+  const stripped = value
+    .normalize("NFC")
+    .trim()
+    .replace(/^(?:#+\s*)+/, "")
+    .trim();
+  if (stripped.length === 0) return "";
+  const tokens = stripped.split(/[\s\-\u2010-\u2015]+/).filter(Boolean);
+  if (tokens.length === 0) return "";
+  if (tokens.length === 1) return `#${tokens[0]}`;
+  return `#${tokens.map(pascalCaseSeoToken).join("")}`;
 }
 
 /** 将后端/用户候选词条规范化为统一前后端字段，不伪造缺失的 SEO 值。 */

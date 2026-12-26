@@ -38,6 +38,7 @@ from data_intelligence_hub.services.live_quota_ledger import (
 from data_intelligence_hub.services.monid_client import run_monid
 from data_intelligence_hub.services.topic_radar_metrics import (
     extract_platform_metrics,
+    format_hashtag_display,
     normalize_topic_key,
 )
 from data_intelligence_hub.topic_radar_constants import locale_to_country
@@ -130,11 +131,8 @@ def _sample_limit(query: TopicSearchQuery) -> int:
 
 
 def _display_hashtag(raw: str) -> str:
-    cleaned = _unicode_nfc(raw)
-    while cleaned.startswith("#"):
-        cleaned = cleaned[1:].strip()
-    compact = _COMPACT_HASHTAG_STRIP_RE.sub("", cleaned)
-    return f"#{compact}" if compact else ""
+    formatted = format_hashtag_display(raw)
+    return "" if formatted == "#" else formatted
 
 
 def _extract_hashtags(text: str) -> list[str]:
@@ -1378,7 +1376,7 @@ class _BaseLiveTopicProvider:
         settings = get_settings()
         keyword = _unicode_nfc(query.keyword)
         search_term = _strip_hash(keyword)
-        compact_stem = _display_hashtag(keyword).lstrip("#") or search_term
+        compact_stem = _COMPACT_HASHTAG_STRIP_RE.sub("", search_term) or search_term
         seed_key = normalize_topic_key(keyword)
         compact_seed_key = normalize_topic_key(compact_stem)
         sample_limit = _sample_limit(query)

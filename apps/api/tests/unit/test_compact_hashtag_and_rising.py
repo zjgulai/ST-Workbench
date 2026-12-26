@@ -6,7 +6,7 @@ import json
 import unicodedata
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -37,12 +37,14 @@ from data_intelligence_hub.services.topic_radar_excel import build_excel_row
 from data_intelligence_hub.services.topic_radar_metrics import (
     format_hashtag_display,
     normalize_topic_key,
+    resolve_item_hashtag_display,
 )
 from data_intelligence_hub.services.topic_radar_seo import estimate_seo_parse_quota
 from data_intelligence_hub.services.trend_workbench_service import (
     _hashtag_display,
     get_overview,
 )
+from data_intelligence_hub.topic_radar_constants import derive_compact_hashtag
 
 
 @pytest_asyncio.fixture
@@ -179,17 +181,21 @@ def _configure_live_ig(
 
 def test_format_hashtag_display_compacts_spaces_hyphens_and_preserves_diacritics() -> None:
     cases = [
-        ("mouche bébé", "#mouchebébé"),
-        ("nursing bra", "#nursingbra"),
-        ("lactation massager", "#lactationmassager"),
-        ("Soutien-gorge", "#Soutiengorge"),
-        ("Soutien\u2013gorge\u2014bébé", "#Soutiengorgebébé"),
+        ("mouche bébé", "#MoucheBébé"),
+        ("nursing bra", "#NursingBra"),
+        ("lactation massager", "#LactationMassager"),
+        ("Soutien-gorge", "#SoutienGorge"),
+        ("Soutien\u2013gorge\u2014bébé", "#SoutienGorgeBébé"),
         ("#MamanAllaitante", "#MamanAllaitante"),
         ("KarmieniePiersią", "#KarmieniePiersią"),
+        ("Milchpumpe", "#Milchpumpe"),
+        ("Flaschenwärmer", "#Flaschenwärmer"),
         ("  ##  Flaschen_wärmer 2026 ", "#Flaschen_wärmer2026"),
+        ("hands-free BPA", "#HandsFreeBPA"),
+        ("groß-größe ßtest", "#GroßGrößeßtest"),
         (
             unicodedata.normalize("NFD", "ä ö ü ß é è ê ñ ç ą ć ę ł ń ó ś ź ż"),
-            "#äöüßéèêñçąćęłńóśźż",
+            "#ÄÖÜßÉÈÊÑÇĄĆĘŁŃÓŚŹŻ",
         ),
         ("", "#"),
         ("   ---   ", "#"),
@@ -205,6 +211,28 @@ def test_format_hashtag_display_compacts_spaces_hyphens_and_preserves_diacritics
         assert _display_hashtag(raw) == expected_empty_or_tag
 
 
+def test_resolve_item_hashtag_display_and_derive_compact_hashtag_pascalcase() -> None:
+    assert (
+        resolve_item_hashtag_display("lactationmassager", "lactation massager")
+        == "#LactationMassager"
+    )
+    assert resolve_item_hashtag_display("nursingbra", None, "nursing bra") == "#NursingBra"
+    assert resolve_item_hashtag_display("mouchebébé", "mouche bébé") == "#MoucheBébé"
+    assert resolve_item_hashtag_display("soutiengorge", "Soutien-gorge") == "#SoutienGorge"
+    # Non-matching seed must not replace the stem
+    assert resolve_item_hashtag_display("milchpumpe", "elektrische milchpumpe") == "#milchpumpe"
+    # Single-token CamelCase stays intact
+    assert (
+        resolve_item_hashtag_display("KarmieniePiersią", "karmienie piersią")
+        == "#KarmieniePiersią"
+    )
+    # derive_compact_hashtag follows the same PascalCase + ß-preservation rules
+    assert derive_compact_hashtag("nursing bra") == "#NursingBra"
+    assert derive_compact_hashtag("Soutien-gorge") == "#SoutienGorge"
+    assert derive_compact_hashtag("groß ßtest") == "#Großßtest"
+    assert derive_compact_hashtag("MamanAllaitante") == "#MamanAllaitante"
+
+
 def test_build_excel_row_compacts_col1_and_preserves_spaced_seo_seed_col19() -> None:
     item = _make_item(
         uuid.uuid4(),
@@ -215,10 +243,17 @@ def test_build_excel_row_compacts_col1_and_preserves_spaced_seo_seed_col19() -> 
         english_ref="electric nasal aspirator",
     )
     row = build_excel_row(item, include_seo_cols=True)
-    assert row[0] == "#mouchebébéélectrique"
+    assert row[0] == "#MoucheBébéÉlectrique"
     assert " " not in row[0]
     assert "-" not in row[0]
     assert row[18] == "mouche-bébé électrique"
+
+    compacted_item = _make_item(
+        uuid.uuid4(),
+        keyword="lactationmassager",
+        seo_seed_keyword="lactation massager",
+    )
+    assert build_excel_row(compacted_item)[0] == "#LactationMassager"
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +339,7 @@ async def test_instagram_search_sends_compact_stem_and_keeps_original_seed_keywo
     assert seed.sample_posts[0]["co_hashtags"] == ["#bébéconfort"]
     related_keywords = [c.keyword for c in candidates[1:]]
     assert "#bébéconfort" in related_keywords
-    assert "#mouchebébémanuel" in related_keywords
+    assert "#MoucheBébéManuel" in related_keywords
     assert "#mouchebébé" not in related_keywords
 
 
@@ -598,7 +633,7 @@ async def test_compact_spaced_topic_items_inplace_merge_repoint_skip_and_idempot
         # Solo compacted in place.
         solo_after = await verify_session.get(TopicRadarItem, solo_spaced.id)
         assert solo_after is not None
-        assert solo_after.keyword == "mouchebébé"
+        assert solo_after.keyword == "MoucheBébé"
         assert solo_after.normalized_key == "mouchebébé"
         assert solo_after.seo_seed_keyword == "mouche bébé"
         assert solo_after.primary_volume == 4500
@@ -619,7 +654,7 @@ async def test_compact_spaced_topic_items_inplace_merge_repoint_skip_and_idempot
         # Spaced live winner compacted after deleting compact zero duplicate.
         lm_survivor = await verify_session.get(TopicRadarItem, spaced_live_winner.id)
         assert lm_survivor is not None
-        assert lm_survivor.keyword == "lactationmassager"
+        assert lm_survivor.keyword == "LactationMassager"
         assert lm_survivor.normalized_key == "lactationmassager"
         assert lm_survivor.seo_seed_keyword == "lactation-massager"
         assert lm_survivor.primary_volume == 76000
@@ -768,7 +803,7 @@ async def test_overview_rising_hashtags_and_unbriefed_authenticity_sorting(
         "live steady rising",
         "offline valid rising",
     ]
-    assert rising[0]["hashtag_display"] == "#livefastrising"
+    assert rising[0]["hashtag_display"] == "#LiveFastRising"
     assert rising[0]["data_origin"] == "live_hybrid"
     assert rising[0]["primary_volume"] == 25000
     assert rising[0]["heat_delta"] == 5.2
@@ -783,4 +818,474 @@ async def test_overview_rising_hashtags_and_unbriefed_authenticity_sorting(
         "offline valid rising",
         "offline neg delta",
     ]
-    assert unbriefed[0]["hashtag_display"] == "#livesteadyrising"
+    assert unbriefed[0]["hashtag_display"] == "#LiveSteadyRising"
+
+
+# ---------------------------------------------------------------------------
+# v4.1: Authenticity-first default sort, sort_by/sort_dir & exclude_rejected
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_authenticity_default_sort_sort_by_and_exclude_rejected(
+    db_env: SimpleNamespace,
+) -> None:
+    ws_id = db_env.workspace_id
+    t_old = datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+    t_mid = datetime(2026, 12, 22, 8, 0, tzinfo=UTC)
+    t_new = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+
+    live_p0 = _make_item(
+        ws_id,
+        keyword="#LiveP0",
+        platform="instagram",
+        locale="fr-FR",
+        data_origin="live_hybrid",
+        usage_priority="P0必须使用",
+        primary_volume=5000,
+        heat_score=65.0,
+        heat_trend="快速上升",
+        heat_delta=4.2,
+        last_collected_at=t_new,
+        updated_at=t_new,
+    )
+    live_p1_unmeasured = _make_item(
+        ws_id,
+        keyword="#LiveP1Unmeasured",
+        platform="instagram",
+        locale="fr-FR",
+        data_origin="live_tikhub",
+        usage_priority="P1重点推荐",
+        primary_volume=0,
+        heat_score=10.0,
+        heat_trend="待观察",
+        last_collected_at=None,
+        updated_at=t_mid,
+    )
+    manual_p0 = _make_item(
+        ws_id,
+        keyword="#ManualP0",
+        platform="facebook",
+        locale="de-DE",
+        data_origin="manual_import",
+        usage_priority="P0必须使用",
+        primary_volume=0,
+        heat_score=40.0,
+        heat_trend="稳定上升",
+        heat_delta=1.0,
+        last_collected_at=None,
+        updated_at=t_mid,
+    )
+    offline_p0_huge = _make_item(
+        ws_id,
+        keyword="#OfflineP0Huge",
+        platform="tiktok",
+        locale="en-GB",
+        data_origin="offline_fixture",
+        usage_priority="P0必须使用",
+        primary_volume=999_999,
+        heat_score=99.0,
+        heat_trend="下降",
+        heat_delta=-2.0,
+        last_collected_at=t_old,
+        updated_at=t_old,
+    )
+    rejected_item = _make_item(
+        ws_id,
+        keyword="#RejectedPseudo",
+        platform="tiktok",
+        locale="en-GB",
+        data_origin="offline_fixture",
+        status="archived",
+        usage_priority="不建议使用",
+        primary_volume=888_888,
+        heat_score=95.0,
+        last_collected_at=t_new,
+        updated_at=t_new,
+    )
+
+    db_env.session.add_all(
+        [live_p0, live_p1_unmeasured, manual_p0, offline_p0_huge, rejected_item]
+    )
+    await db_env.session.commit()
+
+    # Default sort: live_* -> manual_import -> offline_fixture; rejected excluded by default.
+    default_items, default_total = await svc.list_items(
+        db_env.session, ws_id, svc.TopicItemFilters()
+    )
+    assert default_total == 4
+    assert [item.keyword for item in default_items] == [
+        "#LiveP0",
+        "#LiveP1Unmeasured",
+        "#ManualP0",
+        "#OfflineP0Huge",
+    ]
+
+    # include_rejected=True brings back 不建议使用
+    all_items, all_total = await svc.list_items(
+        db_env.session, ws_id, svc.TopicItemFilters(include_rejected=True)
+    )
+    assert all_total == 5
+    assert any(item.keyword == "#RejectedPseudo" for item in all_items)
+
+    # Explicit usage_priority="不建议使用" or status="archived" bypasses default exclusion.
+    rej_by_priority, _ = await svc.list_items(
+        db_env.session, ws_id, svc.TopicItemFilters(usage_priority="不建议使用")
+    )
+    assert [item.keyword for item in rej_by_priority] == ["#RejectedPseudo"]
+    rej_by_status, _ = await svc.list_items(
+        db_env.session, ws_id, svc.TopicItemFilters(status="archived")
+    )
+    assert [item.keyword for item in rej_by_status] == ["#RejectedPseudo"]
+
+    # sort_by=primary_volume desc & asc
+    vol_desc, _ = await svc.list_items(
+        db_env.session,
+        ws_id,
+        svc.TopicItemFilters(sort_by="primary_volume", sort_dir="desc"),
+    )
+    assert vol_desc[0].keyword == "#OfflineP0Huge"
+    assert vol_desc[1].keyword == "#LiveP0"
+
+    vol_asc, _ = await svc.list_items(
+        db_env.session,
+        ws_id,
+        svc.TopicItemFilters(sort_by="primary_volume", sort_dir="asc"),
+    )
+    assert vol_asc[-1].keyword == "#OfflineP0Huge"
+
+    # sort_by=trend desc (快速上升 -> 稳定上升 -> 下降 -> 待观察)
+    trend_desc, _ = await svc.list_items(
+        db_env.session,
+        ws_id,
+        svc.TopicItemFilters(sort_by="trend", sort_dir="desc"),
+    )
+    assert [item.keyword for item in trend_desc] == [
+        "#LiveP0",
+        "#ManualP0",
+        "#OfflineP0Huge",
+        "#LiveP1Unmeasured",
+    ]
+
+    # sort_by=updated_at uses effective_updated_expr (Facebook falls back to updated_at, nulls last)
+    updated_desc, _ = await svc.list_items(
+        db_env.session,
+        ws_id,
+        svc.TopicItemFilters(sort_by="updated_at", sort_dir="desc"),
+    )
+    assert [item.keyword for item in updated_desc] == [
+        "#LiveP0",
+        "#ManualP0",
+        "#OfflineP0Huge",
+        "#LiveP1Unmeasured",
+    ]
+
+    # Invalid sort / sort_by / sort_dir raise TopicRadarValidationError
+    with pytest.raises(svc.TopicRadarValidationError):
+        await svc.list_items(db_env.session, ws_id, svc.TopicItemFilters(sort="bogus"))
+    with pytest.raises(svc.TopicRadarValidationError):
+        await svc.list_items(
+            db_env.session, ws_id, svc.TopicItemFilters(sort_by="bogus")
+        )
+    with pytest.raises(svc.TopicRadarValidationError):
+        await svc.list_items(
+            db_env.session,
+            ws_id,
+            svc.TopicItemFilters(sort_by="primary_volume", sort_dir="sideways"),
+        )
+
+
+# ---------------------------------------------------------------------------
+# v4.1: compact_and_curate_topic_items (skipped=0 + long offline archival)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_compact_and_curate_topic_items_merges_live_conflicts_and_archives_long_offline(
+    db_env: SimpleNamespace,
+) -> None:
+    ws_id = db_env.workspace_id
+
+    # 1. Live vol=814 lowercase compact vs live vol=0 spaced -> merges cleanly (skipped=0!)
+    live_winner = _make_item(
+        ws_id,
+        keyword="#mouchebébé",
+        platform="instagram",
+        locale="fr-FR",
+        data_origin="live_hybrid",
+        status="candidate",
+        usage_priority="P3观察研究",
+        primary_volume=814,
+        sample_posts=[{"id": "p1", "title": "winner post"}],
+        seo_seed_keyword=None,
+        product_line=None,
+        owner_name=None,
+    )
+    live_zero_spaced = _make_item(
+        ws_id,
+        keyword="mouche bébé",
+        platform="instagram",
+        locale="fr-FR",
+        data_origin="live_tikhub",
+        status="monitored",
+        auto_update_enabled=True,
+        usage_priority="P0必须使用",
+        primary_volume=0,
+        sample_posts=[
+            {"id": "p1", "title": "dup post"},
+            {"id": "p2", "title": "extra post"},
+        ],
+        seo_seed_keyword="mouche bébé",
+        product_line="婴幼儿(P0)",
+        sub_scenario="吸鼻器",
+        english_ref="Nasal Aspirator",
+        meaning_zh="法国 · 吸鼻器",
+        applicable_categories=["吸鼻器"],
+        target_audiences=["新手妈妈"],
+        marketing_channels=["红人营销"],
+        owner_name="Camille",
+    )
+
+    # 2. Already-compact lowercase item with spaced seo_seed_keyword -> PascalCase upgrade
+    lowercase_compact = _make_item(
+        ws_id,
+        keyword="lactationmassager",
+        platform="tiktok",
+        locale="en-GB",
+        country_code="UK",
+        data_origin="live_tikhub",
+        primary_volume=3200,
+        sample_posts=[{"id": "lm1", "title": "lm"}],
+        seo_seed_keyword="lactation massager",
+    )
+
+    # 3. Early offline cartesian long pseudo-word (>26 chars) -> archived & rejected in Phase 2
+    long_offline = _make_item(
+        ws_id,
+        keyword="#BabyEssentialsheavypramonpublictransport",
+        platform="instagram",
+        locale="en-GB",
+        country_code="UK",
+        data_origin="offline_fixture",
+        status="monitored",
+        auto_update_enabled=True,
+        next_scheduled_at=datetime(2026, 12, 25, 0, 0, tzinfo=UTC),
+        usage_priority="P1重点推荐",
+        primary_volume=50000,
+    )
+
+    # 4. Long live_* item (>26 chars) -> NEVER archived by Phase 2!
+    long_live = _make_item(
+        ws_id,
+        keyword="#SuperLongAuthenticLiveMotherBabyTag",
+        platform="instagram",
+        locale="de-DE",
+        country_code="DE",
+        data_origin="live_hybrid",
+        status="monitored",
+        auto_update_enabled=True,
+        usage_priority="P0必须使用",
+        primary_volume=12000,
+        sample_posts=[{"id": "ll1", "title": "keep me"}],
+    )
+
+    db_env.session.add_all(
+        [live_winner, live_zero_spaced, lowercase_compact, long_offline, long_live]
+    )
+    await db_env.session.flush()
+
+    brief = TrendContentBrief(
+        workspace_id=ws_id,
+        primary_item_id=live_zero_spaced.id,
+        hashtag_ids=[str(live_zero_spaced.id)],
+        country_code="FR",
+        locale="fr-FR",
+        title="Curation repoint check",
+        status="draft",
+    )
+    db_env.session.add(brief)
+    await db_env.session.commit()
+
+    # Dry run does not mutate DB
+    dry = await svc.compact_and_curate_topic_items(
+        db_env.session, ws_id, dry_run=True
+    )
+    assert dry["scanned"] == 5
+    assert dry["merged"] == 1
+    assert dry["pascal_upgraded"] == 1
+    assert dry["archived_long_offline"] == 1
+    assert dry["skipped"] == 0
+    assert dry["spaced_remaining"] == 0
+    assert dry["live_count"] == 3
+    assert dry["live_sample_posts"] == 4
+
+    # Real run
+    report = await svc.compact_and_curate_topic_items(
+        db_env.session, ws_id, dry_run=False
+    )
+    assert report["merged"] == 1
+    assert report["pascal_upgraded"] == 1
+    assert report["archived_long_offline"] == 1
+    assert report["skipped"] == 0
+    assert report["spaced_remaining"] == 0
+    assert report["live_count"] == 3
+    assert report["live_sample_posts"] == 4
+
+    async with db_env.session_factory() as verify:
+        winner = await verify.get(TopicRadarItem, live_winner.id)
+        assert winner is not None
+        assert winner.keyword == "MoucheBébé"
+        assert winner.normalized_key == "mouchebébé"
+        assert winner.primary_volume == 814
+        assert winner.usage_priority == "P0必须使用"
+        assert winner.status == "monitored"
+        assert winner.auto_update_enabled is True
+        assert winner.product_line == "婴幼儿(P0)"
+        assert winner.owner_name == "Camille"
+        assert winner.applicable_categories == ["吸鼻器"]
+        assert winner.target_audiences == ["新手妈妈"]
+        assert winner.marketing_channels == ["红人营销"]
+        assert [p["id"] for p in winner.sample_posts] == ["p1", "p2"]
+        assert await verify.get(TopicRadarItem, live_zero_spaced.id) is None
+
+        lm = await verify.get(TopicRadarItem, lowercase_compact.id)
+        assert lm is not None
+        assert lm.keyword == "LactationMassager"
+
+        archived = await verify.get(TopicRadarItem, long_offline.id)
+        assert archived is not None
+        assert archived.usage_priority == "不建议使用"
+        assert archived.status == "archived"
+        assert archived.auto_update_enabled is False
+        assert archived.next_scheduled_at is None
+
+        kept_live = await verify.get(TopicRadarItem, long_live.id)
+        assert kept_live is not None
+        assert kept_live.status == "monitored"
+        assert kept_live.usage_priority == "P0必须使用"
+
+        brief_after = await verify.get(TrendContentBrief, brief.id)
+        assert brief_after is not None
+        assert brief_after.primary_item_id == live_winner.id
+        assert brief_after.hashtag_ids == [str(live_winner.id)]
+
+    # Idempotent 2nd run
+    second = await svc.compact_and_curate_topic_items(
+        db_env.session, ws_id, dry_run=False
+    )
+    assert second["compacted"] == 0
+    assert second["pascal_upgraded"] == 0
+    assert second["merged"] == 0
+    assert second["archived_long_offline"] == 0
+    assert second["skipped"] == 0
+    assert second["spaced_remaining"] == 0
+
+
+# ---------------------------------------------------------------------------
+# v4.1: Anti-504 Controlled Batch Scheduler (restricted cap=8 + priority order)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_scheduler_restricted_cap_priority_order_and_remaining_due_count(
+    db_env: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws_id = db_env.workspace_id
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=UTC)
+    due_at = now - timedelta(hours=2)
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "collection_network_mode", "restricted")
+
+    items: list[TopicRadarItem] = []
+    # 10 due items across P0 / P1 / P3 + 1 rejected item that MUST be excluded.
+    priorities = [
+        "P3观察研究",
+        "P3观察研究",
+        "P1重点推荐",
+        "P1重点推荐",
+        "P1重点推荐",
+        "P0必须使用",
+        "P0必须使用",
+        "P0必须使用",
+        "P0必须使用",
+        "P0必须使用",
+    ]
+    for idx, prio in enumerate(priorities):
+        items.append(
+            _make_item(
+                ws_id,
+                keyword=f"#DueTag{idx}",
+                platform="instagram",
+                locale="de-DE",
+                country_code="DE",
+                status="monitored",
+                auto_update_enabled=True,
+                usage_priority=prio,
+                last_collected_at=now - timedelta(days=idx + 1),
+                next_scheduled_at=due_at,
+            )
+        )
+    rejected_due = _make_item(
+        ws_id,
+        keyword="#RejectedDue",
+        platform="instagram",
+        locale="de-DE",
+        country_code="DE",
+        status="monitored",
+        auto_update_enabled=True,
+        usage_priority="不建议使用",
+        last_collected_at=None,
+        next_scheduled_at=due_at,
+    )
+    db_env.session.add_all([*items, rejected_due])
+    await db_env.session.commit()
+
+    refreshed_keywords: list[str] = []
+
+    async def fake_refresh(
+        session: Any, workspace: Any, item_id: uuid.UUID, *, now: datetime | None = None
+    ) -> Any:
+        row = await session.get(TopicRadarItem, item_id)
+        assert row is not None
+        refreshed_keywords.append(row.keyword)
+        row.last_collected_at = now
+        row.next_scheduled_at = (now or datetime.now(UTC)) + timedelta(hours=24)
+        await session.commit()
+        return SimpleNamespace(
+            item=row,
+            run=SimpleNamespace(status="success", task_run_id=uuid.uuid4()),
+        )
+
+    monkeypatch.setattr(svc, "refresh_item", fake_refresh)
+
+    outcome = await svc.run_due_auto_updates(
+        db_env.session,
+        db_env.workspace,
+        now=now,
+        limit=100,
+    )
+    assert outcome.network_mode == "restricted"
+    assert outcome.processed == 8
+    assert outcome.succeeded == 8
+    assert outcome.refreshed_count == 8
+    assert outcome.failed == 0
+    assert outcome.failed_count == 0
+    assert outcome.remaining_due_count == 2  # 10 eligible due - 8 processed (rejected excluded)
+    assert "#RejectedDue" not in refreshed_keywords
+    # First 5 refreshed must be the 5 P0 items, followed by the 3 P1 items (not P3).
+    assert set(refreshed_keywords[:5]) == {f"#DueTag{i}" for i in range(5, 10)}
+    assert set(refreshed_keywords[5:8]) == {f"#DueTag{i}" for i in range(2, 5)}
+
+    # Explicit max_items overrides restricted cap (run remaining 2 with max_items=1 -> 1 left).
+    outcome2 = await svc.run_due_auto_updates(
+        db_env.session,
+        db_env.workspace,
+        now=now,
+        limit=100,
+        max_items=1,
+    )
+    assert outcome2.processed == 1
+    assert outcome2.refreshed_count == 1
+    assert outcome2.remaining_due_count == 1

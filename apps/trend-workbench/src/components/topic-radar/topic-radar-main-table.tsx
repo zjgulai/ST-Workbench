@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
 import type { TopicRadarItem } from "@/lib/api/topic-radar";
 import {
   HASHTAG_COLUMNS,
@@ -27,11 +26,21 @@ import {
   trendBadgeVariant,
   type HashtagColumnKey,
 } from "@/lib/topic-radar";
+import {
+  getColumnAriaSort,
+  type TableSortDir,
+} from "@/lib/interaction/table-sort";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import { cn } from "@/lib/utils";
 import { VolumeDeltaPulse } from "@/components/powertools";
 import { Button } from "@/components/ui/button";
-import { Icon } from "@/components/ui/icon";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Icon,
+  RefreshCw,
+} from "@/components/ui/icon";
 import type { TableViewMode } from "./topic-radar-filters";
 
 export type VolumeDeltaEntry = Readonly<{
@@ -47,6 +56,9 @@ export type TopicRadarMainTableProps = Readonly<{
   limit: number;
   currentPage: number;
   totalPages: number;
+  sortBy?: string;
+  sortDir?: TableSortDir;
+  onToggleSort?: (sortKey: string) => void;
   volumeDeltas: Readonly<Record<string, VolumeDeltaEntry | undefined>>;
   refreshingItemId: string | null;
   savingPriorityItemId: string | null;
@@ -62,16 +74,34 @@ const COMPACT_COLUMNS: readonly Readonly<{
   key: string;
   label: string;
   align: "left" | "right";
+  sortKey?: string;
 }>[] = [
   { key: "hashtag", label: "Hashtag", align: "left" },
   { key: "status", label: "状态", align: "left" },
   { key: "country_platform", label: "市场 · 平台", align: "left" },
-  { key: "primary_volume", label: "原生量级", align: "right" },
-  { key: "heat_trend", label: "趋势", align: "left" },
-  { key: "usage_priority", label: "使用优先级", align: "left" },
+  {
+    key: "primary_volume",
+    label: "原生量级",
+    align: "right",
+    sortKey: "primary_volume",
+  },
+  { key: "heat_trend", label: "趋势", align: "left", sortKey: "trend" },
+  {
+    key: "usage_priority",
+    label: "使用优先级",
+    align: "left",
+    sortKey: "priority",
+  },
   { key: "marketing_channels", label: "适用渠道", align: "left" },
   { key: "actions", label: "操作", align: "right" },
 ];
+
+const FULL_SORT_KEY_MAP: Readonly<Partial<Record<HashtagColumnKey, string>>> = {
+  primary_volume: "primary_volume",
+  heat_trend: "trend",
+  usage_priority: "priority",
+  data_updated_at: "updated_at",
+};
 
 function statusMeta(item: TopicRadarItem): { label: string; dotVar: string } {
   if (item.status === "monitored") {
@@ -319,6 +349,9 @@ export function TopicRadarMainTable({
   limit,
   currentPage,
   totalPages,
+  sortBy = "default",
+  sortDir,
+  onToggleSort,
   volumeDeltas,
   refreshingItemId,
   savingPriorityItemId,
@@ -329,6 +362,8 @@ export function TopicRadarMainTable({
   onPrevPage,
   onNextPage,
 }: TopicRadarMainTableProps) {
+  const sortState = { sortBy, sortDir };
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
@@ -338,24 +373,61 @@ export function TopicRadarMainTable({
         <p>点击任意行打开右侧详情抽屉；点击优先级可直接原地修改。</p>
       </div>
 
-      <div className="powertools-card overflow-x-auto">
+      <div className="powertools-card max-h-[74vh] overflow-auto">
         {viewMode === "compact" ? (
           <table className="w-full min-w-[980px] border-collapse text-left text-[13px] leading-[20px]">
             <caption className="sr-only">Hashtag 词库精简 8 列视图</caption>
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--bg-card)]">
               <tr className="border-b border-[var(--border-hairline)] text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
-                {COMPACT_COLUMNS.map((column) => (
-                  <th
-                    key={column.key}
-                    scope="col"
-                    className={cn(
-                      "whitespace-nowrap px-4 py-3 font-medium",
-                      column.align === "right" ? "text-right" : "text-left",
-                    )}
-                  >
-                    {column.label}
-                  </th>
-                ))}
+                {COMPACT_COLUMNS.map((column) => {
+                  const ariaSort = column.sortKey
+                    ? getColumnAriaSort(sortState, column.sortKey)
+                    : undefined;
+                  return (
+                    <th
+                      key={column.key}
+                      scope="col"
+                      aria-sort={ariaSort}
+                      className={cn(
+                        "sticky top-0 z-10 whitespace-nowrap bg-[var(--bg-card)] px-4 py-3 font-medium",
+                        column.align === "right" ? "text-right" : "text-left",
+                      )}
+                    >
+                      {column.sortKey && onToggleSort ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSort(column.sortKey!)}
+                          aria-label={`按${column.label}排序`}
+                          className={cn(
+                            "inline-flex items-center gap-1 font-medium text-inherit transition-colors duration-[120ms] hover:text-[var(--text-primary)]",
+                            column.align === "right"
+                              ? "ml-auto justify-end"
+                              : "justify-start",
+                          )}
+                        >
+                          <span>{column.label}</span>
+                          <Icon
+                            icon={
+                              ariaSort === "ascending"
+                                ? ArrowUp
+                                : ariaSort === "descending"
+                                  ? ArrowDown
+                                  : ArrowUpDown
+                            }
+                            size={12}
+                            className={
+                              ariaSort === "none"
+                                ? "text-[var(--text-muted)]"
+                                : "text-[var(--brand-primary)]"
+                            }
+                          />
+                        </button>
+                      ) : (
+                        column.label
+                      )}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -515,22 +587,57 @@ export function TopicRadarMainTable({
             <caption className="sr-only">
               《欧洲社媒 Hashtag 地图》完整 15 列视图
             </caption>
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--bg-card)]">
               <tr className="border-b border-[var(--border-hairline)] text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
-                {HASHTAG_COLUMNS.map((column) => (
-                  <th
-                    key={column.key}
-                    scope="col"
-                    className={cn(
-                      "whitespace-nowrap px-3 py-3 font-medium",
-                      column.key === "primary_volume"
-                        ? "text-right"
-                        : "text-left",
-                    )}
-                  >
-                    {column.label}
-                  </th>
-                ))}
+                {HASHTAG_COLUMNS.map((column) => {
+                  const sortKey = FULL_SORT_KEY_MAP[column.key];
+                  const ariaSort = sortKey
+                    ? getColumnAriaSort(sortState, sortKey)
+                    : undefined;
+                  const isRight = column.key === "primary_volume";
+                  return (
+                    <th
+                      key={column.key}
+                      scope="col"
+                      aria-sort={ariaSort}
+                      className={cn(
+                        "sticky top-0 z-10 whitespace-nowrap bg-[var(--bg-card)] px-3 py-3 font-medium",
+                        isRight ? "text-right" : "text-left",
+                      )}
+                    >
+                      {sortKey && onToggleSort ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSort(sortKey)}
+                          aria-label={`按${column.label}排序`}
+                          className={cn(
+                            "inline-flex items-center gap-1 font-medium text-inherit transition-colors duration-[120ms] hover:text-[var(--text-primary)]",
+                            isRight ? "ml-auto justify-end" : "justify-start",
+                          )}
+                        >
+                          <span>{column.label}</span>
+                          <Icon
+                            icon={
+                              ariaSort === "ascending"
+                                ? ArrowUp
+                                : ariaSort === "descending"
+                                  ? ArrowDown
+                                  : ArrowUpDown
+                            }
+                            size={12}
+                            className={
+                              ariaSort === "none"
+                                ? "text-[var(--text-muted)]"
+                                : "text-[var(--brand-primary)]"
+                            }
+                          />
+                        </button>
+                      ) : (
+                        column.label
+                      )}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">

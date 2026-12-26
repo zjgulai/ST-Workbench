@@ -14,13 +14,13 @@ max_results, snapshot_version) 输入必须产出完全一致的结果。
 from __future__ import annotations
 
 import hashlib
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from data_intelligence_hub.services.topic_radar_metrics import (
     extract_platform_metrics,
+    format_hashtag_display,
     normalize_topic_key,
 )
 from data_intelligence_hub.topic_radar_constants import (
@@ -388,10 +388,7 @@ def _hash_int(*parts: object) -> int:
 
 
 def _compact_hashtag(keyword: str) -> str:
-    text = unicodedata.normalize("NFC", keyword).strip()
-    while text.startswith("#"):
-        text = text[1:].strip()
-    return "".join(text.split())
+    return format_hashtag_display(keyword).lstrip("#")
 
 
 def _raw_metrics_for(

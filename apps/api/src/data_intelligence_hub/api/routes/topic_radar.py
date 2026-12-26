@@ -66,7 +66,7 @@ from data_intelligence_hub.services.live_quota_ledger import (
     resolve_active_topic_provider,
 )
 from data_intelligence_hub.services.topic_radar_metrics import (
-    format_hashtag_display,
+    resolve_item_hashtag_display,
 )
 from data_intelligence_hub.services.topic_radar_seo import (
     estimate_seo_parse_quota,
@@ -211,7 +211,9 @@ def _item_response(item: Any) -> TopicRadarItemResponse:
     payload.update(
         {
             "platform_code": platform_to_short_code(item.platform),
-            "hashtag_display": format_hashtag_display(item.keyword),
+            "hashtag_display": resolve_item_hashtag_display(
+                item.keyword, item.seo_seed_keyword, item.seed_keyword
+            ),
             "country_code": item.country_code or locale_to_country(item.locale),
             "tag_type": item.tag_type or word_type_to_tag_type(item.word_type),
             "stat_caliber": item.stat_caliber
@@ -252,6 +254,10 @@ def _parse_filters(
     freshness_status: str | None = None,
     data_origin: str | None = None,
     product_line: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    exclude_rejected: bool = True,
+    include_rejected: bool = False,
 ) -> TopicItemFilters:
     return TopicItemFilters(
         locale=locale or None,
@@ -275,6 +281,10 @@ def _parse_filters(
         data_origin=data_origin or None,
         product_line=product_line or None,
         sort=sort,
+        sort_by=sort_by or None,
+        sort_dir=sort_dir or None,
+        exclude_rejected=exclude_rejected,
+        include_rejected=include_rejected,
         limit=limit,
         offset=offset,
     )
@@ -648,7 +658,11 @@ async def list_topic_radar_items(
     freshness_status: Annotated[str | None, Query()] = None,
     data_origin: Annotated[str | None, Query()] = None,
     product_line: Annotated[str | None, Query()] = None,
-    sort: Annotated[str, Query()] = "heat_desc",
+    sort: Annotated[str, Query()] = "default",
+    sort_by: Annotated[str | None, Query()] = None,
+    sort_dir: Annotated[str | None, Query()] = None,
+    exclude_rejected: Annotated[bool, Query()] = True,
+    include_rejected: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> TopicRadarItemListResponse:
@@ -674,6 +688,10 @@ async def list_topic_radar_items(
         data_origin=data_origin,
         product_line=product_line,
         sort=sort,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        exclude_rejected=exclude_rejected,
+        include_rejected=include_rejected,
         limit=limit,
         offset=offset,
     )
@@ -715,7 +733,11 @@ async def export_topic_radar_items(
     data_origin: Annotated[str | None, Query()] = None,
     product_line: Annotated[str | None, Query()] = None,
     include_seo_cols: Annotated[bool, Query()] = False,
-    sort: Annotated[str, Query()] = "heat_desc",
+    sort: Annotated[str, Query()] = "default",
+    sort_by: Annotated[str | None, Query()] = None,
+    sort_dir: Annotated[str | None, Query()] = None,
+    exclude_rejected: Annotated[bool, Query()] = True,
+    include_rejected: Annotated[bool, Query()] = False,
 ) -> Response:
     filters = _parse_filters(
         locale=locale,
@@ -739,6 +761,10 @@ async def export_topic_radar_items(
         data_origin=data_origin,
         product_line=product_line,
         sort=sort,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        exclude_rejected=exclude_rejected,
+        include_rejected=include_rejected,
         limit=50,
         offset=0,
     )
@@ -982,9 +1008,13 @@ async def run_topic_radar_scheduler(
     session: SessionDep,
     context: AuthContextDep,
     payload: SchedulerRunRequest | None = None,
+    max_items: Annotated[int | None, Query(ge=1, le=500)] = None,
 ) -> SchedulerRunResponse:
     request = payload or SchedulerRunRequest()
     now: datetime | None = request.now
+    resolved_max_items = (
+        max_items if max_items is not None else request.max_items
+    )
     try:
         outcome = await run_due_auto_updates(
             session,
@@ -992,6 +1022,7 @@ async def run_topic_radar_scheduler(
             now=now,
             force=request.force,
             limit=request.limit,
+            max_items=resolved_max_items,
         )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
@@ -999,6 +1030,10 @@ async def run_topic_radar_scheduler(
         processed=outcome.processed,
         succeeded=outcome.succeeded,
         failed=outcome.failed,
+        refreshed_count=outcome.refreshed_count,
+        failed_count=outcome.failed_count,
+        remaining_due_count=outcome.remaining_due_count,
+        network_mode=outcome.network_mode,
         results=[
             SchedulerItemResult(
                 item_id=item.item_id,

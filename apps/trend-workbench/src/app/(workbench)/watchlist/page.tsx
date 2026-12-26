@@ -3,15 +3,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import { CalendarClock, Play } from "lucide-react";
 import {
   Activity,
-  CalendarClock,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Clock,
-  Play,
+  Icon,
   RefreshCw,
   Search,
   Target,
-} from "lucide-react";
+} from "@/components/ui/icon";
+import {
+  formatWatchlistBatchFeedback,
+  getColumnAriaSort,
+  nextTableSortState,
+  type TableSortDir,
+} from "@/lib/interaction/table-sort";
 import {
   batchUpdateTopicRadarAutoUpdate,
   batchUpdateTopicRadarStatus,
@@ -57,7 +66,6 @@ import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
 import { CheckboxChip } from "@/components/ui/form-controls";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
-import { Icon } from "@/components/ui/icon";
 import { WatchlistBatchHistory } from "@/components/watchlist/watchlist-batch-history";
 import {
   buildWatchlistKpiSummary,
@@ -72,6 +80,7 @@ import {
 } from "@/components/watchlist/watchlist-helpers";
 
 type WatchlistTab = "monitored" | "p0p1" | "all";
+type WatchlistSortColumn = "primary_volume" | "freshness" | "updated_at";
 
 const PLATFORM_FILTER_FALLBACK = [
   "instagram",
@@ -110,7 +119,10 @@ export default function WatchlistPage() {
   const [countryFilter, setCountryFilter] = useState("");
   const [platformFilter, setPlatformFilter] = useState("");
   const [freshnessFilter, setFreshnessFilter] = useState("");
-  const [sort, setSort] = useState("last_collected_desc");
+  const [sort, setSort] = useState("default");
+  const [sortBy, setSortBy] = useState<string>("default");
+  const [sortDir, setSortDir] = useState<TableSortDir | undefined>(undefined);
+  const [sortColumn, setSortColumn] = useState<WatchlistSortColumn | null>(null);
   const [autoOnly, setAutoOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -132,7 +144,7 @@ export default function WatchlistPage() {
 
   const [showScheduler, setShowScheduler] = useState(false);
   const [schedulerForce, setSchedulerForce] = useState(false);
-  const [schedulerLimit, setSchedulerLimit] = useState(20);
+  const [schedulerLimit, setSchedulerLimit] = useState(8);
   const [schedulerResult, setSchedulerResult] =
     useState<SchedulerRunResponse | null>(null);
   const [schedulerError, setSchedulerError] = useState<string | null>(null);
@@ -177,7 +189,9 @@ export default function WatchlistPage() {
       platform: platformFilter || undefined,
       freshness_status: freshnessFilter || undefined,
       q: debouncedQ || undefined,
-      sort,
+      sort: sortDir ? undefined : sort,
+      sort_by: sortBy || undefined,
+      sort_dir: sortDir,
     };
     if (activeTab === "monitored") {
       return { ...base, status: "monitored", limit: 200, offset: 0 };
@@ -185,7 +199,7 @@ export default function WatchlistPage() {
     if (activeTab === "all") {
       return { ...base, limit: 200, offset: 0 };
     }
-    return { ...base, limit: 500, offset: 0, sort: "priority_desc" };
+    return { ...base, limit: 500, offset: 0 };
   }, [
     activeTab,
     countryFilter,
@@ -193,6 +207,8 @@ export default function WatchlistPage() {
     freshnessFilter,
     debouncedQ,
     sort,
+    sortBy,
+    sortDir,
   ]);
 
   const listKey = JSON.stringify(listFilters);
@@ -365,35 +381,58 @@ export default function WatchlistPage() {
   });
 
   const schedulerMutation = useMutation({
-    mutationFn: () => {
-      const safeLimit = Number.isFinite(schedulerLimit)
-        ? Math.max(1, Math.min(500, schedulerLimit))
-        : 20;
+    mutationFn: (override?: { force?: boolean; limit?: number }) => {
+      const requestedLimit = override?.limit ?? schedulerLimit;
+      const safeLimit = Number.isFinite(requestedLimit)
+        ? Math.max(1, Math.min(500, requestedLimit))
+        : 8;
+      const effectiveForce = override?.force ?? schedulerForce;
       return runTopicRadarScheduler({
-        force: schedulerForce,
+        force: effectiveForce,
         limit: safeLimit,
+        max_items: safeLimit,
       });
     },
-    onSuccess: (outcome) => {
-      const safeLimit = Number.isFinite(schedulerLimit)
-        ? Math.max(1, Math.min(500, schedulerLimit))
-        : 20;
+    onSuccess: (outcome, override) => {
+      const requestedLimit = override?.limit ?? schedulerLimit;
+      const safeLimit = Number.isFinite(requestedLimit)
+        ? Math.max(1, Math.min(500, requestedLimit))
+        : 8;
+      const effectiveForce = override?.force ?? schedulerForce;
+      const formatted = formatWatchlistBatchFeedback(outcome);
       setSchedulerResult(outcome);
       setSchedulerError(null);
+      setActionError(null);
       setSessionBatchRuns((prev) => [
-        toSessionBatchRunRecord(outcome, schedulerForce, safeLimit),
+        toSessionBatchRunRecord(outcome, effectiveForce, safeLimit),
         ...prev.slice(0, 19),
       ]);
-      setFeedback(
-        `批量刷新完成：处理 ${outcome.processed} 条，成功 ${outcome.succeeded} 条，失败 ${outcome.failed} 条`,
-      );
+      setFeedback(formatted.banner);
       invalidateAll();
     },
     onError: (error) => {
       setSchedulerResult(null);
       setSchedulerError(getErrorMessage(error));
+      setActionError(getErrorMessage(error));
     },
   });
+
+  function handleToggleWatchlistSort(column: WatchlistSortColumn): void {
+    const next = nextTableSortState(
+      { sortBy: sortColumn ?? "default", sortDir },
+      column,
+    );
+    if (next.sortDir) {
+      setSortColumn(column);
+      setSortBy(column === "freshness" ? "updated_at" : column);
+      setSortDir(next.sortDir);
+    } else {
+      setSortColumn(null);
+      setSort("default");
+      setSortBy("default");
+      setSortDir(undefined);
+    }
+  }
 
   const countryOptions = useMemo(
     () => metaCountryOptions(metaQuery.data),
@@ -538,6 +577,25 @@ export default function WatchlistPage() {
             >
               <Icon icon={CalendarClock} size={14} />
               批量刷新
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={schedulerMutation.isPending}
+              onClick={() =>
+                schedulerMutation.mutate({ force: false, limit: 8 })
+              }
+              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+            >
+              <Icon
+                icon={schedulerMutation.isPending ? RefreshCw : Play}
+                size={14}
+                className={
+                  schedulerMutation.isPending ? "animate-spin" : undefined
+                }
+              />
+              立即补采监测词
             </Button>
             <Button
               type="button"
@@ -799,7 +857,13 @@ export default function WatchlistPage() {
             <select
               aria-label="排序方式"
               value={sort}
-              onChange={(event) => setSort(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSort(value);
+                setSortColumn(null);
+                setSortBy(value === "default" ? "default" : "");
+                setSortDir(undefined);
+              }}
               className="h-[36px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
             >
               {SORT_OPTIONS.map((opt) => (
@@ -845,11 +909,14 @@ export default function WatchlistPage() {
           aria-label="重点监测清单"
           className="powertools-card overflow-hidden p-[var(--density-card-pad)]"
         >
-          <div className="overflow-x-auto">
+          <div className="max-h-[72vh] overflow-auto">
             <table className="w-full min-w-[920px] border-collapse text-left text-[13px] leading-[20px]">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-[var(--bg-card)]">
                 <tr className="border-b border-[var(--border-hairline)] text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
-                  <th scope="col" className="w-10 py-2.5 pr-3">
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-10 w-10 bg-[var(--bg-card)] py-2.5 pr-3"
+                  >
                     <input
                       type="checkbox"
                       aria-label="全选当前显示词条"
@@ -864,22 +931,86 @@ export default function WatchlistPage() {
                       }
                     />
                   </th>
-                  <th scope="col" className="py-2.5 pr-4 font-medium">
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                  >
                     Hashtag
                   </th>
-                  <th scope="col" className="py-2.5 pr-4 text-right font-medium">
-                    当前话题量
-                  </th>
-                  <th scope="col" className="py-2.5 pr-4 font-medium">
-                    刷新时效
-                  </th>
-                  <th scope="col" className="py-2.5 pr-4 font-medium">
-                    上次更新时间
-                  </th>
-                  <th scope="col" className="py-2.5 pr-4 font-medium">
+                  {(
+                    [
+                      {
+                        col: "primary_volume" as const,
+                        label: "当前话题量",
+                        align: "right" as const,
+                      },
+                      {
+                        col: "freshness" as const,
+                        label: "刷新时效",
+                        align: "left" as const,
+                      },
+                      {
+                        col: "updated_at" as const,
+                        label: "上次更新时间",
+                        align: "left" as const,
+                      },
+                    ] as const
+                  ).map(({ col, label, align }) => {
+                    const ariaSort = getColumnAriaSort(
+                      { sortBy: sortColumn ?? "default", sortDir },
+                      col,
+                    );
+                    return (
+                      <th
+                        key={col}
+                        scope="col"
+                        aria-sort={ariaSort}
+                        className={
+                          align === "right"
+                            ? "sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 text-right font-medium"
+                            : "sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleToggleWatchlistSort(col)}
+                          aria-label={`按${label}排序`}
+                          className={
+                            align === "right"
+                              ? "ml-auto inline-flex items-center justify-end gap-1 font-medium text-inherit transition-colors duration-[120ms] hover:text-[var(--text-primary)]"
+                              : "inline-flex items-center justify-start gap-1 font-medium text-inherit transition-colors duration-[120ms] hover:text-[var(--text-primary)]"
+                          }
+                        >
+                          <span>{label}</span>
+                          <Icon
+                            icon={
+                              ariaSort === "ascending"
+                                ? ArrowUp
+                                : ariaSort === "descending"
+                                  ? ArrowDown
+                                  : ArrowUpDown
+                            }
+                            size={12}
+                            className={
+                              ariaSort === "none"
+                                ? "text-[var(--text-muted)]"
+                                : "text-[var(--brand-primary)]"
+                            }
+                          />
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                  >
                     自动更新状态
                   </th>
-                  <th scope="col" className="py-2.5 text-right font-medium">
+                  <th
+                    scope="col"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 text-right font-medium"
+                  >
                     操作
                   </th>
                 </tr>
@@ -1098,7 +1229,7 @@ export default function WatchlistPage() {
               type="button"
               variant="primary"
               disabled={schedulerMutation.isPending}
-              onClick={() => schedulerMutation.mutate()}
+              onClick={() => schedulerMutation.mutate(undefined)}
               className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
             >
               <Icon
@@ -1121,7 +1252,7 @@ export default function WatchlistPage() {
               min={1}
               max={500}
               value={schedulerLimit}
-              hint="允许范围 1 到 500 条"
+              hint="默认每次优先补采 8 条，允许范围 1 到 500 条"
               onChange={(event) =>
                 setSchedulerLimit(Number(event.target.value))
               }
@@ -1150,8 +1281,10 @@ export default function WatchlistPage() {
           {schedulerResult ? (
             <section className="flex flex-col gap-2 text-[12px] leading-[18px]">
               <p className="font-medium tabular-nums text-[var(--text-primary)]">
-                刷新完成：共处理 {schedulerResult.processed} 条，成功{" "}
-                {schedulerResult.succeeded} 条，失败 {schedulerResult.failed} 条
+                {formatWatchlistBatchFeedback(schedulerResult).modalSummary}
+              </p>
+              <p className="tabular-nums text-[var(--text-secondary)]">
+                {formatWatchlistBatchFeedback(schedulerResult).modalProgress}
               </p>
               {schedulerResult.results.length > 0 ? (
                 <ul className="flex max-h-[260px] flex-col divide-y divide-[var(--border-subtle)] overflow-y-auto">

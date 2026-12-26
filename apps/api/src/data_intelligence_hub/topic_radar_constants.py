@@ -232,15 +232,28 @@ def normalize_seo_word_type(value: str) -> str:
         return cleaned
 
 
+_COMPACT_HASHTAG_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\s\-\u2010-\u2015.,!?;:'\"()\[\]{}<>/\\|@#$%^&*+=~`_·・，。、！？；：（）【】《》]+"
+)
+
+
+def _pascal_compact_token(token: str) -> str:
+    first = token[0]
+    head = first if first == "ß" else first.upper()
+    return head + token[1:]
+
+
 def derive_compact_hashtag(phrase: str) -> str:
-    normalized = unicodedata.normalize("NFC", phrase).strip().lstrip("#")
-    # Remove whitespace, hyphens, and punctuation while preserving international letters/diacritics.
-    compact = re.sub(
-        r"[\s\-\u2010-\u2015.,!?;:'\"()\[\]{}<>/\\|@#$%^&*+=~`_·・，。、！？；：（）【】《》]+",
-        "",
-        normalized,
-    )
-    return f"#{compact}"
+    normalized = unicodedata.normalize("NFC", phrase).strip()
+    while normalized.startswith("#"):
+        normalized = normalized[1:].strip()
+    # Split on whitespace/hyphens/punctuation while preserving diacritics.
+    tokens = [token for token in _COMPACT_HASHTAG_SPLIT_RE.split(normalized) if token]
+    if not tokens:
+        return "#"
+    if len(tokens) == 1:
+        return f"#{tokens[0]}"
+    return f"#{''.join(_pascal_compact_token(token) for token in tokens)}"
 
 # ------------------------------------------------------------------------------
 # 存量常量 (保持不变)
