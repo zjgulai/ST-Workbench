@@ -533,6 +533,13 @@ function assertXlsxCompactHashtags(buf) {
 }
 
 const TELEMETRY_BENIGN_SCHEMA_KEYS = new Set(["channel_key", "color_token"]);
+const TELEMETRY_ALLOWED_CHANNEL_KEYS = new Set([
+  "tikhub_instagram",
+  "tikhub_tiktok",
+  "tikhub_youtube",
+  "monid_ig_calibrate",
+  "exa_community",
+]);
 const TELEMETRY_FORBIDDEN_KEY_RE =
   /(?:api[_-]?key|apikey|secret|token|password|passwd|credential|authorization|bearer|private[_-]?key|access_key|secret_key|cookie|^key$)/i;
 const TELEMETRY_RAW_SECRET_VALUE_PATTERNS = [
@@ -568,10 +575,15 @@ function verifyTelemetryZeroSecrets(payload) {
           if (typeof value !== "string" || !/^--cat-[1-6]$/.test(value)) {
             offenders.push(`${path}.${key}: unexpected color_token value`);
           }
+          continue;
         } else if (key === "channel_key") {
-          if (typeof value !== "string" || !/^[a-z0-9_]+$/.test(value)) {
+          if (
+            typeof value !== "string" ||
+            !TELEMETRY_ALLOWED_CHANNEL_KEYS.has(value)
+          ) {
             offenders.push(`${path}.${key}: unexpected channel_key value`);
           }
+          continue;
         }
       } else if (TELEMETRY_FORBIDDEN_KEY_RE.test(key)) {
         offenders.push(`${path}.${key}: forbidden secret-like field name`);
