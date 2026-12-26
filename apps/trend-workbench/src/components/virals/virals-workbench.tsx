@@ -1,13 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import {
+  Check,
   ClipboardList,
+  Copy,
   FileText,
   Flame,
+  MessageSquareText,
   RefreshCw,
+  Search,
+  Video,
 } from "lucide-react";
 import {
   fetchViralMechanismDetail,
@@ -25,15 +30,24 @@ import {
   formatMillionPlay,
   getViralClusterId,
 } from "@/lib/trend-workbench";
+import {
+  moveFocusedIndex,
+  shouldIgnoreTriageKeyEvent,
+  type KeyEventTargetLike,
+} from "@/lib/interaction/triage-queue";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/ui/page-header";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
-import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
-import { InputField } from "@/components/ui/input-field";
-import { CheckboxChip } from "@/components/ui/form-controls";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Icon } from "@/components/ui/icon";
+import { HeroKpiCard } from "@/components/powertools";
+import {
+  buildViralOutlineText,
+  resolveActTimecode,
+  resolveRecommendationDotVar,
+  summarizeViralMechanisms,
+} from "@/components/virals/virals-helpers";
 
 const ACT_HEADINGS = [
   "0-3 秒怎么抓人",
@@ -53,6 +67,8 @@ const FALLBACK_SEGMENTS: ViralThreeActSegment[] = ACT_HEADINGS.map(
     evidence_anchor: "",
   }),
 );
+
+type CopyState = "idle" | "copied" | "failed";
 
 function formatPercent(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -99,19 +115,23 @@ function clusterIsSeasonalSkewed(cluster: ViralMechanismCluster): boolean {
 }
 
 function resolveClusterSummary(cluster: ViralMechanismCluster): string {
-  const summary =
+  return (
     cluster.summary?.trim() ||
     cluster.saturation?.summary?.trim() ||
     cluster.definition?.trim() ||
-    "";
-  return summary;
+    ""
+  );
 }
 
 function resolveDifficultyLabel(cluster: ViralMechanismCluster): string {
   const explicit = cluster.difficulty_label?.trim();
   if (explicit) return explicit;
   const text = `${cluster.name ?? ""} ${cluster.definition ?? ""}`;
-  if (/教程|实操|实测|纪实|实验|拆解|测评|演示|ASMR|剧情|演绎|科普|辟谣|对比/.test(text)) {
+  if (
+    /教程|实操|实测|纪实|实验|拆解|测评|演示|ASMR|剧情|演绎|科普|辟谣|对比/.test(
+      text,
+    )
+  ) {
     return "需要实拍演示";
   }
   return "上手容易";
@@ -127,13 +147,6 @@ function resolveRecommendationLabel(cluster: ViralMechanismCluster): string {
   if (status.includes("待观察") || status.includes("小样本")) return "待观察";
   if (status.includes("常青")) return "常青稳健";
   return "值得参考";
-}
-
-function recommendationVariant(label: string): StatusBadgeVariant {
-  if (label.includes("优先") || label.includes("推荐")) return "success";
-  if (label.includes("节日") || label.includes("热点")) return "warning";
-  if (label.includes("竞争") || label.includes("待观察")) return "neutral";
-  return "info";
 }
 
 function formatHashtag(tag: string | undefined): string {
@@ -153,21 +166,6 @@ function resolveActHeading(
   return ACT_HEADINGS[index] ?? (stage || "待更新");
 }
 
-function resolveActTime(
-  segment: ViralThreeActSegment,
-  index: number,
-): string {
-  const range =
-    segment.time_range?.trim() ||
-    segment.timeframe?.trim() ||
-    segment.window?.trim() ||
-    "";
-  if ((ACT_TIME_RANGES as readonly string[]).includes(range)) {
-    return range;
-  }
-  return ACT_TIME_RANGES[index] ?? (range || "待更新");
-}
-
 export function ViralsWorkbench() {
   const router = useRouter();
   const [onlyHighLowSat, setOnlyHighLowSat] = useState(false);
@@ -177,6 +175,7 @@ export function ViralsWorkbench() {
     null,
   );
   const [sampleNoteOpen, setSampleNoteOpen] = useState(false);
+  const [outlineCopyState, setOutlineCopyState] = useState<CopyState>("idle");
 
   const summaryQuery = useQuery({
     queryKey: ["trend-workbench", "virals", "summary"],
@@ -189,6 +188,10 @@ export function ViralsWorkbench() {
     summary?.evidence_boundary?.source_state === "not_built";
 
   const mechanisms = useMemo(() => summary?.mechanisms ?? [], [summary]);
+  const mechanismStats = useMemo(
+    () => summarizeViralMechanisms(mechanisms),
+    [mechanisms],
+  );
   const filteredMechanisms = useMemo(
     () =>
       filterViralMechanisms(mechanisms, {
@@ -209,6 +212,48 @@ export function ViralsWorkbench() {
   }, [mechanisms]);
 
   const activeClusterId = selectedClusterId ?? defaultClusterId;
+
+  useEffect(() => {
+    setOutlineCopyState("idle");
+  }, [activeClusterId]);
+
+  useEffect(() => {
+    if (sampleNoteOpen || filteredMechanisms.length === 0) return;
+
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        shouldIgnoreTriageKeyEvent(
+          event.target as KeyEventTargetLike | null | undefined,
+        )
+      ) {
+        return;
+      }
+      const isNext =
+        event.key === "j" || event.key === "J" || event.key === "ArrowDown";
+      const isPrev =
+        event.key === "k" || event.key === "K" || event.key === "ArrowUp";
+      if (!isNext && !isPrev) return;
+
+      event.preventDefault();
+      const currentIndex = filteredMechanisms.findIndex(
+        (item) => getViralClusterId(item) === activeClusterId,
+      );
+      const nextIndex = moveFocusedIndex(
+        currentIndex,
+        filteredMechanisms.length,
+        isNext ? "next" : "prev",
+      );
+      const nextItem = filteredMechanisms[nextIndex];
+      const nextId = nextItem ? getViralClusterId(nextItem) : "";
+      if (nextId) {
+        setSelectedClusterId(nextId);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeClusterId, filteredMechanisms, sampleNoteOpen]);
 
   const detailQuery = useQuery({
     queryKey: ["trend-workbench", "virals", "mechanism", activeClusterId],
@@ -271,8 +316,30 @@ export function ViralsWorkbench() {
     detail?.representative_videos ?? [];
   const linkedComments: ViralLinkedComment[] = detail?.linked_comments ?? [];
 
+  function handleCopyOutline(): void {
+    if (!cluster) return;
+    const outlineText = buildViralOutlineText(
+      cluster,
+      displaySegments,
+      resolveActHeading,
+    );
+    setOutlineCopyState("copied");
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      setOutlineCopyState("failed");
+      return;
+    }
+    void navigator.clipboard.writeText(outlineText).catch(() => {
+      setOutlineCopyState("failed");
+    });
+  }
+
+  const clusterRecLabel = cluster
+    ? resolveRecommendationLabel(cluster)
+    : "";
+  const clusterRecDotVar = resolveRecommendationDotVar(clusterRecLabel);
+
   return (
-    <>
+    <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title="热门视频拍法参考"
         subtitle={`基于 ${nVideosText} 条高互动母婴视频归纳可复用的前 3 秒开场套路（已单独标记节日热点视频）`}
@@ -282,6 +349,17 @@ export function ViralsWorkbench() {
               type="button"
               variant="secondary"
               size="sm"
+              className="rounded-[9999px] px-3 py-1"
+              onClick={() => setSampleNoteOpen(true)}
+            >
+              <Icon icon={FileText} size={14} />
+              样本说明
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="rounded-[9999px] px-3 py-1"
               onClick={handleRefresh}
               disabled={isRefreshing}
             >
@@ -291,15 +369,6 @@ export function ViralsWorkbench() {
                 className={isRefreshing ? "animate-spin" : undefined}
               />
               刷新
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setSampleNoteOpen(true)}
-            >
-              <Icon icon={FileText} size={14} />
-              样本说明
             </Button>
           </>
         }
@@ -332,9 +401,7 @@ export function ViralsWorkbench() {
         />
       ) : null}
 
-      {summary &&
-      !summaryUnconfigured &&
-      mechanisms.length === 0 ? (
+      {summary && !summaryUnconfigured && mechanisms.length === 0 ? (
         <D10StateBoundary
           state="empty"
           title="当前工作区暂无热门拍法"
@@ -345,387 +412,540 @@ export function ViralsWorkbench() {
       ) : null}
 
       {summary && !summaryUnconfigured && mechanisms.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
-          <section
-            aria-label="拍法类型列表"
-            className="flex min-w-0 flex-col gap-3"
-          >
-            <div className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--surface-secondary)] p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <CheckboxChip
-                    label="优先尝试"
-                    checked={onlyHighLowSat}
-                    onChange={setOnlyHighLowSat}
+        <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <HeroKpiCard
+              label="归纳实用开场拍法"
+              value={formatCount(mechanisms.length)}
+              unit="种"
+              icon={Flame}
+              breakdown={[
+                {
+                  label: "优先尝试",
+                  value: `${formatCount(mechanismStats.priorityCount)} 种`,
+                  dotColorVar: "var(--dot-healthy)",
+                },
+                {
+                  label: "常青参考",
+                  value: `${formatCount(mechanismStats.evergreenCount)} 种`,
+                  dotColorVar: "var(--dot-brand)",
+                },
+              ]}
+            />
+            <HeroKpiCard
+              label="参考高互动母婴视频"
+              value={nVideosText}
+              unit="条"
+              icon={Video}
+              breakdown={[
+                {
+                  label: "常青日常样本",
+                  value: `${nonHalloweenVideosText} 条`,
+                  dotColorVar: "var(--dot-healthy)",
+                },
+                {
+                  label: "节日标记样本",
+                  value: `${halloweenVideosText} 条`,
+                  dotColorVar: "var(--dot-warning)",
+                },
+              ]}
+            />
+            <HeroKpiCard
+              label="配套真实评论样本"
+              value={formatCount(sample?.comments_total ?? 47073)}
+              unit="条"
+              subtitle="评论区高频提问与真实共鸣样本"
+              icon={MessageSquareText}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
+            <section
+              aria-label="拍法类型列表"
+              className="flex min-w-0 flex-col overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)]"
+            >
+              <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] px-4 py-3.5">
+                <div className="flex items-center gap-2 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-search-pill)] px-3.5 py-1.5">
+                  <Icon
+                    icon={Search}
+                    size={15}
+                    className="shrink-0 text-[var(--text-muted)]"
                   />
-                  <CheckboxChip
-                    label="节日热点"
-                    checked={onlySeasonalSkewed}
-                    onChange={setOnlySeasonalSkewed}
+                  <input
+                    type="search"
+                    aria-label="搜索拍法关键词"
+                    value={keyword}
+                    onChange={(event) => setKeyword(event.target.value)}
+                    placeholder="搜索拍法关键词"
+                    className="w-full min-w-0 bg-transparent text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
                 </div>
-                <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  显示 {filteredMechanisms.length} / 共 {mechanisms.length} 种拍法
-                </span>
-              </div>
-              <div className="flex flex-wrap items-end gap-2">
-                <InputField
-                  containerClassName="min-w-[200px] flex-1"
-                  aria-label="搜索拍法关键词"
-                  value={keyword}
-                  onChange={(event) => setKeyword(event.target.value)}
-                  placeholder="搜索拍法关键词"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={resetFilters}
-                  disabled={!hasFilter}
-                >
-                  清空筛选
-                </Button>
-              </div>
-            </div>
 
-            {filteredMechanisms.length === 0 ? (
-              <D10StateBoundary
-                state="empty"
-                title="当前筛选下暂无匹配拍法"
-                description="可取消筛选条件或清空关键词后重新浏览。"
-                actionLabel="清空筛选"
-                onAction={resetFilters}
-              />
-            ) : (
-              <ul className="flex flex-col gap-2">
-                {filteredMechanisms.map((item) => {
-                  const id = getViralClusterId(item);
-                  const selected = id === activeClusterId;
-                  const summaryText = resolveClusterSummary(item);
-                  const difficultyLabel = resolveDifficultyLabel(item);
-                  const recommendationLabel =
-                    resolveRecommendationLabel(item);
-                  return (
-                    <li key={id || item.name}>
-                      <button
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => setSelectedClusterId(id)}
-                        className={cn(
-                          "flex w-full flex-col gap-2 rounded-[8px] border p-3 text-left transition-colors duration-[120ms]",
-                          selected
-                            ? "border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)]"
-                            : "border-[var(--border-hairline)] bg-[var(--canvas)] hover:bg-[var(--surface-secondary)]",
-                        )}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="min-w-0 flex-1 text-[14px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                            {item.name || "待更新"}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                              推荐度
-                            </span>
-                            <StatusBadge
-                              variant={recommendationVariant(
-                                recommendationLabel,
-                              )}
-                            >
-                              {recommendationLabel}
-                            </StatusBadge>
-                          </span>
-                        </div>
-                        <p className="line-clamp-2 text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                          {summaryText || "暂无说明"}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                          <span className="tabular-nums">
-                            参考视频 {formatCount(item.n_videos)} 条
-                          </span>
-                          <span>拍摄难度：{difficultyLabel}</span>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section
-            aria-label="拍法拆解详情"
-            className="flex min-w-0 flex-col gap-4 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4"
-          >
-            {cluster ? (
-              <header className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
-                      {cluster.name || "待更新"}
-                    </h2>
-                    <StatusBadge
-                      variant={recommendationVariant(
-                        resolveRecommendationLabel(cluster),
-                      )}
-                    >
-                      {resolveRecommendationLabel(cluster)}
-                    </StatusBadge>
-                  </div>
-                  <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-                    {resolveClusterSummary(cluster) || "暂无说明"}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                    <span className="tabular-nums">
-                      参考视频 {formatCount(cluster.n_videos)} 条
-                    </span>
-                    <span>拍摄难度：{resolveDifficultyLabel(cluster)}</span>
-                    <span>推荐度：{resolveRecommendationLabel(cluster)}</span>
-                  </div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <Button
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
                     type="button"
-                    variant="primary"
-                    size="sm"
+                    aria-pressed={!onlyHighLowSat && !onlySeasonalSkewed}
                     onClick={() => {
-                      if (!clusterId) return;
-                      router.push(
-                        `/briefs?viral_cluster=${encodeURIComponent(clusterId)}`,
-                      );
+                      setOnlyHighLowSat(false);
+                      setOnlySeasonalSkewed(false);
                     }}
+                    className={cn(
+                      "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      !onlyHighLowSat && !onlySeasonalSkewed
+                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                    )}
                   >
-                    <Icon icon={ClipboardList} size={14} />
-                    带入选题单
-                  </Button>
-                </div>
-              </header>
-            ) : null}
-
-            {detailQuery.isLoading ? (
-              <D10StateBoundary
-                state="loading"
-                title="正在加载拍法拆解"
-                description="正在读取三段式拍法、评论互动案例与参考视频样本，请稍候。"
-              />
-            ) : null}
-
-            {detailQuery.isError ? (
-              <D10StateBoundary
-                state={mapApiErrorToD10State(detailQuery.error)}
-                title="拍法拆解读取失败"
-                description="拍法拆解读取失败，这不代表没有数据；请重试或切换其他拍法类型。"
-                onRetry={() => void detailQuery.refetch()}
-              />
-            ) : null}
-
-            {detail && detail.cluster === null ? (
-              <D10StateBoundary
-                state="unconfigured"
-                title="当前拍法拆解暂未接入"
-                description="暂未找到该拍法的详细步骤与案例，可切换其他拍法类型查看。"
-              />
-            ) : null}
-
-            {detail && detail.cluster !== null ? (
-              <>
-                <section
-                  aria-label="拍法三步拆解"
-                  className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4"
-                >
-                  <div className="flex items-center gap-2">
-                    <Icon
-                      icon={Flame}
-                      size={16}
-                      className="text-[var(--brand-primary)]"
+                    全部
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={onlyHighLowSat}
+                    onClick={() => setOnlyHighLowSat((previous) => !previous)}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      onlyHighLowSat
+                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="status-dot"
+                      style={{ backgroundColor: "var(--dot-healthy)" }}
                     />
-                    <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                      拍法三步拆解
-                    </h2>
-                  </div>
-                  <ol className="flex flex-col gap-4 border-l border-[var(--border-hairline)] pl-4">
-                    {displaySegments.map((segment, index) => {
-                      const timeLabel = resolveActTime(segment, index);
-                      const heading = resolveActHeading(segment, index);
-                      return (
-                        <li
-                          key={`${timeLabel}-${index}`}
-                          className="relative flex flex-col gap-2"
+                    优先尝试
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={onlySeasonalSkewed}
+                    onClick={() =>
+                      setOnlySeasonalSkewed((previous) => !previous)
+                    }
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      onlySeasonalSkewed
+                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="status-dot"
+                      style={{ backgroundColor: "var(--dot-warning)" }}
+                    />
+                    节日热点
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    disabled={!hasFilter}
+                    className="ml-auto inline-flex items-center rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                  >
+                    清空筛选
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  <span className="tabular-nums">
+                    显示 {filteredMechanisms.length} / 共 {mechanisms.length} 种拍法
+                  </span>
+                  <span className="font-mono text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    J / K 切行
+                  </span>
+                </div>
+              </div>
+
+              {filteredMechanisms.length === 0 ? (
+                <div className="p-4">
+                  <D10StateBoundary
+                    state="empty"
+                    title="当前筛选下暂无匹配拍法"
+                    description="可取消筛选条件或清空关键词后重新浏览。"
+                    actionLabel="清空筛选"
+                    onAction={resetFilters}
+                  />
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+                        <th scope="col" className="px-4 py-2.5 font-medium">
+                          拍法与推荐度
+                        </th>
+                        <th
+                          scope="col"
+                          className="w-[116px] px-4 py-2.5 text-right font-medium"
                         >
-                          <span
-                            aria-hidden="true"
-                            className="absolute -left-[21px] top-[4px] h-2.5 w-2.5 rounded-full border-2 border-[var(--canvas)] bg-[var(--brand-primary)]"
-                          />
-                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                            <span className="tabular-nums text-[12px] leading-[18px] font-semibold text-[var(--brand-primary)]">
-                              {timeLabel}
-                            </span>
-                            <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                              {heading}
-                            </h3>
-                          </div>
-                          <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[13px] leading-[20px] sm:grid-cols-[92px_minmax(0,1fr)]">
-                            <dt className="text-[var(--text-muted)]">
-                              这步要做什么
-                            </dt>
-                            <dd className="text-[var(--text-primary)]">
-                              {segment.goal?.trim() || "待更新"}
-                            </dd>
-                            <dt className="text-[var(--text-muted)]">
-                              画面怎么拍
-                            </dt>
-                            <dd className="text-[var(--text-secondary)]">
-                              {segment.visual_direction?.trim() || "待更新"}
-                            </dd>
-                            <dt className="text-[var(--text-muted)]">
-                              口播/字幕参考
-                            </dt>
-                            <dd className="text-[var(--text-secondary)]">
-                              {segment.script_cue?.trim() || "待更新"}
-                            </dd>
-                            <dt className="text-[var(--text-muted)]">
-                              为什么有效
-                            </dt>
-                            <dd className="text-[var(--text-muted)]">
-                              {segment.evidence_anchor?.trim() || "待更新"}
-                            </dd>
-                          </dl>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </section>
-
-                <section
-                  aria-label="评论互动案例"
-                  className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                      评论互动案例
-                    </h2>
-                    {linkedComments.length > 0 ? (
-                      <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                        共 {linkedComments.length} 条
-                      </span>
-                    ) : null}
-                  </div>
-                  {linkedComments.length === 0 ? (
-                    <p className="text-[13px] leading-[20px] text-[var(--text-muted)]">
-                      暂无评论互动案例
-                    </p>
-                  ) : (
-                    <ul className="flex flex-col gap-3">
-                      {linkedComments.map((comment, index) => {
-                        const hashtag = formatHashtag(comment.hashtag);
+                          参考视频
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredMechanisms.map((item) => {
+                        const id = getViralClusterId(item);
+                        const selected = id === activeClusterId;
+                        const summaryText = resolveClusterSummary(item);
+                        const difficultyLabel = resolveDifficultyLabel(item);
+                        const recommendationLabel =
+                          resolveRecommendationLabel(item);
+                        const dotVar =
+                          resolveRecommendationDotVar(recommendationLabel);
                         return (
-                          <li
-                            key={
-                              comment.comment_id ??
-                              `${index}-${comment.text.slice(0, 12)}`
-                            }
-                            className="flex flex-col gap-1.5 border-l-2 border-[var(--quote-bar)] pl-3"
+                          <tr
+                            key={id || item.name}
+                            onClick={() => setSelectedClusterId(id)}
+                            className={cn(
+                              "cursor-pointer border-b border-[var(--border-subtle)] transition-colors duration-[120ms] last:border-b-0",
+                              selected
+                                ? "bg-[var(--sidebar-active-bg)]"
+                                : "bg-[var(--bg-elevated)] hover:bg-[var(--bg-subtle)]",
+                            )}
                           >
-                            <p className="text-[13px] leading-[20px] text-[var(--text-primary)]">
-                              {comment.text?.trim() || "暂无评论内容"}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                              <span className="tabular-nums">
-                                点赞{" "}
-                                {formatCount(comment.likes ?? comment.digg)}
-                              </span>
-                              {hashtag ? <span>{hashtag}</span> : null}
-                              {comment.video_caption ? (
-                                <span className="line-clamp-1">
-                                  视频文案：{comment.video_caption}
-                                </span>
-                              ) : null}
-                            </div>
-                            {comment.resonance_criterion ? (
-                              <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                                {comment.resonance_criterion}
-                              </p>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
-
-                <section
-                  aria-label="参考视频样本"
-                  className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                      参考视频样本
-                    </h2>
-                    {representativeVideos.length > 0 ? (
-                      <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                        共 {representativeVideos.length} 条
-                      </span>
-                    ) : null}
-                  </div>
-                  {representativeVideos.length === 0 ? (
-                    <p className="text-[13px] leading-[20px] text-[var(--text-muted)]">
-                      暂无参考视频样本
-                    </p>
-                  ) : (
-                    <ul className="flex flex-col gap-4">
-                      {representativeVideos.map((video, index) => {
-                        const caption =
-                          video.caption_excerpt?.trim() ||
-                          video.hook_quote?.trim() ||
-                          "暂无视频文案";
-                        const hashtag = formatHashtag(video.hashtag);
-                        return (
-                          <li
-                            key={
-                              video.video_id ||
-                              `${index}-${video.hashtag ?? "video"}`
-                            }
-                            className="flex flex-col gap-1.5 border-b border-[var(--border-hairline)] pb-3 last:border-b-0 last:pb-0"
-                          >
-                            <p className="text-[13px] leading-[20px] text-[var(--text-primary)]">
-                              {caption}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                              <StatusBadge
-                                variant={
-                                  video.seasonal_halloween
-                                    ? "warning"
-                                    : "info"
-                                }
+                            <td className="px-4 py-3 align-top">
+                              <button
+                                type="button"
+                                aria-pressed={selected}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setSelectedClusterId(id);
+                                }}
+                                className="flex w-full flex-col gap-1 text-left focus:outline-none"
                               >
-                                {video.seasonal_halloween
-                                  ? "节日热点视频"
-                                  : "常青视频"}
-                              </StatusBadge>
-                              <span className="tabular-nums">
-                                峰值播放 {formatMillionPlay(video.peak_play)}
-                              </span>
-                              {hashtag ? <span>{hashtag}</span> : null}
-                              {video.ip_risk ? (
-                                <span className="font-medium text-[var(--danger-fg)]">
-                                  含版权角色风险
+                                <span className="inline-flex items-center gap-2 text-[14px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                                  <span
+                                    aria-hidden="true"
+                                    className="status-dot"
+                                    style={{ backgroundColor: dotVar }}
+                                  />
+                                  <span className="truncate">
+                                    {item.name || "待更新"}
+                                  </span>
                                 </span>
-                              ) : null}
-                            </div>
-                            <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                              <span className="text-[var(--text-muted)]">
-                                前 3 秒开场参考：
+                                {summaryText ? (
+                                  <span className="line-clamp-1 text-[12px] leading-[18px] text-[var(--text-secondary)]">
+                                    {summaryText}
+                                  </span>
+                                ) : null}
+                                <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                                  <span>推荐度：{recommendationLabel}</span>
+                                  <span>拍摄难度：{difficultyLabel}</span>
+                                </span>
+                              </button>
+                            </td>
+                            <td className="px-4 py-3 text-right align-top whitespace-nowrap">
+                              <span className="tabular-nums text-[13px] leading-[20px] font-semibold text-[var(--text-primary)]">
+                                参考视频 {formatCount(item.n_videos)} 条
                               </span>
-                              {video.hook_3s_suggestion?.trim() || "暂无"}
-                            </p>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section
+              aria-label="拍法拆解详情"
+              className="flex min-w-0 flex-col gap-5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-5"
+            >
+              {cluster ? (
+                <header className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="status-dot"
+                        style={{ backgroundColor: clusterRecDotVar }}
+                      />
+                      <h2 className="text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
+                        {cluster.name || "待更新"}
+                      </h2>
+                      <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                        {clusterRecLabel}
+                      </span>
+                    </div>
+                    <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
+                      {resolveClusterSummary(cluster) || "暂无说明"}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                      <span className="tabular-nums">
+                        参考视频 {formatCount(cluster.n_videos)} 条
+                      </span>
+                      <span>拍摄难度：{resolveDifficultyLabel(cluster)}</span>
+                      <span>推荐度：{clusterRecLabel}</span>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="复制拍法提纲"
+                      onClick={handleCopyOutline}
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                    >
+                      <Icon
+                        icon={outlineCopyState === "copied" ? Check : Copy}
+                        size={14}
+                      />
+                      {outlineCopyState === "copied" ? "已复制" : "复制拍法提纲"}
+                    </button>
+                    <span aria-live="polite" className="sr-only">
+                      {outlineCopyState === "copied"
+                        ? "已复制拍法提纲"
+                        : outlineCopyState === "failed"
+                          ? "复制失败"
+                          : ""}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      className="rounded-[9999px] px-3.5 py-1"
+                      onClick={() => {
+                        if (!clusterId) return;
+                        router.push(
+                          `/briefs?viral_cluster=${encodeURIComponent(clusterId)}`,
+                        );
+                      }}
+                    >
+                      <Icon icon={ClipboardList} size={14} />
+                      带入选题单
+                    </Button>
+                  </div>
+                </header>
+              ) : null}
+
+              {detailQuery.isLoading ? (
+                <D10StateBoundary
+                  state="loading"
+                  title="正在加载拍法拆解"
+                  description="正在读取三段式拍法、评论互动案例与参考视频样本，请稍候。"
+                />
+              ) : null}
+
+              {detailQuery.isError ? (
+                <D10StateBoundary
+                  state={mapApiErrorToD10State(detailQuery.error)}
+                  title="拍法拆解读取失败"
+                  description="拍法拆解读取失败，这不代表没有数据；请重试或切换其他拍法类型。"
+                  onRetry={() => void detailQuery.refetch()}
+                />
+              ) : null}
+
+              {detail && detail.cluster === null ? (
+                <D10StateBoundary
+                  state="unconfigured"
+                  title="当前拍法拆解暂未接入"
+                  description="暂未找到该拍法的详细步骤与案例，可切换其他拍法类型查看。"
+                />
+              ) : null}
+
+              {detail && detail.cluster !== null ? (
+                <>
+                  <section
+                    aria-label="拍法三步拆解"
+                    className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Icon
+                        icon={Flame}
+                        size={16}
+                        className="text-[var(--brand-primary)]"
+                      />
+                      <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                        拍法三步拆解
+                      </h2>
+                    </div>
+                    <ol className="flex flex-col divide-y divide-[var(--border-subtle)]">
+                      {displaySegments.map((segment, index) => {
+                        const timecode = resolveActTimecode(index);
+                        const heading = resolveActHeading(segment, index);
+                        return (
+                          <li
+                            key={`${timecode}-${index}`}
+                            className="flex flex-col gap-2.5 py-4 first:pt-1 last:pb-0"
+                          >
+                            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                              <span className="font-mono tabular-nums text-[12px] leading-[18px] font-semibold text-[var(--brand-primary)]">
+                                {timecode}
+                              </span>
+                              <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                                {heading}
+                              </h3>
+                            </div>
+                            <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[13px] leading-[20px] sm:grid-cols-[96px_minmax(0,1fr)]">
+                              <dt className="text-[var(--text-muted)]">
+                                这步要做什么
+                              </dt>
+                              <dd className="text-[var(--text-primary)]">
+                                {segment.goal?.trim() || "待更新"}
+                              </dd>
+                              <dt className="text-[var(--text-muted)]">
+                                画面怎么拍
+                              </dt>
+                              <dd className="text-[var(--text-secondary)]">
+                                {segment.visual_direction?.trim() || "待更新"}
+                              </dd>
+                              <dt className="text-[var(--text-muted)]">
+                                口播/字幕参考
+                              </dt>
+                              <dd className="text-[var(--text-secondary)]">
+                                {segment.script_cue?.trim() || "待更新"}
+                              </dd>
+                              <dt className="text-[var(--text-muted)]">
+                                为什么有效
+                              </dt>
+                              <dd className="text-[var(--text-muted)]">
+                                {segment.evidence_anchor?.trim() || "待更新"}
+                              </dd>
+                            </dl>
                           </li>
                         );
                       })}
-                    </ul>
-                  )}
-                </section>
-              </>
-            ) : null}
-          </section>
-        </div>
+                    </ol>
+                  </section>
+
+                  <section
+                    aria-label="参考视频样本"
+                    className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                        参考视频样本
+                      </h2>
+                      {representativeVideos.length > 0 ? (
+                        <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                          共 {representativeVideos.length} 条
+                        </span>
+                      ) : null}
+                    </div>
+                    {representativeVideos.length === 0 ? (
+                      <p className="text-[13px] leading-[20px] text-[var(--text-muted)]">
+                        暂无参考视频样本
+                      </p>
+                    ) : (
+                      <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
+                        {representativeVideos.map((video, index) => {
+                          const caption =
+                            video.caption_excerpt?.trim() ||
+                            video.hook_quote?.trim() ||
+                            "暂无视频文案";
+                          const hashtag = formatHashtag(video.hashtag);
+                          return (
+                            <li
+                              key={
+                                video.video_id ||
+                                `${index}-${video.hashtag ?? "video"}`
+                              }
+                              className="flex flex-col gap-1.5 py-3.5 first:pt-1 last:pb-0"
+                            >
+                              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                <p className="min-w-0 flex-1 text-[13px] leading-[20px] font-medium text-[var(--text-primary)]">
+                                  {caption}
+                                </p>
+                                <span className="shrink-0 tabular-nums text-[12px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                                  峰值播放 {formatMillionPlay(video.peak_play)}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                                <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+                                  <span
+                                    aria-hidden="true"
+                                    className="status-dot"
+                                    style={{
+                                      backgroundColor: video.seasonal_halloween
+                                        ? "var(--dot-warning)"
+                                        : "var(--dot-healthy)",
+                                    }}
+                                  />
+                                  {video.seasonal_halloween
+                                    ? "节日热点视频"
+                                    : "常青视频"}
+                                </span>
+                                {hashtag ? <span>{hashtag}</span> : null}
+                                {video.ip_risk ? (
+                                  <span className="font-medium text-[var(--danger-fg)]">
+                                    含版权角色风险
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
+                                <span className="text-[var(--text-muted)]">
+                                  前 3 秒开场参考：
+                                </span>
+                                {video.hook_3s_suggestion?.trim() || "暂无"}
+                              </p>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+
+                  <section
+                    aria-label="评论互动案例"
+                    className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                        评论互动案例
+                      </h2>
+                      {linkedComments.length > 0 ? (
+                        <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                          共 {linkedComments.length} 条
+                        </span>
+                      ) : null}
+                    </div>
+                    {linkedComments.length === 0 ? (
+                      <p className="text-[13px] leading-[20px] text-[var(--text-muted)]">
+                        暂无评论互动案例
+                      </p>
+                    ) : (
+                      <ul className="flex flex-col gap-3.5">
+                        {linkedComments.map((comment, index) => {
+                          const hashtag = formatHashtag(comment.hashtag);
+                          return (
+                            <li
+                              key={
+                                comment.comment_id ??
+                                `${index}-${comment.text.slice(0, 12)}`
+                              }
+                              className="flex flex-col gap-1.5 border-l-2 border-[var(--quote-bar)] pl-3.5"
+                            >
+                              <p className="text-[13px] leading-[20px] text-[var(--text-primary)]">
+                                {comment.text?.trim() || "暂无评论内容"}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                                <span className="tabular-nums font-medium text-[var(--text-secondary)]">
+                                  点赞{" "}
+                                  {formatCount(comment.likes ?? comment.digg)}
+                                </span>
+                                {hashtag ? <span>{hashtag}</span> : null}
+                                {comment.video_caption ? (
+                                  <span className="line-clamp-1">
+                                    视频文案：{comment.video_caption}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {comment.resonance_criterion ? (
+                                <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                                  {comment.resonance_criterion}
+                                </p>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                </>
+              ) : null}
+            </section>
+          </div>
+        </>
       ) : null}
 
       <OverlayPanel
@@ -759,6 +979,6 @@ export function ViralsWorkbench() {
           </p>
         </div>
       </OverlayPanel>
-    </>
+    </div>
   );
 }

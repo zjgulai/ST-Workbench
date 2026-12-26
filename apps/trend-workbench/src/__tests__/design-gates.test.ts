@@ -18,7 +18,7 @@ import {
   buildOverviewMetricTiles,
   formatHeatDelta,
 } from "../lib/overview-summary.ts";
-import { NAV_ITEMS } from "../lib/navigation.ts";
+import { NAV_ITEMS, TOP_NAV_ITEMS } from "../lib/navigation.ts";
 
 const SRC_DIR = fileURLToPath(new URL("../", import.meta.url));
 const APP_DIR = path.join(SRC_DIR, "app");
@@ -43,6 +43,7 @@ const FORBIDDEN_UNICODE_CODEPOINTS = [
   0x2605, // black star
   0x2606, // white star
   0x25bc, // black down triangle
+  0x2197, // north east arrow (use Lucide ArrowUpRight instead)
 ];
 const EMOJI_REGEX = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/u;
 
@@ -75,6 +76,33 @@ function stripCodeComments(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+function extractCssBlock(css: string, selector: string): string | null {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{`).exec(css);
+  if (!match) return null;
+  const openIndex = match.index + match[0].length - 1;
+  let depth = 0;
+  for (let i = openIndex; i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return css.slice(openIndex + 1, i);
+      }
+    }
+  }
+  return null;
+}
+
+function parseCssCustomProps(block: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const tokenRegex = /--([a-zA-Z0-9-]+)\s*:\s*([^;]+);/g;
+  for (const match of block.matchAll(tokenRegex)) {
+    map.set(match[1], match[2].trim());
+  }
+  return map;
 }
 
 function hexToHue(hex: string): number {
@@ -376,13 +404,11 @@ test("D10: all ten UI states are defined with required Chinese copy and mapping"
   assert.match(boundarySource, /Icon/);
 });
 
-test("DT-5 and A6: 25 core color tokens exist and five state hues stay >= 15deg from brand", () => {
+test("DT-5 and A6: 25 core color tokens exist in :root and five state hues stay >= 15deg from brand", () => {
   const css = readFileSync(path.join(APP_DIR, "globals.css"), "utf8");
-  const tokenMap = new Map<string, string>();
-  const tokenRegex = /--([a-zA-Z0-9-]+)\s*:\s*([^;]+);/g;
-  for (const match of css.matchAll(tokenRegex)) {
-    tokenMap.set(match[1], match[2].trim());
-  }
+  const rootBlock = extractCssBlock(css, ":root");
+  assert.ok(rootBlock, "Missing :root token block in globals.css");
+  const tokenMap = parseCssCustomProps(rootBlock);
 
   const expectedTokens: Record<string, string> = {
     canvas: "#FFFFFF",
@@ -470,35 +496,153 @@ test("DT-5 and A6: 25 core color tokens exist and five state hues stay >= 15deg 
   assert.match(css, /font-variant-numeric:\s*tabular-nums/);
 });
 
-test("Wave UX-1 + UX-3: src/app and src/components contain no linear or radial gradients", () => {
-  const files = [
-    ...walkFiles(APP_DIR, [".ts", ".tsx"]),
-    ...walkFiles(path.join(SRC_DIR, "components"), [".ts", ".tsx"]),
+test("Powertools v4.0: dual theme, density, disabled, heat-0..4, cat-1..6 tokens and optical typography utilities exist", () => {
+  const css = readFileSync(path.join(APP_DIR, "globals.css"), "utf8");
+  const rootBlock = extractCssBlock(css, ":root");
+  const darkBlock = extractCssBlock(css, '[data-theme="dark"]');
+  const comfortableBlock = extractCssBlock(css, '[data-density="comfortable"]');
+  const compactBlock = extractCssBlock(css, '[data-density="compact"]');
+
+  assert.ok(rootBlock, "Missing :root block in globals.css");
+  assert.ok(darkBlock, 'Missing [data-theme="dark"] block in globals.css');
+  assert.ok(
+    comfortableBlock,
+    'Missing [data-density="comfortable"] block in globals.css',
+  );
+  assert.ok(
+    compactBlock,
+    'Missing [data-density="compact"] block in globals.css',
+  );
+
+  const rootTokens = parseCssCustomProps(rootBlock);
+  const darkTokens = parseCssCustomProps(darkBlock);
+  const requiredPowertoolsTokens = [
+    "bg-canvas",
+    "bg-card",
+    "bg-subtle",
+    "bg-icon-soft",
+    "bg-disabled",
+    "ink-disabled",
+    "border-disabled",
+    "heat-0",
+    "heat-1",
+    "heat-2",
+    "heat-3",
+    "heat-4",
+    "cat-1",
+    "cat-2",
+    "cat-3",
+    "cat-4",
+    "cat-5",
+    "cat-6",
   ];
-  assert.ok(files.length >= 30, "Expected full-site app/component source files to scan");
+  for (const token of requiredPowertoolsTokens) {
+    assert.ok(rootTokens.has(token), `Missing :root Powertools token --${token}`);
+    assert.ok(
+      darkTokens.has(token),
+      `Missing [data-theme="dark"] Powertools token --${token}`,
+    );
+  }
+
+  // Disabled CSS rules must enforce opacity: 1 and never fade out controls.
+  assert.match(css, /:disabled[\s\S]*?opacity:\s*1\b/);
+  assert.match(css, /\[aria-disabled="true"\][\s\S]*?opacity:\s*1\b/);
+  for (const utility of [
+    ".num-hero",
+    ".metric-unit-baseline",
+    ".num-stacked-cell",
+    ".status-dot",
+  ]) {
+    assert.ok(
+      css.includes(utility),
+      `Missing Powertools utility class ${utility} in globals.css`,
+    );
+  }
+  assert.match(css, /tabular-nums\s+lining-nums/);
+});
+
+test("Powertools v4.0: TOP_NAV_ITEMS enforces at most 5 primary navigation items", () => {
+  assert.ok(
+    TOP_NAV_ITEMS.length > 0 && TOP_NAV_ITEMS.length <= 5,
+    `TOP_NAV_ITEMS must contain 1..5 items, got ${TOP_NAV_ITEMS.length}`,
+  );
+});
+
+test("Powertools Wave 2: app/icon.svg exists and contains zero gradients", () => {
+  const iconPath = path.join(APP_DIR, "icon.svg");
+  assert.equal(existsSync(iconPath), true, "Missing src/app/icon.svg favicon");
+  const svg = readFileSync(iconPath, "utf8");
+  assert.match(svg, /<svg\b/);
+  assert.equal(
+    /linear-gradient|radial-gradient|<linearGradient|<radialGradient/i.test(svg),
+    false,
+    "src/app/icon.svg must use pure solid colors with zero gradients",
+  );
+});
+
+test("Powertools v4.0: all non-test src files contain zero CSS/SVG gradients", () => {
+  const files = walkFiles(SRC_DIR, [".ts", ".tsx", ".css"]).filter(
+    (file) => !file.includes(`${path.sep}__tests__${path.sep}`),
+  );
+  assert.ok(files.length >= 30, "Expected full-site src files to scan");
+  const gradientRegex =
+    /linear-gradient\s*\(|radial-gradient\s*\(|<linearGradient\b|<radialGradient\b/i;
   for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const source = stripCodeComments(readFileSync(file, "utf8"));
     assert.equal(
-      /linear-gradient|radial-gradient/i.test(source),
+      gradientRegex.test(source),
       false,
       `Gradient found in ${file}`,
     );
   }
 });
 
-test("Wave UX-1 + UX-3: src/app and src/components avoid opacity-based disabled styling", () => {
-  const files = [
-    ...walkFiles(APP_DIR, [".ts", ".tsx"]),
-    ...walkFiles(path.join(SRC_DIR, "components"), [".ts", ".tsx"]),
-  ];
-  assert.ok(files.length >= 30, "Expected full-site app/component source files to scan");
+test("Powertools v4.0: all non-test src files avoid opacity-based disabled styling", () => {
+  const files = walkFiles(SRC_DIR, [".ts", ".tsx", ".css"]).filter(
+    (file) => !file.includes(`${path.sep}__tests__${path.sep}`),
+  );
+  assert.ok(files.length >= 30, "Expected full-site src files to scan");
+  const cssDisabledOpacityRegex =
+    /(?::disabled|\[aria-disabled="true"\])[^{]*\{[^}]*opacity\s*:\s*0?\.\d+/i;
   for (const file of files) {
-    const source = readFileSync(file, "utf8");
+    const source = stripCodeComments(readFileSync(file, "utf8"));
     assert.equal(
-      /disabled:opacity-|opacity-(?:50|60|70|80)\b/.test(source),
+      /disabled:opacity-|aria-disabled:opacity-|opacity-(?:50|60|70|80)\b/.test(
+        source,
+      ),
       false,
       `Opacity-based disabled styling found in ${file}`,
     );
+    if (file.endsWith(".css")) {
+      assert.equal(
+        cssDisabledOpacityRegex.test(source),
+        false,
+        `CSS disabled rule with opacity < 1 found in ${file}`,
+      );
+    }
+  }
+});
+
+test("Powertools v4.0: inline <svg> is restricted to SparklinePrimitive, DonutDistributionCard and icon wrapper", () => {
+  const allowedSuffixes = [
+    path.join("components", "powertools", "SparklinePrimitive.tsx"),
+    path.join("components", "powertools", "DonutDistributionCard.tsx"),
+    path.join("components", "ui", "icon.tsx"),
+  ];
+  const files = walkFiles(SRC_DIR, [".ts", ".tsx"]).filter(
+    (file) => !file.includes(`${path.sep}__tests__${path.sep}`),
+  );
+  const svgRegex = new RegExp("<" + "svg[\\s>]");
+  for (const file of files) {
+    const source = stripCodeComments(readFileSync(file, "utf8"));
+    if (svgRegex.test(source)) {
+      const allowed = allowedSuffixes.some((suffix) => file.endsWith(suffix));
+      assert.equal(
+        allowed,
+        true,
+        `Unexpected inline <svg> outside Powertools allowlist in ${file}`,
+      );
+    }
   }
 });
 

@@ -17,7 +17,9 @@ import {
   SIDEBAR_COLLAPSED_WIDTH,
   SIDEBAR_EXPANDED_WIDTH,
   TOPBAR_HEIGHT,
+  TOP_NAV_ITEMS,
   findActiveNavItem,
+  findActiveTopNav,
   resolvePageMeta,
 } from "../lib/navigation.ts";
 
@@ -73,11 +75,67 @@ test("AppShell navigation contains exactly 2 primary-secondary groups and 9 rout
   );
 });
 
-test("AppShell dimensions match the contract (240/64/56/32)", () => {
+test("Powertools v4.0 TOP_NAV_ITEMS has strictly 5 capsule items and covers all 9 unique routes", () => {
+  assert.ok(TOP_NAV_ITEMS.length <= 5, "Top-level navigation must have <= 5 items");
+  assert.equal(TOP_NAV_ITEMS.length, 5);
+  assert.deepEqual(
+    TOP_NAV_ITEMS.map((item) => item.id),
+    ["overview", "topic-radar", "roots-watch", "insights", "sources"],
+  );
+  assert.deepEqual(
+    TOP_NAV_ITEMS.map((item) => item.label),
+    ["总览", "词库", "词根与监测", "内容洞察", "额度"],
+  );
+  assert.deepEqual(
+    TOP_NAV_ITEMS.map((item) => item.href),
+    ["/overview", "/topic-radar", "/profiles", "/voc", "/sources"],
+  );
+
+  const rootsWatch = TOP_NAV_ITEMS.find((item) => item.id === "roots-watch");
+  assert.ok(rootsWatch?.subItems, "roots-watch must define secondary subItems");
+  assert.deepEqual(
+    rootsWatch.subItems.map((sub) => sub.href),
+    ["/profiles", "/watchlist"],
+  );
+
+  const insights = TOP_NAV_ITEMS.find((item) => item.id === "insights");
+  assert.ok(insights?.subItems, "insights must define secondary subItems");
+  assert.deepEqual(
+    insights.subItems.map((sub) => sub.href),
+    ["/voc", "/virals", "/briefs", "/drafts"],
+  );
+
+  const coveredRoutes = new Set<string>();
+  for (const item of TOP_NAV_ITEMS) {
+    for (const matchPath of item.matches) {
+      coveredRoutes.add(matchPath);
+    }
+    for (const sub of item.subItems ?? []) {
+      coveredRoutes.add(sub.href);
+    }
+  }
+  assert.equal(coveredRoutes.size, 9);
+  assert.deepEqual(
+    [...coveredRoutes].sort(),
+    NAV_ITEMS.map((item) => item.href).sort(),
+  );
+
+  assert.equal(findActiveTopNav("/overview")?.id, "overview");
+  assert.equal(findActiveTopNav("/topic-radar")?.id, "topic-radar");
+  assert.equal(findActiveTopNav("/profiles")?.id, "roots-watch");
+  assert.equal(findActiveTopNav("/watchlist")?.id, "roots-watch");
+  assert.equal(findActiveTopNav("/voc")?.id, "insights");
+  assert.equal(findActiveTopNav("/virals")?.id, "insights");
+  assert.equal(findActiveTopNav("/briefs")?.id, "insights");
+  assert.equal(findActiveTopNav("/drafts")?.id, "insights");
+  assert.equal(findActiveTopNav("/sources")?.id, "sources");
+});
+
+test("AppShell dimensions match Powertools v4.0 contract (64px topbar / 32px footer)", () => {
+  assert.equal(TOPBAR_HEIGHT, 64);
+  assert.equal(FOOTER_HEIGHT, 32);
   assert.equal(SIDEBAR_EXPANDED_WIDTH, 240);
   assert.equal(SIDEBAR_COLLAPSED_WIDTH, 64);
-  assert.equal(TOPBAR_HEIGHT, 56);
-  assert.equal(FOOTER_HEIGHT, 32);
   assert.equal(APP_NAME, "欧洲母婴社媒工作台");
   assert.equal(APP_NAME_EN, "Social Trend Workbench");
 });
@@ -102,6 +160,11 @@ test("shellNoSignal forbidden terms do not appear in nav, shell or workbench pag
     APP_NAME,
     APP_NAME_EN,
     FOOTER_IRON_LAW,
+    ...TOP_NAV_ITEMS.flatMap((item) => [
+      item.label,
+      item.href,
+      ...(item.subItems ?? []).flatMap((sub) => [sub.label, sub.href]),
+    ]),
     ...APP_NAV_GROUPS.flatMap((group) => [
       group.label,
       ...group.items.flatMap((item) => [
@@ -123,8 +186,8 @@ test("shellNoSignal forbidden terms do not appear in nav, shell or workbench pag
 
   const shellFiles = [
     path.join(SRC_DIR, "components", "shell", "app-shell.tsx"),
-    path.join(SRC_DIR, "components", "shell", "sidebar.tsx"),
     path.join(SRC_DIR, "components", "shell", "top-bar.tsx"),
+    path.join(SRC_DIR, "components", "shell", "secondary-subnav.tsx"),
     path.join(SRC_DIR, "components", "shell", "workspace-switcher.tsx"),
     path.join(SRC_DIR, "components", "shell", "boundary-status-badge.tsx"),
   ];
@@ -270,27 +333,28 @@ test("each of the 9 workbench routes renders exactly one PageHeader and no inlin
   }
 });
 
-test("PageHeader is the sole h1 source and sidebar brand area avoids headings", () => {
+test("PageHeader is the sole h1 source and AppShell uses 64px topbar without 240px sidebar", () => {
   const pageHeaderSource = readFileSync(
     path.join(SRC_DIR, "components", "ui", "page-header.tsx"),
     "utf8",
   );
-  assert.match(pageHeaderSource, /<h1>\{title\}<\/h1>/);
-  const sidebarSource = readFileSync(
-    path.join(SRC_DIR, "components", "shell", "sidebar.tsx"),
+  assert.match(pageHeaderSource, /<h1(?:\s+[^>]*)?>\{title\}<\/h1>/);
+
+  const shellSource = readFileSync(
+    path.join(SRC_DIR, "components", "shell", "app-shell.tsx"),
     "utf8",
   );
-  assert.equal(/<h1[\s>]/.test(sidebarSource), false);
-  assert.match(sidebarSource, /w-\[240px\]/);
-  assert.match(sidebarSource, /w-\[64px\]/);
-  assert.match(sidebarSource, /bg-\[var\(--sidebar-active-bg\)\]/);
-  assert.match(sidebarSource, /w-\[3px\]/);
-  assert.match(sidebarSource, /aria-current=/);
-  assert.match(sidebarSource, /role="dialog"/);
-  assert.match(sidebarSource, /aria-modal="true"/);
+  assert.equal(/<Sidebar\b/.test(shellSource), false, "AppShell must not mount 240px Sidebar");
+  assert.equal(
+    /lg:pl-\[240px\]|pl-\[240px\]/.test(shellSource),
+    false,
+    "AppShell must not reserve 240px left sidebar padding",
+  );
+  assert.match(shellSource, /SecondarySubnav/);
+  assert.equal(/<h1[\s>]/.test(shellSource), false);
 });
 
-test("top bar wires workspace switching, plain-language status capsule and logout", () => {
+test("top bar wires 64px capsule nav, theme/density toggles, refresh, workspace switching and logout", () => {
   const switcherSource = readFileSync(
     path.join(SRC_DIR, "components", "shell", "workspace-switcher.tsx"),
     "utf8",
@@ -313,11 +377,21 @@ test("top bar wires workspace switching, plain-language status capsule and logou
     path.join(SRC_DIR, "components", "shell", "top-bar.tsx"),
     "utf8",
   );
-  assert.match(topBarSource, /h-\[56px\]/);
+  assert.match(topBarSource, /h-\[64px\]/);
+  assert.match(topBarSource, /SpringSegmentedTabs/);
+  assert.match(topBarSource, /TOP_NAV_ITEMS/);
   assert.match(topBarSource, /logout/);
+  assert.match(topBarSource, /invalidateQueries/);
   assert.match(topBarSource, /WorkspaceSwitcher/);
   assert.match(topBarSource, /BoundaryStatusBadge/);
-  assert.match(topBarSource, /ChevronRight/);
+  assert.equal(/<h1[\s>]/.test(topBarSource), false);
+
+  const subnavSource = readFileSync(
+    path.join(SRC_DIR, "components", "shell", "secondary-subnav.tsx"),
+    "utf8",
+  );
+  assert.match(subnavSource, /SpringSegmentedTabs/);
+  assert.match(subnavSource, /subItems/);
 });
 
 test("active navigation uses longest prefix match and breadcrumb mapping", () => {

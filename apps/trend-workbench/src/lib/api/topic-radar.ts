@@ -347,6 +347,9 @@ export type BatchClassifyResponse = Readonly<{
 export type RefreshItemResponse = Readonly<{
   item: TopicRadarItem;
   run: CollectionRunResponse;
+  previous_primary_volume?: number | null;
+  volume_delta?: number | null;
+  deduped?: boolean;
 }>;
 
 export type ExaExpandPayload = Readonly<{
@@ -816,12 +819,24 @@ export function batchUpdateTopicRadarAutoUpdate(
   });
 }
 
+export type RefreshTopicRadarItemOptions = Readonly<{
+  idempotencyKey?: string;
+}>;
+
 export function refreshTopicRadarItem(
   itemId: string,
+  options?: RefreshTopicRadarItemOptions,
 ): Promise<RefreshItemResponse> {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey && options.idempotencyKey.trim().length > 0) {
+    headers["X-Idempotency-Key"] = options.idempotencyKey.trim();
+  }
   return apiFetch<RefreshItemResponse>(
     `/api/topic-radar/items/${itemId}/refresh`,
-    { method: "POST" },
+    {
+      method: "POST",
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
+    },
   );
 }
 
@@ -847,23 +862,105 @@ export function runTopicRadarImport(
   });
 }
 
+import {
+  parseSeoKeywordCommitResponse as parseBaseSeoCommitResponse,
+  parseSeoKeywordParseResponse as parseBaseSeoParseResponse,
+  type SeoKeywordCommitPayload as BaseSeoKeywordCommitPayload,
+  type SeoKeywordParsePayload,
+  type SeoKeywordParseResponse as BaseSeoKeywordParseResponse,
+  type SeoKeywordCommitResponse,
+} from "../topic-radar-seo.ts";
+
+export type SeoCollectMode = "defer" | "live_p0_only" | "live_now";
+
+export type SeoQuotaEstimate = Readonly<{
+  total_platform_pairs: number;
+  p0_platform_pairs: number;
+  existing_in_workspace_count: number;
+  remaining_daily_calls: number;
+  network_mode: string;
+}>;
+
+export type SeoKeywordParseResponse = BaseSeoKeywordParseResponse &
+  Readonly<{
+    quota_estimate?: SeoQuotaEstimate | null;
+  }>;
+
+export type SeoKeywordCommitPayload = Omit<
+  BaseSeoKeywordCommitPayload,
+  "collect_mode"
+> &
+  Readonly<{
+    collect_mode?: SeoCollectMode;
+  }>;
+
+export type SeoKeywordCommitRequest = SeoKeywordCommitPayload;
+
+export function parseSeoQuotaEstimate(raw: unknown): SeoQuotaEstimate | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.total_platform_pairs !== "number" ||
+    typeof record.p0_platform_pairs !== "number" ||
+    typeof record.existing_in_workspace_count !== "number" ||
+    typeof record.remaining_daily_calls !== "number" ||
+    typeof record.network_mode !== "string"
+  ) {
+    return null;
+  }
+  return {
+    total_platform_pairs: record.total_platform_pairs,
+    p0_platform_pairs: record.p0_platform_pairs,
+    existing_in_workspace_count: record.existing_in_workspace_count,
+    remaining_daily_calls: record.remaining_daily_calls,
+    network_mode: record.network_mode,
+  };
+}
+
+export async function parseSeoKeywords(
+  payload: SeoKeywordParsePayload,
+): Promise<SeoKeywordParseResponse> {
+  const response = await apiFetch<unknown>(
+    "/api/topic-radar/seo-keywords/parse",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  const parsed = parseBaseSeoParseResponse(response);
+  const quotaRaw =
+    response && typeof response === "object" && !Array.isArray(response)
+      ? (response as Record<string, unknown>).quota_estimate
+      : null;
+  const quota_estimate = parseSeoQuotaEstimate(quotaRaw);
+  return quota_estimate ? { ...parsed, quota_estimate } : parsed;
+}
+
+export async function commitSeoKeywords(
+  payload: SeoKeywordCommitPayload,
+): Promise<SeoKeywordCommitResponse> {
+  const response = await apiFetch<unknown>(
+    "/api/topic-radar/seo-keywords/commit",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return parseBaseSeoCommitResponse(response);
+}
+
 export type {
   SeoKeywordCandidate,
   SeoKeywordCandidateDefaults,
   SeoKeywordCommitCandidate,
-  SeoKeywordCommitPayload,
-  SeoKeywordCommitRequest,
   SeoKeywordCommitResponse,
   SeoKeywordCommitRun,
   SeoKeywordParsePayload,
-  SeoKeywordParseResponse,
 } from "../topic-radar-seo.ts";
 export {
-  commitSeoKeywords,
   normalizeSeoKeywordCandidate,
   parseSeoKeywordCommitResponse,
   parseSeoKeywordParseResponse,
-  parseSeoKeywords,
 } from "../topic-radar-seo.ts";
 
 export type DownloadOutcome = Readonly<{

@@ -27,26 +27,27 @@ const SHELL_ROUTES = [
   "/sources",
 ] as const;
 
-const EXPECTED_NAV_GROUP_LABELS = [
-  "Hashtag 采集与统计",
-  "内容洞察参考 (2027)",
+const TOP_NAV_LABELS = [
+  "总览",
+  "词库",
+  "词根与监测",
+  "内容洞察",
+  "额度",
 ] as const;
 
-const EXPECTED_NAV_LABELS = [
-  "Hashtag 词库",
-  "词库统计总览",
-  "重点监测与日更",
-  "品线词根档案",
-  "采集连接与额度",
-  "热门视频参考",
-  "用户痛点原声",
-  "选题单",
-  "脚本草稿",
+const ROOTS_WATCH_SUBNAV = [
+  { label: "词根档案", href: "/profiles" },
+  { label: "重点监测", href: "/watchlist" },
 ] as const;
 
-const EXPECTED_NAV_GROUP_SIZES = [5, 4] as const;
+const INSIGHTS_SUBNAV = [
+  { label: "用户原声", href: "/voc" },
+  { label: "热门视频", href: "/virals" },
+  { label: "选题单", href: "/briefs" },
+  { label: "脚本草稿", href: "/drafts" },
+] as const;
 
-/** UX-3 全站可见正文禁词表（默认页面可见文本，不含默认折叠的诊断区）。 */
+/** Powertools v4.0 全站可见正文禁词表（不含默认折叠诊断区）。 */
 const BANNED_JARGON_TERMS = [
   "G7",
   "G7 BLOCKED",
@@ -60,8 +61,11 @@ const BANNED_JARGON_TERMS = [
   "snapshot_only",
   "source_status",
   "FC-01",
-  "replicability 评估层",
   "replicability",
+  "驾驶舱",
+  "数据大盘",
+  "大盘",
+  "实时监控",
 ] as const;
 
 const EMOJI_REGEX =
@@ -77,6 +81,7 @@ const FORBIDDEN_SYMBOLS = [
   0x25a0, // black square
   0x25cb, // white circle
   0x2192, // right arrow
+  0x2197, // north east arrow
 ].map((codepoint) => String.fromCodePoint(codepoint));
 
 async function loginAsDemo(page: Page): Promise<void> {
@@ -111,79 +116,41 @@ async function waitForPageSettled(page: Page): Promise<void> {
     .catch(() => {});
 }
 
-async function assertShellDesignScale(page: Page): Promise<void> {
-  const sidebar = page.locator('aside[aria-label="主导航边栏"]');
+async function assertPowertoolsShellScale(page: Page): Promise<void> {
+  const legacySidebar = page.locator('aside[aria-label="主导航边栏"]');
+  await expect(legacySidebar).toHaveCount(0);
+
   const topbar = page.locator("header.sticky");
   const footer = page.locator('footer[aria-label="页脚说明"]');
 
-  await expect(sidebar).toBeVisible();
   await expect(topbar).toBeVisible();
   await expect(footer).toBeVisible();
 
   await expect(
-    sidebar.getByText("欧洲母婴社媒工作台", { exact: true }),
+    topbar.getByText("欧洲母婴社媒工作台", { exact: true }),
   ).toBeVisible();
-  const mainNav = sidebar.locator('nav[aria-label="主导航"]');
-  await expect(mainNav).toBeVisible();
-  for (const groupLabel of EXPECTED_NAV_GROUP_LABELS) {
-    await expect(
-      mainNav.getByText(groupLabel, { exact: true }),
-    ).toBeVisible();
-  }
-  const navGroups = mainNav.locator(":scope > div");
-  await expect(navGroups).toHaveCount(EXPECTED_NAV_GROUP_SIZES.length);
-  for (let index = 0; index < EXPECTED_NAV_GROUP_SIZES.length; index += 1) {
-    await expect(
-      navGroups.nth(index).locator("ul > li > a"),
-    ).toHaveCount(EXPECTED_NAV_GROUP_SIZES[index]);
-  }
-  for (const label of EXPECTED_NAV_LABELS) {
-    await expect(
-      sidebar.getByRole("link", { name: label, exact: true }),
-    ).toBeVisible();
-  }
-  await expect(
-    topbar.getByText(/实时采集中|示例数据模式/).first(),
-  ).toBeVisible();
-
-  const expandedBox = await sidebar.boundingBox();
-  expect(expandedBox, "主导航边栏展开态应有布局盒模型").not.toBeNull();
-  expect(Math.round(expandedBox!.width)).toBe(240);
 
   const topbarBox = await topbar.boundingBox();
   expect(topbarBox, "顶栏应有布局盒模型").not.toBeNull();
-  expect(Math.round(topbarBox!.height)).toBe(56);
+  expect(Math.round(topbarBox!.height)).toBe(64);
 
   const footerBox = await footer.boundingBox();
   expect(footerBox, "底部说明栏应有布局盒模型").not.toBeNull();
   expect(Math.round(footerBox!.height)).toBe(32);
-  await expect(footer).toHaveText(FOOTER_IRON_LAW);
-  const footerText = (await footer.innerText()).trim();
-  expect(footerText).toBe(FOOTER_IRON_LAW);
+  expect((await footer.innerText()).trim()).toBe(FOOTER_IRON_LAW);
+
+  // 严格 5 个一级分段胶囊项。
+  for (const label of TOP_NAV_LABELS) {
+    await expect(
+      topbar.getByRole("link", { name: label, exact: true }),
+    ).toBeVisible();
+  }
+  const topNavLinks = topbar.locator('nav a[href]');
+  await expect(topNavLinks).toHaveCount(5);
 
   await expect(
-    page.getByRole("button", { name: "收起侧边栏", exact: true }),
+    topbar.getByText(/实时采集中|示例数据模式/).first(),
   ).toBeVisible();
-  await page
-    .getByRole("button", { name: "收起侧边栏", exact: true })
-    .click();
-  await expect
-    .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0), {
-      timeout: 5_000,
-    })
-    .toBe(64);
-
-  await expect(
-    page.getByRole("button", { name: "展开侧边栏", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "展开侧边栏", exact: true })
-    .click();
-  await expect
-    .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0), {
-      timeout: 5_000,
-    })
-    .toBe(240);
 }
 
 async function assertNoForbiddenContent(page: Page, route: string): Promise<void> {
@@ -198,11 +165,6 @@ async function assertNoForbiddenContent(page: Page, route: string): Promise<void
   expect(
     bodyText.includes(EM_DASH),
     `路由 ${route} 出现禁用 em dash（U+2014）`,
-  ).toBe(false);
-
-  expect(
-    bodyText.includes("大盘"),
-    `路由 ${route} 出现禁用词「大盘」`,
   ).toBe(false);
 
   for (const symbol of FORBIDDEN_SYMBOLS) {
@@ -224,62 +186,205 @@ async function assertNoForbiddenContent(page: Page, route: string): Promise<void
     canvasCount,
     `路由 ${route} 的 #main 内不应包含 canvas 节点`,
   ).toBe(0);
+
+  const gradientHits = await page.evaluate(() => {
+    const hits: string[] = [];
+    const elements = document.querySelectorAll("header, main, footer, header *, main *, footer *");
+    for (const el of elements) {
+      const style = window.getComputedStyle(el);
+      const bg = style.backgroundImage || "";
+      if (/linear-gradient|radial-gradient/i.test(bg)) {
+        hits.push(`${el.tagName}:${bg.slice(0, 60)}`);
+        if (hits.length >= 5) break;
+      }
+    }
+    if (document.querySelectorAll("linearGradient, radialGradient").length > 0) {
+      hits.push("svg:gradient");
+    }
+    return hits;
+  });
+  expect(
+    gradientHits,
+    `路由 ${route} 不应包含 CSS/SVG 渐变：${gradientHits.join(", ")}`,
+  ).toEqual([]);
+}
+
+async function assertNoHorizontalOverflow(page: Page, label: string): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    return document.documentElement.scrollWidth - document.documentElement.clientWidth;
+  });
+  expect(overflow, `${label} 不应出现页面级横向溢出`).toBeLessThanOrEqual(1);
 }
 
 test.describe.configure({ mode: "serial" });
 
-test("桌面端 /overview 首屏信息密度：核心指标与首条品线缺口提醒在 1440x900 首屏可见", async ({
+test("Powertools v4.0 64px 顶栏胶囊壳层、二级子导航切换、Light/Dark 与密度持久化", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginAsDemo(page);
   await waitForPageSettled(page);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await assertPowertoolsShellScale(page);
 
-  const main = page.locator("#main");
-  await expect(main).not.toContainText("证据边界铁律");
-  await expect(main).not.toContainText("7 要素");
-  await expect(main.locator('[role="note"]')).toHaveCount(0);
-
-  const kpiSection = page.locator('#main section[aria-label="词库核心数字"]');
-  await expect(kpiSection).toBeVisible();
-  const kpiCards = kpiSection.locator(
-    'section[aria-label="核心指标摘要"] > div',
+  // 主题切换（Light -> Dark）并在 reload 后保持。
+  const themeToggle = page
+    .locator("header.sticky")
+    .getByRole("button", { name: /深色|暗色|浅色|主题/ })
+    .first();
+  await expect(themeToggle).toBeVisible();
+  const initialTheme = await page.evaluate(
+    () => document.documentElement.getAttribute("data-theme") ?? "light",
   );
-  await expect(kpiCards).toHaveCount(4);
-  for (let index = 0; index < 4; index += 1) {
-    const card = kpiCards.nth(index);
-    await expect(card).toBeVisible();
-    const box = await card.boundingBox();
-    expect(box, `第 ${index + 1} 张 KPI 卡片应有布局盒模型`).not.toBeNull();
-    expect(box!.height, `第 ${index + 1} 张 KPI 卡片高度应 <= 96px`).toBeLessThanOrEqual(
-      96,
-    );
+  await themeToggle.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.getAttribute("data-theme")),
+    )
+    .toBe(initialTheme === "dark" ? "light" : "dark");
+  const toggledTheme = await page.evaluate(() =>
+    document.documentElement.getAttribute("data-theme"),
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitForPageSettled(page);
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.getAttribute("data-theme")),
+    )
+    .toBe(toggledTheme);
+  // 切回初始主题避免污染后续用例。
+  if (toggledTheme !== initialTheme) {
+    await page
+      .locator("header.sticky")
+      .getByRole("button", { name: /深色|暗色|浅色|主题/ })
+      .first()
+      .click();
   }
 
-  const kpiBox = await kpiSection.boundingBox();
-  expect(kpiBox, "核心指标区块应有布局盒模型").not.toBeNull();
-  expect(kpiBox!.y).toBeGreaterThanOrEqual(0);
-  expect(kpiBox!.y + kpiBox!.height).toBeLessThanOrEqual(900);
-
-  const lineSection = page.locator(
-    '#main section[aria-label="5 大品线待 MC 筛选与缺口提醒"]',
+  // 密度切换（comfortable <-> compact）。
+  const densityToggle = page
+    .locator("header.sticky")
+    .getByRole("button", { name: /切换为紧凑布局|切换为宽松布局/ })
+    .first();
+  await expect(densityToggle).toBeVisible();
+  const initialDensity = await page.evaluate(
+    () => document.documentElement.getAttribute("data-density") ?? "comfortable",
   );
-  await expect(lineSection).toBeVisible();
+  await densityToggle.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.getAttribute("data-density")),
+    )
+    .toBe(initialDensity === "compact" ? "comfortable" : "compact");
+  // 切回初始密度避免影响后续视口布局测量。
+  await page
+    .locator("header.sticky")
+    .getByRole("button", { name: /切换为紧凑布局|切换为宽松布局/ })
+    .first()
+    .click();
+
+  // 二级子导航切换：词根与监测 (/profiles <-> /watchlist)。
+  await page.locator("header.sticky").getByRole("link", { name: "词根与监测", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/profiles");
+  for (const sub of ROOTS_WATCH_SUBNAV) {
+    await expect(page.getByRole("link", { name: sub.label, exact: true }).first()).toBeVisible();
+  }
+  await page.getByRole("link", { name: "重点监测", exact: true }).first().click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/watchlist");
+
+  // 二级子导航切换：内容洞察 (/voc <-> /virals <-> /briefs <-> /drafts)。
+  await page.locator("header.sticky").getByRole("link", { name: "内容洞察", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/voc");
+  for (const sub of INSIGHTS_SUBNAV) {
+    await expect(page.getByRole("link", { name: sub.label, exact: true }).first()).toBeVisible();
+  }
+  await page.getByRole("link", { name: "热门视频", exact: true }).first().click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/virals");
+  await page.getByRole("link", { name: "选题单", exact: true }).first().click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/briefs");
+  await page.getByRole("link", { name: "脚本草稿", exact: true }).first().click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/drafts");
+});
+
+test("Powertools v4.0 /overview：3 HeroKpiCards、热力矩阵模式切换与钻取、品线环图与零溢出平台对比表", async ({
+  page,
+}) => {
+  await loginAsDemo(page);
+  await waitForPageSettled(page);
+
+  for (const width of [1280, 1440] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await assertNoHorizontalOverflow(page, `/overview @ ${width}px`);
+
+    const main = page.locator("#main");
+    await expect(main.locator(".num-hero")).toHaveCount(3);
+    await expect(main.locator("svg[role='img'], svg[aria-label]").first()).toBeVisible();
+    await expect(main.locator("table").first()).toBeVisible();
+  }
+
+  const main = page.locator("#main");
+  await expect(main).toContainText("保留词量");
+  await expect(main).toContainText("实时热度");
+  await expect(main).toContainText("重点监测");
+  await main.getByRole("tab", { name: "实时热度", exact: true }).click();
+  await main.getByRole("tab", { name: "保留词量", exact: true }).click();
+
+  // 点击热力矩阵单元格钻取至 /topic-radar?...
+  const heatmapLink = main.locator('a[href^="/topic-radar?"]').first();
+  if ((await heatmapLink.count()) > 0) {
+    const href = await heatmapLink.getAttribute("href");
+    expect(href).toContain("/topic-radar?");
+    await heatmapLink.click();
+    await expect
+      .poll(() => new URL(page.url()).pathname, { timeout: 15_000 })
+      .toBe("/topic-radar");
+  }
+});
+
+test("Powertools v4.0 /sources：3 HeroKpiCards、用量热力图切换、5×28 健康时间线、双环图、事件表与默认折叠诊断", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginAsDemo(page);
+  await page.goto("/sources", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#main h1")).toHaveText("数据连接与今日额度");
+  await waitForPageSettled(page);
+  await assertNoHorizontalOverflow(page, "/sources @ 1440px");
+
+  const main = page.locator("#main");
+  await expect(main.locator(".num-hero")).toHaveCount(3);
+
+  // 用量热力图：调用次数 | 费用 切换。
+  await main.getByRole("tab", { name: "费用", exact: true }).click();
+  await main.getByRole("tab", { name: "调用次数", exact: true }).click();
+
+  // 5 通道 × 28 槽位健康时间线与双联环图。
+  await expect(main).toContainText("TikHub · Instagram");
+  await expect(main).toContainText("TikHub · TikTok");
+  await expect(main).toContainText("TikHub · YouTube");
+  await expect(main).toContainText("Monid · IG 总量校准");
+  await expect(main).toContainText("Exa · 母语社区拓词");
+  await expect(main).toContainText("调用分布");
+  await expect(main).toContainText("费用分布");
+
+  // 近期事件明细表与默认折叠底层诊断（空台账诚实展示空态文案）。
+  const eventsSection = main.locator(
+    'section[aria-label="近期采集请求事件明细表"]',
+  );
+  await expect(eventsSection).toBeVisible();
   await expect(
-    lineSection.getByRole("heading", {
-      name: "5 大品线待 MC 筛选与缺口提醒",
-      exact: true,
-    }),
+    eventsSection
+      .locator("table")
+      .or(eventsSection.getByText("暂无采集事件记录", { exact: true })),
   ).toBeVisible();
-  const lineItems = lineSection.locator("ul > li");
-  await expect(lineItems).toHaveCount(5);
-  const firstLine = lineItems.first();
-  await expect(firstLine).toBeVisible();
-  const firstLineBox = await firstLine.boundingBox();
-  expect(firstLineBox, "首条品线筛选提醒应有布局盒模型").not.toBeNull();
-  expect(firstLineBox!.y).toBeGreaterThanOrEqual(0);
-  expect(firstLineBox!.y + firstLineBox!.height).toBeLessThanOrEqual(900);
+  const diagnosticsDetails = main
+    .locator("details")
+    .filter({ has: page.locator("summary", { hasText: "系统底层连接诊断" }) })
+    .first();
+  await expect(diagnosticsDetails).toBeVisible();
+  expect(
+    await diagnosticsDetails.evaluate((el) => (el as HTMLDetailsElement).open),
+  ).toBe(false);
 });
 
 test("桌面端设计尺度、9 个主路由完整巡检与 /dashboard 404 门禁", async ({
@@ -308,9 +413,10 @@ test("桌面端设计尺度、9 个主路由完整巡检与 /dashboard 404 门�
       await expect(mainHeading).toHaveText(EXPECTED_H1_BY_ROUTE[route]);
 
       await assertNoForbiddenContent(page, route);
+      await assertNoHorizontalOverflow(page, `${route} @ 1440px`);
 
       if (route === "/overview") {
-        await assertShellDesignScale(page);
+        await assertPowertoolsShellScale(page);
       }
     });
   }

@@ -1,5 +1,6 @@
 /**
  * 欧洲母婴社媒工作台 导航与壳层常量（纯数据模块，零运行时依赖）。
+ * v4.0 Powertools Craft: 顶栏严格 5 个一级入口 + 二级胶囊切换，完整保留全部 9 条业务路由。
  * 严格遵守 shellNoSignal 禁词约束与业务化界面文案规范。
  */
 
@@ -15,7 +16,7 @@ export const LOGIN_ROUTE = "/login";
 
 export const SIDEBAR_EXPANDED_WIDTH = 240;
 export const SIDEBAR_COLLAPSED_WIDTH = 64;
-export const TOPBAR_HEIGHT = 56;
+export const TOPBAR_HEIGHT = 64;
 export const FOOTER_HEIGHT = 32;
 
 /** shellNoSignal：壳层与导航文案禁止出现营销噪声、假实时与运维台旧称。 */
@@ -62,6 +63,83 @@ export type NavGroup = Readonly<{
   label: string;
   items: readonly NavItem[];
 }>;
+
+export type TopNavId =
+  | "overview"
+  | "topic-radar"
+  | "roots-watch"
+  | "insights"
+  | "sources";
+
+export type TopNavSubItem = Readonly<{
+  id: string;
+  label: string;
+  href: string;
+  icon: NavIconName;
+}>;
+
+export type TopNavItem = Readonly<{
+  id: TopNavId;
+  label: string;
+  href: string;
+  matches: readonly string[];
+  icon: NavIconName;
+  subItems?: readonly TopNavSubItem[];
+}>;
+
+/** v4.0 顶栏一级胶囊导航：严格 5 项。 */
+export const TOP_NAV_ITEMS: readonly TopNavItem[] = [
+  {
+    id: "overview",
+    label: "总览",
+    href: "/overview",
+    matches: ["/overview"],
+    icon: "telescope",
+  },
+  {
+    id: "topic-radar",
+    label: "词库",
+    href: "/topic-radar",
+    matches: ["/topic-radar"],
+    icon: "radar",
+  },
+  {
+    id: "roots-watch",
+    label: "词根与监测",
+    href: "/profiles",
+    matches: ["/profiles", "/watchlist"],
+    icon: "package",
+    subItems: [
+      { id: "profiles", label: "词根档案", href: "/profiles", icon: "package" },
+      {
+        id: "watchlist",
+        label: "重点监测",
+        href: "/watchlist",
+        icon: "list-checks",
+      },
+    ],
+  },
+  {
+    id: "insights",
+    label: "内容洞察",
+    href: "/voc",
+    matches: ["/voc", "/virals", "/briefs", "/drafts"],
+    icon: "messages",
+    subItems: [
+      { id: "voc", label: "用户原声", href: "/voc", icon: "messages" },
+      { id: "virals", label: "热门视频", href: "/virals", icon: "flame" },
+      { id: "briefs", label: "选题单", href: "/briefs", icon: "clipboard" },
+      { id: "drafts", label: "脚本草稿", href: "/drafts", icon: "pen-line" },
+    ],
+  },
+  {
+    id: "sources",
+    label: "额度",
+    href: "/sources",
+    matches: ["/sources"],
+    icon: "database",
+  },
+] as const;
 
 export const APP_NAV_GROUPS: readonly NavGroup[] = [
   {
@@ -159,17 +237,40 @@ export const NAV_GROUP_BY_ID: Readonly<Record<NavGroupId, NavGroup>> = {
   insight: APP_NAV_GROUPS[1],
 };
 
+function matchesPathBoundary(pathname: string, prefix: string): boolean {
+  return (
+    pathname === prefix ||
+    pathname === `${prefix}/` ||
+    pathname.startsWith(`${prefix}/`)
+  );
+}
+
 /** 最长前缀精确匹配当前导航项。 */
 export function findActiveNavItem(pathname: string): NavItem | null {
   const normalized = pathname.split("?")[0]?.split("#")[0] || "/";
   let best: NavItem | null = null;
   for (const item of NAV_ITEMS) {
-    const matched =
-      normalized === item.href ||
-      normalized === `${item.href}/` ||
-      normalized.startsWith(`${item.href}/`);
-    if (matched && (!best || item.href.length > best.href.length)) {
+    if (
+      matchesPathBoundary(normalized, item.href) &&
+      (!best || item.href.length > best.href.length)
+    ) {
       best = item;
+    }
+  }
+  return best;
+}
+
+/** 最长前缀匹配当前一级顶栏胶囊项（5 选 1）。 */
+export function findActiveTopNav(pathname: string): TopNavItem | null {
+  const normalized = pathname.split("?")[0]?.split("#")[0] || "/";
+  let best: TopNavItem | null = null;
+  let bestLen = -1;
+  for (const item of TOP_NAV_ITEMS) {
+    for (const prefix of item.matches) {
+      if (matchesPathBoundary(normalized, prefix) && prefix.length > bestLen) {
+        best = item;
+        bestLen = prefix.length;
+      }
     }
   }
   return best;

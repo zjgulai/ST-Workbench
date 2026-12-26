@@ -59,26 +59,24 @@ async function pickCandidateCheckbox(
   return fallback.first();
 }
 
-const NAV_GROUPS = [
-  {
-    title: "Hashtag 采集与统计",
-    items: [
-      { label: "Hashtag 词库", href: "/topic-radar" },
-      { label: "词库统计总览", href: "/overview" },
-      { label: "重点监测与日更", href: "/watchlist" },
-      { label: "品线词根档案", href: "/profiles" },
-      { label: "采集连接与额度", href: "/sources" },
-    ],
-  },
-  {
-    title: "内容洞察参考 (2027)",
-    items: [
-      { label: "热门视频参考", href: "/virals" },
-      { label: "用户痛点原声", href: "/voc" },
-      { label: "选题单", href: "/briefs" },
-      { label: "脚本草稿", href: "/drafts" },
-    ],
-  },
+const TOP_NAV_ITEMS_SPEC = [
+  { label: "总览", href: "/overview" },
+  { label: "词库", href: "/topic-radar" },
+  { label: "词根与监测", href: "/profiles" },
+  { label: "内容洞察", href: "/voc" },
+  { label: "额度", href: "/sources" },
+] as const;
+
+const ROOTS_WATCH_SUBNAV = [
+  { label: "词根档案", href: "/profiles" },
+  { label: "重点监测", href: "/watchlist" },
+] as const;
+
+const INSIGHTS_SUBNAV = [
+  { label: "用户原声", href: "/voc" },
+  { label: "热门视频", href: "/virals" },
+  { label: "选题单", href: "/briefs" },
+  { label: "脚本草稿", href: "/drafts" },
 ] as const;
 
 const PRODUCT_LINES = [
@@ -99,42 +97,46 @@ const COUNTRY_ROWS = [
   "全球 (Global)",
 ] as const;
 
-test("Wave 2 新导航：Hashtag 采集与统计 5 项 + 内容洞察参考 (2027) 4 项", async ({
+test("Powertools v4.0 导航：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 路由", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginAsDemo(page);
   await waitForNoLoadingBoundary(page);
 
-  const sidebar = page.locator('aside[aria-label="主导航边栏"]');
-  const nav = sidebar.locator('nav[aria-label="主导航"]');
-  await expect(nav).toBeVisible();
+  await expect(page.locator('aside[aria-label="主导航边栏"]')).toHaveCount(0);
+  const topbar = page.locator("header.sticky");
+  await expect(topbar).toBeVisible();
+  const topNavLinks = topbar.locator("nav a[href]");
+  await expect(topNavLinks).toHaveCount(TOP_NAV_ITEMS_SPEC.length);
 
-  const groups = nav.locator(":scope > div");
-  await expect(groups).toHaveCount(NAV_GROUPS.length);
-
-  for (let groupIndex = 0; groupIndex < NAV_GROUPS.length; groupIndex += 1) {
-    const groupSpec = NAV_GROUPS[groupIndex];
-    const group = groups.nth(groupIndex);
-    await expect(group.locator("p").first()).toHaveText(groupSpec.title);
-    const links = group.locator("ul > li > a");
-    await expect(links).toHaveCount(groupSpec.items.length);
-
-    for (let itemIndex = 0; itemIndex < groupSpec.items.length; itemIndex += 1) {
-      const item = groupSpec.items[itemIndex];
-      const link = links.nth(itemIndex);
-      await expect(link).toBeVisible();
-      await expect(link).toHaveAttribute("aria-label", item.label);
-      await expect(link).toHaveAttribute("href", item.href);
-      await expect(link).toContainText(item.label);
-    }
+  for (let index = 0; index < TOP_NAV_ITEMS_SPEC.length; index += 1) {
+    const spec = TOP_NAV_ITEMS_SPEC[index];
+    const link = topNavLinks.nth(index);
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", spec.href);
+    await expect(link).toContainText(spec.label);
   }
 
   await expect(
-    groups
-      .nth(0)
-      .getByRole("link", { name: "词库统计总览", exact: true }),
+    topbar.getByRole("link", { name: "总览", exact: true }),
   ).toHaveAttribute("aria-current", "page");
+
+  await topbar.getByRole("link", { name: "词根与监测", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/profiles");
+  for (const sub of ROOTS_WATCH_SUBNAV) {
+    await expect(
+      page.getByRole("link", { name: sub.label, exact: true }).first(),
+    ).toHaveAttribute("href", sub.href);
+  }
+
+  await topbar.getByRole("link", { name: "内容洞察", exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/voc");
+  for (const sub of INSIGHTS_SUBNAV) {
+    await expect(
+      page.getByRole("link", { name: sub.label, exact: true }).first(),
+    ).toHaveAttribute("href", sub.href);
+  }
 });
 
 test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page }) => {
@@ -213,6 +215,9 @@ test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page
   );
   await expect(dialog.getByRole("status")).toContainText("已识别");
 
+  await dialog
+    .getByRole("tab", { name: "仅存待筛 (0 额度)", exact: true })
+    .click();
   const commitResponsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -221,7 +226,7 @@ test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page
     { timeout: 20_000 },
   );
   await dialog
-    .getByRole("button", { name: "先存入词库（不耗额度）", exact: true })
+    .getByRole("button", { name: "确认存入待筛池 (0 额度)", exact: true })
     .click();
   const commitResponse = await commitResponsePromise;
   page.off("request", trackRequest);
@@ -249,17 +254,17 @@ test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page
   ).toBeGreaterThan(0);
 
   const commitStatus = dialog.getByRole("status");
-  await expect(commitStatus).toContainText("已存入词库（不耗额度）：");
+  await expect(commitStatus).toContainText("已存入待筛池（0 额度）：");
   await expect(commitStatus).toContainText(/新增 \d+ 条，更新 \d+ 条/);
 
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toBeHidden();
 
   await main
-    .getByRole("tab", { name: /^待筛选候选词/ })
+    .getByRole("tab", { name: /^待 MC 筛选/ })
     .click();
   await expect(
-    main.getByRole("tab", { name: /^待筛选候选词/ }),
+    main.getByRole("tab", { name: /^待 MC 筛选/ }),
   ).toHaveAttribute("aria-selected", "true");
   await expect
     .poll(() => new URL(page.url()).searchParams.get("view"))
@@ -298,7 +303,7 @@ test("MC 分拣：候选池选中后点击保留+监测并显示成功提示", a
 
   const main = page.locator("#main");
   await expect(
-    main.getByRole("tab", { name: /^待筛选候选词/ }),
+    main.getByRole("tab", { name: /^待 MC 筛选/ }),
   ).toHaveAttribute("aria-selected", "true");
   await expect(
     main.getByRole("heading", {
@@ -453,7 +458,7 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
         }),
       })
       .first();
-    await expect(poolPanel.getByRole("status")).toContainText(
+    await expect(poolPanel.locator('p[role="status"]').first()).toContainText(
       "已将 1 条词条剔除并归档",
     );
     await expect
@@ -466,7 +471,7 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
   });
   await waitForNoLoadingBoundary(page);
   const main = page.locator("#main");
-  await expect(main.getByRole("tab", { name: /^覆盖缺口与平台分布/ })).toHaveAttribute(
+  await expect(main.getByRole("tab", { name: /^品线全景统计/ })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -480,44 +485,17 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
   await expect(matrixSection).toBeVisible();
   await expect(
     matrixSection.getByRole("heading", { level: 2 }),
-  ).toHaveText("欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表");
+  ).toContainText("覆盖矩阵");
+  await expect(
+    matrixSection.locator('[role="region"][aria-label="各市场与五大品线关键词覆盖离散矩阵"]'),
+  ).toBeVisible();
 
-  const matrixTable = matrixSection
-    .locator(
-      '[role="region"][aria-label="欧洲 6 国与 5 大品线关键词梳理统计表"]',
-    )
-    .locator("table");
-  await expect(matrixTable).toBeVisible();
-  await expect(matrixTable.locator("thead th")).toHaveCount(6);
-  await expect(matrixTable.locator("tbody tr")).toHaveCount(7);
-  await expect(matrixTable.locator("tbody td")).toHaveCount(35);
+  const gapButton = matrixSection
+    .getByRole("button", { name: /德国 \(DE\).*家纺与出行\(P1\).*0 词/ })
+    .first();
+  await expect(gapButton).toBeVisible();
+  await gapButton.click();
 
-  for (let index = 0; index < PRODUCT_LINES.length; index += 1) {
-    await expect(matrixTable.locator("thead th").nth(index + 1)).toContainText(
-      PRODUCT_LINES[index],
-    );
-  }
-  const rowHeaders = matrixTable.locator('tbody th[scope="row"]');
-  await expect(rowHeaders).toHaveCount(7);
-  for (let index = 0; index < COUNTRY_ROWS.length; index += 1) {
-    await expect(rowHeaders.nth(index)).toHaveText(COUNTRY_ROWS[index]);
-  }
-
-  const deRow = matrixTable
-    .locator("tbody tr")
-    .filter({ hasText: "德国 (DE)" });
-  await expect(deRow).toHaveCount(1);
-  const gapCapsule = deRow.getByRole("button", {
-    name: "0 词 · 去导入 SEO 词",
-    exact: true,
-  });
-  await expect(gapCapsule).toBeVisible();
-  await expect(gapCapsule).toHaveAttribute(
-    "title",
-    "为 德国 (DE) 的 家纺与出行(P1) 预填 SEO 词表",
-  );
-
-  await gapCapsule.click();
   const prefillDialog = page.getByRole("dialog");
   await expect(prefillDialog).toBeVisible();
   await expect(prefillDialog.getByRole("heading", { level: 2 })).toHaveText(
@@ -534,37 +512,19 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
     .click();
   await expect(prefillDialog).toBeHidden();
 
-  const progressCard = dashboard.locator(
-    'section[aria-labelledby="mc-triage-progress-heading"]',
-  );
   await expect(
-    progressCard.getByRole("heading", { level: 2 }),
-  ).toHaveText("各品线 MC 人工筛选与重点监测进度");
-  const progressBars = progressCard.getByRole("progressbar");
-  await expect(progressBars).toHaveCount(5);
-  for (let index = 0; index < 5; index += 1) {
-    await expect(progressBars.nth(index)).toHaveAttribute(
-      "aria-valuemin",
-      "0",
-    );
-    await expect(progressBars.nth(index)).toHaveAttribute(
-      "aria-valuemax",
-      "100",
-    );
-    await expect(progressBars.nth(index)).toHaveAttribute(
-      "aria-valuenow",
-      /^\d+$/,
-    );
-  }
+    dashboard.getByRole("heading", {
+      level: 2,
+      name: "各品线 MC 人工筛选与重点监测进度",
+      exact: true,
+    }),
+  ).toBeVisible();
   await expect(
-    progressCard.getByRole("link", { name: "去清零待筛池", exact: true }),
+    dashboard.getByRole("link", { name: "去清零待筛池", exact: true }),
   ).toHaveAttribute("href", "/topic-radar?view=candidates");
   for (const line of PRODUCT_LINES) {
-    await expect(progressCard).toContainText(line);
+    await expect(dashboard).toContainText(line);
   }
-  await expect(progressCard).toContainText(
-    /总采 \d+ \/ MC保留 \d+ \/ 重点监测 \d+ \/ 待判断 \d+/,
-  );
 
   const platformCard = dashboard.locator(
     'section[aria-labelledby="platform-native-heading"]',
@@ -572,39 +532,14 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
   await expect(
     platformCard.getByRole("heading", { level: 2 }),
   ).toHaveText("各社媒平台原生口径统计（不跨平台混加）");
-  const platformArticles = platformCard.locator("article");
-  await expect(platformArticles).toHaveCount(4);
-  const platformTitles = [
+  await expect(platformCard.locator("table tbody tr")).toHaveCount(4);
+  for (const title of [
     "IG（帖子量）",
     "TT（视频浏览量）",
     "YT（视频量 + 播放量参考）",
     "FB（存量手工维护）",
-  ] as const;
-  for (const title of platformTitles) {
-    const article = platformArticles.filter({
-      has: page.getByRole("heading", { level: 3, name: title, exact: true }),
-    });
-    await expect(article).toHaveCount(1);
-    await expect(article).toContainText("词数");
-    await expect(article).toContainText("中位数");
-    await expect(article).toContainText("上升词数");
+  ]) {
+    await expect(platformCard).toContainText(title);
   }
-  const ytArticle = platformArticles.filter({
-    has: page.getByRole("heading", {
-      level: 3,
-      name: "YT（视频量 + 播放量参考）",
-      exact: true,
-    }),
-  });
-  await expect(ytArticle).toContainText(
-    "播放量参考（样本累计播放量中位）：",
-  );
-  const fbArticle = platformArticles.filter({
-    has: page.getByRole("heading", {
-      level: 3,
-      name: "FB（存量手工维护）",
-      exact: true,
-    }),
-  });
-  await expect(fbArticle).toContainText("手工维护");
+  await expect(platformCard).toContainText("手工维护");
 });

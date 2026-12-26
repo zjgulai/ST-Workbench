@@ -99,7 +99,7 @@ test("Wave 2 navigation splits into primary collect group of 5 and insight group
   assert.equal(resolvePageMeta("/profiles").item?.label, "品线词根档案");
 });
 
-test("Wave 2 overview renders 4 compact tiles, MC triage panel and rising Top 6 panel", () => {
+test("Wave 2 / v4.0 overview renders 3 HeroKpiCards, heatmap, donut and platform native table", () => {
   const source = readSource("app", "(workbench)", "overview", "page.tsx");
 
   assert.equal((source.match(/<PageHeader\b/g) ?? []).length, 1);
@@ -107,39 +107,26 @@ test("Wave 2 overview renders 4 compact tiles, MC triage panel and rising Top 6 
   assert.match(source, /<PageHeader\b[\s\S]*title="词库统计总览"/);
 
   for (const label of [
-    "词库已保留总标签",
-    "重点监测日更标签",
-    "待各品线 MC 筛选",
+    "词库总标签",
     "实时已验量标签",
+    "重点监测与必带词",
+    "五大品线词量分布与 MC 梳理进度",
+    "从 SEO 词表生成标签",
+    "进入词库",
+    "更新监测数据",
   ]) {
-    assert.ok(source.includes(label), `Missing overview tile label: ${label}`);
+    assert.ok(source.includes(label), `Missing v4.0 overview label: ${label}`);
   }
-  assert.match(source, /<InlineMetricSummary\b/);
+  assert.match(source, /<HeroKpiCard\b/);
+  assert.match(source, /<OverviewHeatmapSection\b/);
+  assert.match(source, /<DonutDistributionCard\b/);
+  assert.match(source, /<OverviewPlatformTable\b/);
   assert.match(source, /fetchTrendWorkbenchOverview/);
   assert.match(source, /fetchTopicRadarAnalytics\(/);
   assert.match(source, /fetchTopicRadarItems\(\{\s*limit:\s*500\s*\}\)/);
-  assert.match(source, /mc_triage_progress/);
-  assert.match(source, /product_line_country_matrix/);
-  assert.match(source, /isCompleteItemList/);
-
-  assert.ok(source.includes("5 大品线待 MC 筛选与缺口提醒"));
-  assert.ok(source.includes("近期高热度上升标签 Top 6（一键写选题）"));
-  assert.match(source, /const TOP_RISING_LIMIT = 6;/);
-  assert.ok(source.includes("快速上升"));
-  assert.ok(source.includes("稳定上升"));
-  assert.match(source, /\.slice\(0, TOP_RISING_LIMIT\)/);
-  assert.match(source, /\/topic-radar\?view=candidates/);
-  assert.match(source, /\/topic-radar\?view=analytics/);
-  assert.match(source, /\/briefs\?item_id=\$\{encodeURIComponent\(entry\.id\)\}/);
-  assert.ok(source.includes("去写选题"));
-  assert.ok(source.includes("去待筛池"));
-  assert.ok(source.includes("去补词"));
-  assert.ok(source.includes("未测"));
-  assert.equal(
-    /router\.push\(["'`]\/topic-radar["'`]\)/.test(source),
-    false,
-    "overview must not navigate to bare /topic-radar",
-  );
+  assert.match(source, /\/topic-radar\?action=seo-import/);
+  assert.match(source, /D10StateBoundary/);
+  assert.ok(source.includes("待采集"));
 
   for (const banned of [
     "今日待办",

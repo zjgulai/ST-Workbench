@@ -523,16 +523,16 @@ test("Wave 2 analytics helpers build matrix, triage progress and native platform
   assert.match(formatMcTriageFeedback("retain_monitor", 0), /未更新/);
 });
 
-test("Wave 2 UI components wire dashboard, candidate triage, drawer and SEO prefill", async () => {
+test("Wave 2 UI components wire v4.0 Powertools analytics, candidate triage queue, resizable drawer and SEO import FSM", async () => {
   const analyticsSource = await readSource(
     "components",
     "topic-radar",
     "analytics-panel.tsx",
   );
   for (const expected of [
-    "词库全景仪表盘",
-    "欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表",
-    "0 词 · 去导入 SEO 词",
+    "DiscreteMatrixHeatmap",
+    "DonutDistributionCard",
+    "覆盖矩阵",
     "各品线 MC 人工筛选与重点监测进度",
     "各社媒平台原生口径统计（不跨平台混加）",
     "onOpenSeoImport",
@@ -562,8 +562,10 @@ test("Wave 2 UI components wire dashboard, candidate triage, drawer and SEO pref
     "retain_monitor",
     "retain_only",
     "exclude",
+    "useTriageCommandQueue",
+    "UndoToastBar",
     "formatCandidateSourceLabel",
-    "dataOriginBadgeVariant",
+    "resolveDataOrigin",
     "formatDataOrigin",
   ]) {
     assert.ok(candidateSource.includes(expected), `candidate pool missing: ${expected}`);
@@ -575,9 +577,14 @@ test("Wave 2 UI components wire dashboard, candidate triage, drawer and SEO pref
     "hashtag-drawer.tsx",
   );
   for (const expected of [
+    "ResizableDrawer",
+    'storageKey="st_hashtag_drawer_width"',
+    "defaultWidth={460}",
+    "minWidth={380}",
+    "maxWidth={680}",
+    "VolumeDeltaPulse",
     "热门原帖参考（Top 3）",
     "sanitizeSamplePosts(item?.sample_posts ?? [], 3)",
-    "max-w-[420px]",
     "所属品线",
     "功能/场景细分",
     "英语翻译参考",
@@ -595,9 +602,12 @@ test("Wave 2 UI components wire dashboard, candidate triage, drawer and SEO pref
   );
   for (const expected of [
     "initialCountry",
+    "initialCountryCode",
     "initialProductLine",
-    "setDefaultCountry(initialCountry",
-    "setDefaultProductLine",
+    "setDefaultCountry(resolvedInitialCountry)",
+    "setDefaultProductLine(resolvedInitialProductLine)",
+    "seoImportMachine",
+    "SpringSegmentedTabs",
     "parseSeoKeywords",
     "commitSeoKeywords",
     "file_base64",
@@ -614,9 +624,10 @@ test("Wave 2 UI components wire dashboard, candidate triage, drawer and SEO pref
   for (const expected of [
     "onOpenSeoImport",
     "onOpenDrawer={openDrawer}",
-    "initialCountry",
+    "initialCountryCode",
     "initialProductLine",
     "include_seo_cols",
+    "SpringSegmentedTabs",
   ]) {
     assert.ok(pageSource.includes(expected), `page missing: ${expected}`);
   }

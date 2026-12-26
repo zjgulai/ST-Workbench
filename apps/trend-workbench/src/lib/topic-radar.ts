@@ -334,7 +334,10 @@ export function normalizeNfc(value: string): string {
 
 export function formatHashtag(value: string | null | undefined): string {
   if (typeof value !== "string") return "#";
-  const cleaned = normalizeNfc(value).replace(/^#+\s*/, "").trim();
+  const cleaned = normalizeNfc(value)
+    .replace(/^(?:#+\s*)+/, "")
+    .trim()
+    .replace(/[\s\-\u2010-\u2015]+/g, "");
   return cleaned.length > 0 ? `#${cleaned}` : "#";
 }
 
@@ -766,7 +769,7 @@ export function selectHashtagPackageItems(
   const seen = new Set<string>();
   const result: TopicRadarItem[] = [];
   for (const entry of indexed) {
-    const rawKey = normalizeNfc(
+    const rawKey = formatHashtag(
       entry.item.hashtag_display ?? entry.item.keyword,
     )
       .replace(/^#+/, "")
@@ -1073,6 +1076,7 @@ export function buildTopicRadarViewSearch(
 export function extractInitialFiltersFromSearch(search: string): {
   filters: TopicRadarItemFilters;
   tab: TopicRadarTab | null;
+  preset: string;
 } {
   const params = new URLSearchParams(search);
   const filters: Record<string, string | number> = {};
@@ -1127,6 +1131,7 @@ export function extractInitialFiltersFromSearch(search: string): {
     source_type: (value) => validSourceTypes.has(value),
     data_origin: (value) => validDataOrigins.has(value),
     freshness_status: (value) => validFreshness.has(value),
+    product_line: (value) => normalizeProductLine(value).length > 0,
     sort: (value) => validSorts.has(value),
   };
   const allowedFilterKeys = [
@@ -1149,6 +1154,7 @@ export function extractInitialFiltersFromSearch(search: string): {
     "source_type",
     "freshness_status",
     "data_origin",
+    "product_line",
     "sort",
   ];
   for (const key of allowedFilterKeys) {
@@ -1165,10 +1171,8 @@ export function extractInitialFiltersFromSearch(search: string): {
       ) {
         continue;
       }
-      if (
-        (key === "applicable_category" || key === "target_audience") &&
-        trimmed.length > 64
-      ) {
+      if (key === "product_line") {
+        filters[key] = formatProductLineLabel(trimmed);
         continue;
       }
       filters[key] = trimmed;
@@ -1184,12 +1188,51 @@ export function extractInitialFiltersFromSearch(search: string): {
     const category = params.get("category")?.trim();
     if (category && category.length <= 64) {
       filters.applicable_category = category;
+    } else {
+      const subCategory = params.get("sub_category")?.trim();
+      if (subCategory && subCategory.length <= 64) {
+        filters.applicable_category = subCategory;
+      }
     }
   }
   const tab =
     normalizeTopicRadarTab(params.get("view")) ??
     normalizeTopicRadarTab(params.get("tab"));
-  return { filters: filters as TopicRadarItemFilters, tab };
+  const preset = normalizePresetKey(params.get("preset"));
+  return { filters: filters as TopicRadarItemFilters, tab, preset };
+}
+
+export function extractSeoImportActionFromSearch(search: string): {
+  open: boolean;
+  countryCode?: string;
+  productLine?: string;
+} {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  const action = (params.get("action") ?? "").trim().toLowerCase();
+  if (action !== "seo-import") {
+    return { open: false };
+  }
+  const validCountries = new Set(Object.keys(COUNTRY_LABELS));
+  const rawCountry =
+    params.get("country_code")?.trim() || params.get("country")?.trim() || "";
+  const countryCode = validCountries.has(rawCountry) ? rawCountry : undefined;
+  const rawLine = params.get("product_line")?.trim() || "";
+  const productLine =
+    rawLine && normalizeProductLine(rawLine).length > 0
+      ? formatProductLineLabel(rawLine)
+      : undefined;
+  return { open: true, countryCode, productLine };
+}
+
+export function stripActionFromSearch(search: string): string {
+  const params = new URLSearchParams(
+    search.startsWith("?") ? search.slice(1) : search,
+  );
+  params.delete("action");
+  const next = params.toString();
+  return next.length > 0 ? `?${next}` : "";
 }
 
 export function optionLabel(

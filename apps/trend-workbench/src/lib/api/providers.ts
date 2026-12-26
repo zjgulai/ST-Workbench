@@ -25,8 +25,100 @@ export type ProviderStatusResponse = Readonly<{
   endpoints: EndpointAvailability[];
 }>;
 
+export type TelemetryHeroKpis = Readonly<{
+  today_total_calls: number;
+  succeeded_count: number;
+  failed_count: number;
+  cached_or_skipped_count: number;
+  quota_usage_pct: number;
+  daily_call_cap: number;
+  today_cost_usd: number;
+  daily_cost_cap_usd: number;
+  avg_cost_usd: number;
+  hourly_sparkline: number[];
+}>;
+
+export type TelemetryHeatmapCell = Readonly<{
+  row_index: number;
+  col_index: number;
+  row_label: string;
+  col_label: string;
+  calls: number;
+  cost_usd: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}>;
+
+export type ChannelHealthSlot = Readonly<{
+  slot_index: number;
+  slot_label: string;
+  status: "idle" | "healthy" | "warning" | "error";
+  calls: number;
+  succeeded: number;
+  failed: number;
+  avg_latency_ms: number | null;
+}>;
+
+export type ChannelHealthRow = Readonly<{
+  channel_key: string;
+  label: string;
+  provider: string;
+  platform: string;
+  success_rate_pct: number | null;
+  total_calls: number;
+  slots: ChannelHealthSlot[];
+}>;
+
+export type ProviderDistributionRow = Readonly<{
+  provider: string;
+  label: string;
+  calls: number;
+  calls_pct: number;
+  cost_usd: number;
+  cost_pct: number;
+  color_token: string;
+}>;
+
+export type TelemetryEventRow = Readonly<{
+  id: string;
+  created_at: string;
+  provider: string;
+  platform: string | null;
+  operation: string;
+  succeeded: boolean;
+  http_status: number | null;
+  latency_ms: number | null;
+  cost_usd: number;
+  error_code: string | null;
+}>;
+
+export type SourcesTelemetryResponse = Readonly<{
+  workspace_id: string;
+  window_days: number;
+  generated_at: string;
+  hero_kpis: TelemetryHeroKpis;
+  usage_heatmap: TelemetryHeatmapCell[];
+  channel_health_timeline: ChannelHealthRow[];
+  provider_distribution: ProviderDistributionRow[];
+  recent_events: TelemetryEventRow[];
+}>;
+
 export function fetchProviderStatus(): Promise<ProviderStatusResponse> {
   return apiFetch<ProviderStatusResponse>(
     "/api/platform-packages/providers/status",
+  );
+}
+
+export function fetchSourcesTelemetry(
+  windowDays = 7,
+  eventsLimit = 30,
+): Promise<SourcesTelemetryResponse> {
+  const safeWindow = Math.max(1, Math.min(30, Math.round(windowDays)));
+  const safeLimit = Math.max(1, Math.min(100, Math.round(eventsLimit)));
+  const params = new URLSearchParams({
+    window_days: String(safeWindow),
+    events_limit: String(safeLimit),
+  });
+  return apiFetch<SourcesTelemetryResponse>(
+    `/api/trend-workbench/sources/telemetry?${params.toString()}`,
   );
 }

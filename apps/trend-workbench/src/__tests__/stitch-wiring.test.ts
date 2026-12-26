@@ -31,37 +31,31 @@ test("/topic-radar page wraps Suspense, reads searchParams and syncs tab view in
   assert.match(source, /syncTabToUrl\("table"\)/);
 });
 
-test("/overview wires word statistics overview, topic-radar deep links and scheduler", () => {
+test("/overview wires v4.0 Powertools overview, topic-radar drill-down links and scheduler", () => {
   const source = readSource("app", "(workbench)", "overview", "page.tsx");
-  assert.equal(
-    /router\.push\(["'`]\/topic-radar["'`]\)/.test(source),
-    false,
-    "overview must not use bare /topic-radar navigation",
-  );
-  assert.match(
-    source,
-    /router\.push\(["'`]\/topic-radar\?view=candidates["'`]\)/,
-  );
-  assert.match(
-    source,
-    /router\.push\(["'`]\/topic-radar\?view=analytics["'`]\)/,
-  );
+  const modelSource = readSource("components", "overview", "overview-model.ts");
   assert.match(source, /runTopicRadarScheduler\(/);
   assert.match(source, /schedulerMutation\.isPending/);
-  assert.match(source, /actions=\{/);
-  assert.match(source, /词库统计总览/);
-  assert.match(source, /词库已保留总标签/);
-  assert.match(source, /重点监测日更标签/);
-  assert.match(source, /待各品线 MC 筛选/);
+  assert.match(source, /<PageHeader\b[\s\S]*title="词库统计总览"/);
+  assert.match(source, /<HeroKpiCard\b/);
+  assert.match(source, /<OverviewHeatmapSection\b/);
+  assert.match(source, /<DonutDistributionCard\b/);
+  assert.match(source, /<OverviewPlatformTable\b/);
+  assert.match(source, /词库总标签/);
   assert.match(source, /实时已验量标签/);
+  assert.match(source, /重点监测与必带词/);
+  assert.match(source, /五大品线词量分布与 MC 梳理进度/);
+  assert.match(source, /从 SEO 词表生成标签/);
   assert.match(source, /更新监测数据/);
-  assert.match(source, /5 大品线待 MC 筛选与缺口提醒/);
-  assert.match(source, /近期高热度上升标签 Top 6/);
-  assert.match(source, /去写选题/);
+  assert.match(source, /\/topic-radar\?action=seo-import/);
   assert.match(source, /fetchTopicRadarAnalytics/);
   assert.match(source, /fetchTopicRadarItems/);
-  assert.match(source, /mc_triage_progress/);
-  assert.match(source, /product_line_country_matrix/);
+  assert.match(modelSource, /params\.set\("view", "candidates"\)/);
+  assert.match(modelSource, /params\.set\("country_code", market\.code\)/);
+  assert.match(modelSource, /params\.set\("applicable_category", subCategory\)/);
+  assert.match(modelSource, /`\/topic-radar\?\$\{params\.toString\(\)\}`/);
+  assert.match(modelSource, /mc_triage_progress/);
+  assert.match(modelSource, /product_line_country_matrix/);
 });
 
 test("/watchlist empty state deep-links topic radar candidates view", () => {

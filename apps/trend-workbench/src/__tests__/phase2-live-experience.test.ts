@@ -321,25 +321,26 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
 
   const sourcesComponent = read("components", "sources", "sources-workbench.tsx");
   assert.ok(sourcesComponent.includes("数据连接与今日额度"));
-  assert.ok(sourcesComponent.includes("三平台实时数据"));
-  assert.ok(sourcesComponent.includes("欧洲母语社区拓词"));
-  assert.ok(sourcesComponent.includes("Instagram 总量与备用通道"));
-  assert.ok(sourcesComponent.includes("今日已用次数 / 每日上限"));
-  assert.ok(sourcesComponent.includes("账户剩余可用余额"));
+  assert.ok(sourcesComponent.includes("今日采集请求"));
+  assert.ok(sourcesComponent.includes("今日配额使用率"));
+  assert.ok(sourcesComponent.includes("通道可用总余额"));
   assert.ok(sourcesComponent.includes("刷新余额"));
-  assert.ok(sourcesComponent.includes("tabular-nums"));
+  assert.ok(sourcesComponent.includes("分时采集用量热力图"));
+  assert.ok(sourcesComponent.includes("采集引擎与平台通道健康时间线"));
+  assert.ok(sourcesComponent.includes("调用分布"));
+  assert.ok(sourcesComponent.includes("费用分布"));
+  assert.ok(sourcesComponent.includes("fetchSourcesTelemetry"));
   assert.ok(sourcesComponent.includes("formatQuotaUsage"));
   assert.ok(sourcesComponent.includes("probeSourceBalances"));
   assert.ok(sourcesComponent.includes("live-engine-card-"));
+  assert.ok(sourcesComponent.includes("HeroKpiCard"));
+  assert.ok(sourcesComponent.includes("DiscreteMatrixHeatmap"));
+  assert.ok(sourcesComponent.includes("HealthBlockTimeline"));
+  assert.ok(sourcesComponent.includes("DonutDistributionCard"));
+  assert.ok(sourcesComponent.includes("SourcesEventsTable"));
   assert.ok(sourcesComponent.includes("D10StateBoundary"));
   assert.ok(sourcesComponent.includes("mapApiErrorToD10State"));
-  assert.ok(sourcesComponent.includes("Hashtag 词库"));
-  assert.ok(sourcesComponent.includes("实时采集已开启"));
-  assert.ok(sourcesComponent.includes("示例数据模式"));
-  assert.ok(sourcesComponent.includes("用户痛点参考"));
-  assert.ok(sourcesComponent.includes("热门视频参考"));
-  assert.ok(sourcesComponent.includes("历史样本库"));
-  assert.ok(sourcesComponent.includes("展开高级系统组件诊断（仅供研发运维排查）"));
+  assert.ok(sourcesComponent.includes("系统底层连接诊断"));
   assert.ok(sourcesComponent.includes("AdvancedDiagnostics"));
   assert.equal(
     /<details\b[^>]*\bopen(?=\s|=|>)/.test(sourcesComponent),
@@ -392,30 +393,30 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
   assert.ok(drawer.includes("D10StateBoundary"));
 
   const topicPage = read("app", "(workbench)", "topic-radar", "page.tsx");
+  const topicFilters = read("components", "topic-radar", "topic-radar-filters.tsx");
+  const topicTable = read("components", "topic-radar", "topic-radar-main-table.tsx");
+  const topicCombined = `${topicPage}\n${topicFilters}\n${topicTable}`;
   assert.ok(topicPage.includes('title="Hashtag 词库"'));
   assert.ok(topicPage.includes("导入 Excel"));
   assert.ok(topicPage.includes("导出标准 Excel"));
   assert.ok(topicPage.includes("添加 / 挖掘标签"));
   assert.ok(topicPage.includes("手动批量添加标签"));
   assert.ok(topicPage.includes("从产品档案挖掘"));
-  assert.ok(topicPage.includes("全部词库"));
-  assert.ok(topicPage.includes("覆盖缺口与平台分布"));
-  assert.ok(topicPage.includes("待筛选候选词"));
-  assert.ok(topicPage.includes("复制当前筛选 Hashtag"));
-  assert.ok(topicPage.includes("精简 8 列"));
-  assert.ok(topicPage.includes("完整 15 列"));
-  assert.ok(topicPage.includes("中文含义"));
-  assert.ok(topicPage.includes("国家 · 平台"));
-  assert.ok(topicPage.includes("使用优先级"));
-  assert.ok(topicPage.includes("适用渠道"));
-  assert.ok(topicPage.includes('label="数据来源"'));
-  assert.ok(topicPage.includes("DATA_ORIGIN_FILTER_OPTIONS"));
-  assert.ok(topicPage.includes("dataOriginBadgeVariant"));
-  assert.ok(topicPage.includes("formatDataOrigin"));
-  assert.ok(topicPage.includes("resolveDataOrigin"));
-  assert.ok(topicPage.includes('updateFilter("data_origin"'));
+  assert.ok(topicPage.includes("词库地图"));
+  assert.ok(topicPage.includes("待 MC 筛选"));
+  assert.ok(topicPage.includes("品线全景统计"));
+  assert.ok(topicPage.includes("SpringSegmentedTabs"));
+  assert.ok(topicFilters.includes("复制当前筛选"));
+  assert.ok(topicFilters.includes("复制分层指南"));
+  assert.ok(topicFilters.includes("DATA_ORIGIN_FILTER_OPTIONS"));
+  assert.ok(topicTable.includes("精简 8 列"));
+  assert.ok(topicTable.includes("完整 15 列"));
+  assert.ok(topicTable.includes("VolumeDeltaPulse"));
+  assert.ok(topicTable.includes("status-dot"));
+  assert.ok(topicCombined.includes("formatDataOrigin"));
+  assert.ok(topicCombined.includes("resolveDataOrigin"));
+  assert.ok(topicCombined.includes('updateFilter("data_origin"') || topicFilters.includes("data_origin"));
   assert.ok(topicPage.includes("InlineMetricSummary"));
-  assert.ok(topicPage.includes("HorizontalTabs"));
   assert.ok(topicPage.includes("PageHeader"));
 
   const watchlistPage = read("app", "(workbench)", "watchlist", "page.tsx");
@@ -428,7 +429,7 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
   assert.ok(watchlistPage.includes("自动更新状态"));
 
   const candidatePool = read("components", "topic-radar", "candidate-pool.tsx");
-  assert.ok(candidatePool.includes("dataOriginBadgeVariant"));
+  assert.ok(candidatePool.includes("resolveDataOrigin"));
   assert.ok(candidatePool.includes("formatDataOrigin"));
 
   const profilesPage = read("app", "(workbench)", "profiles", "page.tsx");
@@ -445,8 +446,14 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
     assert.ok(profilesPage.includes(label), `Expected profiles label: ${label}`);
   }
 
-  for (const file of [
+  const profilesCombined = [
     profilesPage,
+    read("components", "profiles", "profile-exa-panel.tsx"),
+    read("components", "profiles", "profile-explore-panel.tsx"),
+  ].join("\n");
+
+  for (const file of [
+    profilesCombined,
     read("components", "topic-radar", "explore-modal.tsx"),
   ]) {
     assert.ok(file.includes("Exa 母语社区拓词"));

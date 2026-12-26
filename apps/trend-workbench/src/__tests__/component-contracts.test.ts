@@ -90,7 +90,7 @@ test("InlineMetricSummary and MetricTile render a 3-layer compact card with prog
 test("PageHeader supports optional subtitle and a single h1 title", () => {
   const source = readComponent("ui/page-header.tsx");
   assert.match(source, /subtitle\?:\s*string/);
-  assert.match(source, /<h1>\{title\}<\/h1>/);
+  assert.match(source, /<h1(?:\s+[^>]*)?>\{title\}<\/h1>/);
   const h1Matches = source.match(/<h1[\s>]/g) ?? [];
   assert.equal(h1Matches.length, 1);
 });
@@ -181,6 +181,7 @@ test("no raw svg or canvas chart nodes exist in UI components", () => {
     "ui/page-header.tsx",
     "ui/boundary-strip.tsx",
     "ui/overlay-panel.tsx",
+    "ui/SpringSegmentedTabs.tsx",
   ]) {
     const source = readComponent(file);
     assert.equal(svgPattern.test(source), false, `Raw svg found in ${file}`);
@@ -190,4 +191,19 @@ test("no raw svg or canvas chart nodes exist in UI components", () => {
       `Canvas found in ${file}`,
     );
   }
+});
+
+test("SpringSegmentedTabs satisfies Powertools v4.0 physics, reduced-motion and non-opacity disabled contracts", () => {
+  const source = readComponent("ui/SpringSegmentedTabs.tsx");
+  assert.match(source, /^\s*["']use client["'];?/m);
+  assert.match(source, /export function SpringSegmentedTabs/);
+  assert.match(source, /SPRING_DEFAULT_STIFFNESS/);
+  assert.match(source, /SPRING_DEFAULT_DAMPING/);
+  assert.match(source, /requestAnimationFrame/);
+  assert.match(source, /prefers-reduced-motion/);
+  assert.match(source, /stepSpring/);
+  assert.equal(/linear-gradient|radial-gradient/i.test(source), false);
+  assert.equal(/disabled:opacity-|opacity-(?:50|60|70|80)\b/.test(source), false);
+  assert.equal(/opacity-/.test(source), false);
+  assert.match(source, /bg-disabled|ink-disabled|border-disabled/);
 });

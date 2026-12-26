@@ -1,7 +1,9 @@
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
-import { RefreshCw } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowUpRight, RefreshCw } from "lucide-react";
 import type { AnalyticsSummary, TopicRadarMeta } from "@/lib/api/topic-radar";
 import { getErrorMessage } from "@/lib/api-client";
 import { countryDisplay, formatCount } from "@/lib/topic-radar";
@@ -14,10 +16,21 @@ import {
   summarizeAnalyticsBoundary,
 } from "@/lib/topic-radar-analytics";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
+import {
+  DiscreteMatrixHeatmap,
+  DonutDistributionCard,
+  type DonutSegment,
+  type HeatmapCellDatum,
+} from "@/components/powertools";
 import { Button } from "@/components/ui/button";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Icon } from "@/components/ui/icon";
 import { StatusBadge } from "@/components/ui/status-badge";
+
+export type AnalyticsSeoImportPrefill = Readonly<{
+  countryCode?: string;
+  productLine?: string;
+}>;
 
 export type AnalyticsPanelProps = Readonly<{
   analytics?: AnalyticsSummary | null;
@@ -26,13 +39,97 @@ export type AnalyticsPanelProps = Readonly<{
   error?: unknown;
   onRetry: () => void;
   onOpenExplore?: (countryCode: string, category: string) => void;
-  onOpenSeoImport?: (countryCode: string, productLine: string) => void;
+  onOpenSeoImport?: (prefill: AnalyticsSeoImportPrefill) => void;
+}>;
+
+const PRODUCT_LINE_COLORS = [
+  "var(--cat-1)",
+  "var(--cat-2)",
+  "var(--cat-3)",
+  "var(--cat-4)",
+  "var(--cat-5)",
+] as const;
+
+const PLATFORM_DOT_COLORS: Readonly<Record<string, string>> = {
+  IG: "var(--cat-4)",
+  TT: "var(--cat-1)",
+  YT: "var(--cat-3)",
+  FB: "var(--cat-2)",
+};
+
+type MatrixCellMeta = Readonly<{
+  countryCode: string;
+  productLineValue: string;
+  productLineBase: string;
+  productLineLabel: string;
+  isGap: boolean;
+  hasCell: boolean;
 }>;
 
 function collectionModeLabel(mode: string): string {
   if (mode.startsWith("auto")) return "自动采集";
   if (mode === "manual_only") return "手工维护";
   return "未测";
+}
+
+function buildSeoImportHref(countryCode: string, productLine: string): string {
+  const params = new URLSearchParams();
+  if (countryCode.trim()) params.set("country_code", countryCode.trim());
+  if (productLine.trim()) params.set("product_line", productLine.trim());
+  params.set("action", "seo-import");
+  return `/topic-radar?${params.toString()}`;
+}
+
+function resolveDiscreteLevel(
+  retainedCount: number | null,
+  pendingCount: number | null,
+  hasCell: boolean,
+  isGap: boolean,
+  maxRetained: number,
+): 0 | 1 | 2 | 3 | 4 {
+  if (!hasCell || isGap) return 0;
+  const retained = retainedCount ?? 0;
+  const pending = pendingCount ?? 0;
+  if (retained <= 0) return pending > 0 ? 1 : 0;
+  if (maxRetained <= 0) return 1;
+  const ratio = retained / maxRetained;
+  if (ratio <= 0.25) return 1;
+  if (ratio <= 0.5) return 2;
+  if (ratio <= 0.75) return 3;
+  return 4;
+}
+
+function buildMcMiniBlocks(
+  totalCount: number | null,
+  retainedCount: number | null,
+  monitoredCount: number | null,
+  pendingCount: number | null,
+): readonly (0 | 1 | 2 | 3 | 4)[] {
+  const blockCount = 15;
+  if (totalCount === null || totalCount <= 0) {
+    return Array.from({ length: blockCount }, () => 0 as const);
+  }
+  const safeMonitored = Math.max(0, monitoredCount ?? 0);
+  const safeRetained = Math.max(0, retainedCount ?? 0);
+  const safePending = Math.max(0, pendingCount ?? 0);
+  const monitoredBlocks = Math.min(
+    blockCount,
+    Math.round((safeMonitored / totalCount) * blockCount),
+  );
+  const retainedBlocks = Math.min(
+    blockCount,
+    Math.round((safeRetained / totalCount) * blockCount),
+  );
+  const pendingBlocks = Math.min(
+    blockCount - retainedBlocks,
+    Math.round((safePending / totalCount) * blockCount),
+  );
+  return Array.from({ length: blockCount }, (_, idx): 0 | 1 | 2 | 3 | 4 => {
+    if (idx < monitoredBlocks) return 4;
+    if (idx < retainedBlocks) return 2;
+    if (idx < retainedBlocks + pendingBlocks) return 1;
+    return 0;
+  });
 }
 
 export function AnalyticsPanel({
@@ -44,12 +141,182 @@ export function AnalyticsPanel({
   onOpenExplore,
   onOpenSeoImport,
 }: AnalyticsPanelProps) {
+  const router = useRouter();
+
+  const matrix = useMemo(
+    () => (analytics ? buildProductLineMatrixView(analytics) : null),
+    [analytics],
+  );
+  const progress = useMemo(
+    () => buildMcTriageProgressView(analytics),
+    [analytics],
+  );
+  const platformRows = useMemo(
+    () => buildPlatformNativeSummaryRows(analytics, meta),
+    [analytics, meta],
+  );
+
+  const heatmapData = useMemo(() => {
+    if (!matrix) {
+      return {
+        rowLabels: [] as string[],
+        colLabels: [] as string[],
+        cells: [] as HeatmapCellDatum[],
+        metaById: new Map<string, MatrixCellMeta>(),
+        gapCells: [] as MatrixCellMeta[],
+      };
+    }
+
+    let maxRetained = 0;
+    for (const row of matrix.rows) {
+      for (const cell of row.cells) {
+        if (cell.retainedCount !== null && cell.retainedCount > maxRetained) {
+          maxRetained = cell.retainedCount;
+        }
+      }
+    }
+
+    const rowLabels = matrix.rows.map((row) => countryDisplay(row.countryCode));
+    const colLabels = matrix.productLines.map((line) =>
+      sanitizeDisplayText(line.label),
+    );
+    const cells: HeatmapCellDatum[] = [];
+    const metaById = new Map<string, MatrixCellMeta>();
+    const gapCells: MatrixCellMeta[] = [];
+
+    matrix.rows.forEach((row, rowIndex) => {
+      const countryText = countryDisplay(row.countryCode);
+      row.cells.forEach((cell, colIndex) => {
+        const line =
+          matrix.productLines.find(
+            (entry) => entry.base === cell.productLineBase,
+          ) ??
+          matrix.productLines.find(
+            (entry) => entry.value === cell.productLine,
+          );
+        const productLineValue = line?.value ?? cell.productLine;
+        const productLineLabel = sanitizeDisplayText(
+          line?.label ?? cell.productLine,
+        );
+        const cellId = `${row.countryCode}::${cell.productLineBase}`;
+        const cellMeta: MatrixCellMeta = {
+          countryCode: row.countryCode,
+          productLineValue,
+          productLineBase: line?.base ?? cell.productLineBase,
+          productLineLabel,
+          isGap: cell.isGap,
+          hasCell: cell.hasCell,
+        };
+        metaById.set(cellId, cellMeta);
+
+        if (cell.hasCell && cell.isGap) {
+          gapCells.push(cellMeta);
+        }
+
+        const retainedText = formatCount(cell.retainedCount) ?? "未测";
+        const monitoredText = formatCount(cell.monitoredCount) ?? "未测";
+        const pendingText = formatCount(cell.pendingCount) ?? "未测";
+        let tooltipMeta = "未测";
+        if (cell.hasCell && cell.isGap) {
+          tooltipMeta = "0 词 · 点击带入 SEO 词表补词";
+        } else if (cell.hasCell) {
+          const thinSuffix = cell.status === "thin" ? " · 样本不足" : "";
+          tooltipMeta = `保留 ${retainedText} 词 · 监测 ${monitoredText} · 待筛 ${pendingText}${thinSuffix}`;
+        }
+
+        cells.push({
+          id: cellId,
+          rowIndex,
+          colIndex,
+          rowLabel: countryText,
+          colLabel: productLineLabel,
+          value: cell.retainedCount ?? 0,
+          level: resolveDiscreteLevel(
+            cell.retainedCount,
+            cell.pendingCount,
+            cell.hasCell,
+            cell.isGap,
+            maxRetained,
+          ),
+          tooltipTitle: `${countryText} · ${productLineLabel}`,
+          tooltipMeta,
+        });
+      });
+    });
+
+    return { rowLabels, colLabels, cells, metaById, gapCells };
+  }, [matrix]);
+
+  const donutData = useMemo(() => {
+    const totalRetained = progress.rows.reduce(
+      (sum, row) => sum + (row.retainedCount ?? 0),
+      0,
+    );
+    const hasAnyCount = progress.rows.some(
+      (row) => row.retainedCount !== null,
+    );
+    const segments: DonutSegment[] = progress.rows.map((row, idx) => {
+      const retained = row.retainedCount ?? 0;
+      const pct = totalRetained > 0 ? (retained / totalRetained) * 100 : 0;
+      const totalText = formatCount(row.totalCount) ?? "未测";
+      const monitoredText = formatCount(row.monitoredCount) ?? "未测";
+      const pendingText = formatCount(row.pendingCount) ?? "未测";
+      return {
+        id: row.productLineBase,
+        label: sanitizeDisplayText(row.label),
+        value: retained,
+        displayValue: `${formatCount(row.retainedCount) ?? "未测"} 词`,
+        pct,
+        colorVar: PRODUCT_LINE_COLORS[idx % PRODUCT_LINE_COLORS.length],
+        meta: `总采 ${totalText} · 监测 ${monitoredText} · 待筛 ${pendingText}`,
+        miniBlocks: buildMcMiniBlocks(
+          row.totalCount,
+          row.retainedCount,
+          row.monitoredCount,
+          row.pendingCount,
+        ),
+        href: `/topic-radar?product_line=${encodeURIComponent(row.productLine)}`,
+        hrefLabel: "查看明细",
+      };
+    });
+
+    return {
+      centerValue: hasAnyCount ? (formatCount(totalRetained) ?? "0") : "未测",
+      segments,
+    };
+  }, [progress]);
+
+  function openGapSeoImport(countryCode: string, productLine: string): void {
+    if (onOpenSeoImport) {
+      onOpenSeoImport({ countryCode, productLine });
+      return;
+    }
+    router.push(buildSeoImportHref(countryCode, productLine));
+  }
+
+  function handleHeatmapCellClick(cell: HeatmapCellDatum): void {
+    const cellMeta = heatmapData.metaById.get(cell.id);
+    if (!cellMeta || !cellMeta.hasCell) return;
+    if (cellMeta.isGap) {
+      openGapSeoImport(cellMeta.countryCode, cellMeta.productLineValue);
+      return;
+    }
+    if (onOpenExplore) {
+      onOpenExplore(cellMeta.countryCode, cellMeta.productLineBase);
+      return;
+    }
+    const params = new URLSearchParams();
+    params.set("country_code", cellMeta.countryCode);
+    params.set("product_line", cellMeta.productLineValue);
+    router.push(`/topic-radar?${params.toString()}`);
+  }
+
   if (loading && !analytics) {
     return (
       <D10StateBoundary
         state="loading"
         title="正在读取词库全景数据"
-        description="正在汇总各国家、各品线候选词与平台原生口径。"
+        description="正在汇总各市场、各品线候选词与平台原生口径。"
       />
     );
   }
@@ -76,16 +343,16 @@ export function AnalyticsPanel({
     );
   }
 
-  const matrix = buildProductLineMatrixView(analytics);
-  const progress = buildMcTriageProgressView(analytics);
-  const platformRows = buildPlatformNativeSummaryRows(analytics, meta);
   const networkLabel =
     analytics.network_mode === "live" ? "实时采集" : "系统示例";
+  const matrixHeading = matrix
+    ? `${matrix.rows.length} 个市场 × ${matrix.productLines.length} 大品线(P0/P1) 覆盖矩阵`
+    : "市场与品线关键词覆盖矩阵";
 
   return (
-    <div className="flex flex-col gap-5" aria-label="词库全景仪表盘">
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[6px] bg-[var(--surface-secondary)] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-[var(--text-secondary)]">
+    <div className="flex flex-col gap-[var(--density-gap)]" aria-label="词库全景仪表盘">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-[var(--bg-subtle)] px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 text-[12px] leading-[18px] text-[var(--text-secondary)]">
           <StatusBadge
             variant={analytics.network_mode === "live" ? "success" : "neutral"}
           >
@@ -95,351 +362,241 @@ export function AnalyticsPanel({
             {summarizeAnalyticsBoundary(analytics)}
           </span>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={onRetry}
-          disabled={loading}
-        >
-          <Icon
-            icon={RefreshCw}
-            size={14}
-            className={loading ? "animate-spin" : undefined}
-          />
-          {loading ? "刷新中" : "刷新数据"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/topic-radar?view=candidates"
+            className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-icon-soft)]"
+          >
+            <span>去清零待筛池</span>
+            <Icon icon={ArrowUpRight} size={13} />
+          </Link>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onRetry}
+            disabled={loading}
+            className="rounded-[9999px] disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+          >
+            <Icon
+              icon={RefreshCw}
+              size={14}
+              className={loading ? "animate-spin" : undefined}
+            />
+            {loading ? "刷新中" : "刷新数据"}
+          </Button>
+        </div>
       </section>
 
       <section
         aria-labelledby="product-line-matrix-heading"
-        className="flex flex-col gap-2"
+        className="powertools-card flex min-w-0 flex-col gap-4 p-[var(--density-card-pad)]"
       >
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <p className="text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]">
-              词库全景仪表盘
-            </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <h2
               id="product-line-matrix-heading"
-              className="mt-0.5 text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
+              className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
             >
-              欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表
+              {matrixHeading}
             </h2>
-            <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              按国家与品线查看已保留词数和重点监测词数；空白格可点击带入 SEO 词表并预填国家与品线，解析与写入由你在弹窗内确认。
+            <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              色阶深浅表示已保留词数密度；点击空白缺口格可直接打开 SEO 词表导入并预填市场与品线。
             </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 text-[12px] leading-[18px]">
+            <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+              <span
+                aria-hidden="true"
+                className="status-dot"
+                style={{
+                  backgroundColor:
+                    heatmapData.gapCells.length > 0
+                      ? "var(--dot-danger)"
+                      : "var(--dot-healthy)",
+                }}
+              />
+              <span className="tabular-nums font-medium text-[var(--text-primary)]">
+                {heatmapData.gapCells.length > 0
+                  ? `${heatmapData.gapCells.length} 处缺口`
+                  : "无空白缺口"}
+              </span>
+            </span>
           </div>
         </div>
 
         {matrix ? (
-          <div
-            role="region"
-            aria-label="欧洲 6 国与 5 大品线关键词梳理统计表"
-            tabIndex={0}
-            className="overflow-x-auto rounded-[6px] border border-[var(--border-hairline)] bg-[var(--canvas)]"
-          >
-            <table className="w-full min-w-[1080px] border-collapse text-left text-[12px] leading-[18px]">
-              <thead className="bg-[var(--surface-secondary)] text-[var(--text-muted)]">
-                <tr>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    国家 / 地区
-                  </th>
-                  {matrix.productLines.map((line) => (
-                    <th
-                      key={line.value}
-                      scope="col"
-                      className="min-w-[150px] px-2 py-2 align-top font-medium"
-                    >
-                      <span className="block text-[12px] leading-[18px] text-[var(--text-primary)]">
-                        {line.label}
-                      </span>
-                      {line.subCategories.length > 0 ? (
-                        <span className="mt-0.5 block text-[11px] leading-[16px] font-normal text-[var(--text-muted)]">
-                          {line.subCategories.join("、")}
-                        </span>
-                      ) : null}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {matrix.rows.map((row) => (
-                  <tr
-                    key={row.countryCode}
-                    className="border-t border-[var(--border-hairline)]"
+          <>
+            <DiscreteMatrixHeatmap
+              rowLabels={heatmapData.rowLabels}
+              colLabels={heatmapData.colLabels}
+              cells={heatmapData.cells}
+              legendLabels={["缺口 / 较少", "覆盖充足"]}
+              ariaLabel="各市场与五大品线关键词覆盖离散矩阵"
+              summaryText={`共 ${matrix.rows.length} 个市场，${matrix.productLines.length} 条品线，当前 ${heatmapData.gapCells.length} 个空白缺口格。`}
+              onCellClick={handleHeatmapCellClick}
+            />
+
+            {heatmapData.gapCells.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                  空白缺口快捷补词：
+                </span>
+                {heatmapData.gapCells.map((gap) => (
+                  <button
+                    key={`${gap.countryCode}-${gap.productLineBase}`}
+                    type="button"
+                    onClick={() =>
+                      openGapSeoImport(gap.countryCode, gap.productLineValue)
+                    }
+                    className="inline-flex items-center gap-1 rounded-[9999px] bg-[var(--danger-bg)] px-2.5 py-1 text-[12px] leading-[16px] font-medium text-[var(--danger-fg)] transition-colors duration-[120ms] hover:bg-[var(--danger-border)]"
                   >
-                    <th
-                      scope="row"
-                      className="whitespace-nowrap px-3 py-2 font-medium text-[var(--text-primary)]"
-                    >
-                      {countryDisplay(row.countryCode)}
-                    </th>
-                    {row.cells.map((cell) => {
-                      if (!cell.hasCell) {
-                        return (
-                          <td
-                            key={`${row.countryCode}-${cell.productLineBase}`}
-                            className="px-1.5 py-1.5"
-                          >
-                            <span className="block px-2 py-1.5 text-center tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                              未测
-                            </span>
-                          </td>
-                        );
-                      }
-                      const line =
-                        matrix.productLines.find(
-                          (entry) => entry.base === cell.productLineBase,
-                        ) ??
-                        matrix.productLines.find(
-                          (entry) => entry.value === cell.productLine,
-                        );
-                      if (cell.isGap) {
-                        const productLineValue = line?.value ?? cell.productLine;
-                        return (
-                          <td
-                            key={`${row.countryCode}-${cell.productLineBase}`}
-                            className="px-1.5 py-1.5 text-center"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenSeoImport?.(
-                                  row.countryCode,
-                                  productLineValue,
-                                )
-                              }
-                              title={`为 ${countryDisplay(row.countryCode)} 的 ${line?.label ?? cell.productLine} 预填 SEO 词表`}
-                              className="inline-flex items-center justify-center whitespace-nowrap rounded-[9999px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-2 py-1 text-[11px] leading-[16px] font-medium text-[var(--danger-fg)] tabular-nums transition-colors duration-[120ms] hover:bg-[var(--danger-border)]"
-                            >
-                              0 词 · 去导入 SEO 词
-                            </button>
-                          </td>
-                        );
-                      }
-                      const retainedText =
-                        formatCount(cell.retainedCount) ?? "未测";
-                      const monitoredText =
-                        formatCount(cell.monitoredCount) ?? "未测";
-                      const pendingText =
-                        formatCount(cell.pendingCount) ?? "未测";
-                      const exploreTarget = line?.base ?? cell.productLineBase;
-                      const cellBody = (
-                        <>
-                          <span className="tabular-nums text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                            {retainedText} 词
-                          </span>
-                          <span className="tabular-nums text-[11px] leading-[16px] text-[var(--text-muted)]">
-                            (重点监测 {monitoredText})
-                          </span>
-                          {cell.status === "thin" ? (
-                            <span className="tabular-nums text-[10px] leading-[14px] text-[var(--warning-fg)]">
-                              样本不足
-                            </span>
-                          ) : null}
-                        </>
-                      );
-                      return (
-                        <td
-                          key={`${row.countryCode}-${cell.productLineBase}`}
-                          className="px-1.5 py-1.5"
-                        >
-                          {onOpenExplore ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenExplore(row.countryCode, exploreTarget)
-                              }
-                              title={`${countryDisplay(row.countryCode)} · ${line?.label ?? cell.productLine}：已保留 ${retainedText} 词，重点监测 ${monitoredText} 词，待判断 ${pendingText} 词`}
-                              className="flex w-full flex-col items-center gap-0.5 rounded-[4px] bg-[var(--surface-secondary)] px-2 py-1.5 text-center transition-colors duration-[120ms] hover:bg-[var(--border-hairline)]"
-                            >
-                              {cellBody}
-                            </button>
-                          ) : (
-                            <div className="flex w-full flex-col items-center gap-0.5 rounded-[4px] bg-[var(--surface-secondary)] px-2 py-1.5 text-center">
-                              {cellBody}
-                            </div>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
+                    <span>
+                      {countryDisplay(gap.countryCode)} · {gap.productLineLabel}
+                    </span>
+                    <span className="tabular-nums">0 词</span>
+                    <Icon icon={ArrowUpRight} size={12} />
+                  </button>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+            ) : null}
+          </>
         ) : (
           <D10StateBoundary
             state="empty"
             title="未测"
             description="词库全景矩阵字段尚未返回，这不代表当前没有词条数据。"
-            className="bg-[var(--surface-secondary)] p-3"
+            className="bg-[var(--bg-subtle)] p-4"
           />
         )}
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <section
-          aria-labelledby="mc-triage-progress-heading"
-          className="flex min-w-0 flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2
-                id="mc-triage-progress-heading"
-                className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
-              >
-                各品线 MC 人工筛选与重点监测进度
-              </h2>
-              <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                展示 5 大品线的总采、MC 保留、重点监测与待判断数量，纯色进度条表示 MC 保留占已采词条比例。
-              </p>
-            </div>
-            <Link
-              href="/topic-radar?view=candidates"
-              className="inline-flex min-h-[32px] shrink-0 items-center justify-center rounded-[6px] border border-[var(--border-control)] bg-[var(--canvas)] px-2.5 py-1 text-[13px] leading-[18px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-secondary)]"
-            >
-              去清零待筛池
-            </Link>
-          </div>
-
-          {!progress.hasData ? (
-            <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-              进度统计字段尚未返回，以下数值显示未测。
-            </p>
-          ) : null}
-
-          <div className="flex flex-col gap-3">
-            {progress.rows.map((row) => {
-              const percent =
-                row.retainedRatio === null
-                  ? 0
-                  : Math.max(
-                      0,
-                      Math.min(100, Math.round(row.retainedRatio * 100)),
-                    );
-              const totalText = formatCount(row.totalCount) ?? "未测";
-              const retainedText = formatCount(row.retainedCount) ?? "未测";
-              const monitoredText =
-                formatCount(row.monitoredCount) ?? "未测";
-              const pendingText = formatCount(row.pendingCount) ?? "未测";
-              return (
-                <div
-                  key={row.productLineBase}
-                  className="flex flex-col gap-1.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[13px] leading-[18px] font-medium text-[var(--text-primary)]">
-                      {row.label}
-                    </span>
-                    <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                      总采 {totalText} / MC保留 {retainedText} / 重点监测{" "}
-                      {monitoredText} / 待判断 {pendingText}
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label={`${row.label} MC 保留进度`}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={
-                      row.retainedRatio === null ? undefined : percent
-                    }
-                    aria-valuetext={`总采 ${totalText}，MC保留 ${retainedText}，重点监测 ${monitoredText}，待判断 ${pendingText}`}
-                    className="h-2 w-full overflow-hidden rounded-[9999px] bg-[var(--surface-secondary)]"
-                  >
-                    <div
-                      className="h-full rounded-[9999px] bg-[var(--brand-primary)]"
-                      style={{ width: `${percent}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+      <div className="grid gap-[var(--density-gap)] lg:grid-cols-2">
+        <DonutDistributionCard
+          title="各品线 MC 人工筛选与重点监测进度"
+          subtitle="色条按 15 格显示监测 / 仅保留 / 待筛占比，点击查看该品线明细"
+          centerValue={donutData.centerValue}
+          centerLabel="MC 已保留"
+          segments={donutData.segments}
+          size={168}
+          layout="split"
+          emptyLabel="进度统计字段尚未返回"
+          ariaLabel="五大品线 MC 筛选保留分布环图"
+        />
 
         <section
           aria-labelledby="platform-native-heading"
-          className="flex min-w-0 flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4"
+          className="powertools-card flex min-w-0 flex-col gap-4 p-[var(--density-card-pad)]"
         >
-          <div>
+          <div className="min-w-0">
             <h2
               id="platform-native-heading"
               className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
             >
               各社媒平台原生口径统计（不跨平台混加）
             </h2>
-            <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              各平台按自身原生口径独立展示词数、中位数与上升词数，不做跨平台求和。
+            <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              各平台按自身原生口径独立呈现词数、中位数与上升词数，不做跨平台求和。
             </p>
           </div>
 
-          <div className="flex flex-col divide-y divide-[var(--border-hairline)]">
-            {platformRows.map((row) => (
-              <article
-                key={row.platformCode}
-                className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                      {platformNativeTitle(row.platformCode)}
-                    </h3>
-                    <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                      {row.displayName}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge variant="neutral" className="tabular-nums">
-                      {collectionModeLabel(row.collectionMode)}
-                    </StatusBadge>
-                    {!row.hasData ? (
-                      <StatusBadge variant="warning">未测</StatusBadge>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                  <span className="tabular-nums">
-                    词数 {formatCount(row.count) ?? "未测"} 条
-                  </span>
-                  <span className="tabular-nums">
-                    中位数 {formatCaliberMetric(row.median)}
-                  </span>
-                  <span className="tabular-nums">
-                    上升词数{" "}
-                    {formatCount(row.risingTrendCount) ?? "未测"} 条
-                  </span>
-                  <span className="tabular-nums">
-                    P0/P1 {formatCount(row.p0p1Count) ?? "未测"} 条
-                  </span>
-                  {row.platformCode === "FB" ? (
-                    <span className="tabular-nums">
-                      手工维护 {formatCount(row.manualCount) ?? "未测"} 条
-                    </span>
-                  ) : null}
-                  <span className="tabular-nums">
-                    已测 {formatCount(row.measuredCount) ?? "未测"} 条
-                  </span>
-                </div>
-                {row.platformCode === "YT" ? (
-                  <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                    播放量参考（样本累计播放量中位）：
-                    {formatCaliberMetric(row.sampleViewsMedian)}
-                  </p>
-                ) : null}
-                {row.primaryCaliber ? (
-                  <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
-                    原生口径：{sanitizeDisplayText(row.primaryCaliber)}
-                    {row.boundaryNote
-                      ? ` · ${sanitizeDisplayText(row.boundaryNote)}`
-                      : ""}
-                  </p>
-                ) : null}
-              </article>
-            ))}
+          <div className="min-w-0 overflow-x-auto">
+            <table className="w-full min-w-[440px] border-collapse text-left">
+              <thead>
+                <tr className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  <th scope="col" className="pb-2.5 pr-3 font-medium">
+                    平台与口径
+                  </th>
+                  <th scope="col" className="pb-2.5 px-2 text-right font-medium">
+                    词数 / 已测
+                  </th>
+                  <th scope="col" className="pb-2.5 px-2 text-right font-medium">
+                    中位数
+                  </th>
+                  <th scope="col" className="pb-2.5 pl-2 text-right font-medium">
+                    上升 / 核心
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {platformRows.map((row) => {
+                  const dotColor =
+                    PLATFORM_DOT_COLORS[row.platformCode] ?? "var(--dot-neutral)";
+                  const modeText = collectionModeLabel(row.collectionMode);
+                  const countText = formatCount(row.count) ?? "未测";
+                  const measuredText =
+                    row.platformCode === "FB"
+                      ? `手工 ${formatCount(row.manualCount) ?? "未测"}`
+                      : `已测 ${formatCount(row.measuredCount) ?? "未测"}`;
+                  const medianSubText =
+                    row.platformCode === "YT"
+                      ? `播放参考 ${formatCaliberMetric(row.sampleViewsMedian)}`
+                      : sanitizeDisplayText(row.primaryCaliber || "原生口径");
+                  const risingText =
+                    formatCount(row.risingTrendCount) ?? "未测";
+                  const p0p1Text = formatCount(row.p0p1Count) ?? "未测";
+
+                  return (
+                    <tr
+                      key={row.platformCode}
+                      className="border-t border-[var(--border-hairline)]"
+                    >
+                      <td className="min-w-[170px] py-3 pr-3 align-middle">
+                        <div className="flex items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className="status-dot"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <span className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                            {platformNativeTitle(row.platformCode)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 pl-3.5 text-[11px] leading-[16px] text-[var(--text-muted)]">
+                          {sanitizeDisplayText(row.displayName)} · {modeText}
+                          {!row.hasData ? " · 未测" : ""}
+                        </p>
+                      </td>
+                      <td className="px-2 py-3 text-right align-middle">
+                        <div className="num-stacked-cell">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {countText}
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            {measuredText}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-2 py-3 text-right align-middle">
+                        <div className="num-stacked-cell">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {formatCaliberMetric(row.median)}
+                          </span>
+                          <span className="max-w-[128px] truncate text-[11px] text-[var(--text-muted)]">
+                            {medianSubText}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 pl-2 text-right align-middle">
+                        <div className="num-stacked-cell">
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {risingText}
+                          </span>
+                          <span className="text-[11px] text-[var(--text-muted)]">
+                            P0/P1 {p0p1Text}
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+
+          <p className="mt-auto border-t border-[var(--border-subtle)] pt-3 text-[11px] leading-[16px] text-[var(--text-muted)]">
+            边界说明：各平台计数单位不同（帖子量 / 播放量 / 视频量 / 手工维护），仅在各自平台行内对比。
+          </p>
         </section>
       </div>
     </div>

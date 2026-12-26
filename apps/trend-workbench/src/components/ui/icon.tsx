@@ -1,5 +1,42 @@
 import type { LucideIcon, LucideProps } from "lucide-react";
 
+export {
+  Activity,
+  AlertCircle,
+  ArrowUpRight,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Compass,
+  Database,
+  Flame,
+  Info,
+  Layers,
+  ListChecks,
+  LogOut,
+  Maximize2,
+  Menu,
+  MessagesSquare,
+  Minimize2,
+  Moon,
+  Package,
+  PenLine,
+  Radar,
+  RefreshCw,
+  Rows3,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Target,
+  Telescope,
+  TrendingUp,
+  User,
+  X,
+  Zap,
+} from "lucide-react";
+
 export const ICON_STROKE_WIDTH = 1.75;
 
 type IconProps = Omit<LucideProps, "ref" | "strokeWidth"> & {

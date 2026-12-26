@@ -1,13 +1,17 @@
 @import "tailwindcss";
 
 /*
- * 起势 · 内容趋势观星台 (apps/trend-workbench)
- * DT-5 Design Tokens: voc-workbench light analytics baseline.
- * 25 core semantic color values: 10 core surface/brand/text + 5 x 3 state triads.
- * 严禁混入 opendesign/ 暖玫瑰色 Token。
+ * 欧洲母婴社媒工作台 (apps/trend-workbench)
+ * Powertools Craft v4.0 Design Tokens
+ * - Preserves all 25 DT-5 core light semantic colors in :root.
+ * - Adds Powertools Crisp Light (:root) + Powertools Slate Dark ([data-theme="dark"]).
+ * - Adds dynamic density tokens ([data-density="comfortable" | "compact"]).
+ * - Zero CSS linear-gradient / radial-gradient. Zero opacity-based disabled states.
  */
 :root {
-  /* ── Core semantic colors (10) ── */
+  color-scheme: light;
+
+  /* ── DT-5 Core semantic colors (10) ── */
   --canvas: #FFFFFF;
   --surface-secondary: #F8FAFC;
   --border-hairline: #E2E8F0;
@@ -19,7 +23,7 @@
   --brand-hover: #0F3A8A;
   --quote-bar: #60A5FA;
 
-  /* ── Five-state semantic triads (15) ── */
+  /* ── DT-5 Five-state semantic triads (15) ── */
   --danger-fg: #B91C1C;
   --danger-bg: #FEF2F2;
   --danger-border: #FECACA;
@@ -40,15 +44,65 @@
   --neutral-bg: #F4F4F5;
   --neutral-border: #D4D4D8;
 
+  /* ── Powertools Craft v4.0 Light surfaces & borders ── */
+  --bg-canvas: #FFFFFF;
+  --bg-card: #FAFAFC;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #F3F5F9;
+  --bg-search-pill: #F4F6F9;
+  --bg-icon-soft: #EEF4FF;
+  --brand-soft: #DBEAFE;
+  --brand-soft-fg: #1E40AF;
+  --border-subtle: #EAECF0;
+  --border-strong: #CBD5E1;
+
+  /* ── Powertools 5-level discrete solid blue ramp ── */
+  --heat-0: #EBEEF4;
+  --heat-0-border: #D5DCE6;
+  --heat-1: #DBEAFE;
+  --heat-2: #93C5FD;
+  --heat-3: #3B82F6;
+  --heat-4: #1D4ED8;
+
+  /* ── Powertools 6 solid categorical colors ── */
+  --cat-1: #1D4ED8;
+  --cat-2: #0F766E;
+  --cat-3: #D97706;
+  --cat-4: #6D28D9;
+  --cat-5: #0369A1;
+  --cat-6: #475569;
+
+  /* ── Calibrated non-opacity disabled tokens (>= 4.5:1 contrast) ── */
+  --bg-disabled: #F1F5F9;
+  --ink-disabled: #526072;
+  --border-disabled: #CBD5E1;
+
+  /* ── Status block & dot solid colors ── */
+  --status-idle: #E2E8F0;
+  --status-healthy: #059669;
+  --status-warning: #D97706;
+  --status-error: #DC2626;
+  --dot-healthy: #059669;
+  --dot-warning: #D97706;
+  --dot-danger: #DC2626;
+  --dot-info: #0284C7;
+  --dot-brand: #1D4ED8;
+  --dot-neutral: #64748B;
+
+  /* ── Tooltip & overlay surfaces ── */
+  --tooltip-bg: #0F172A;
+  --tooltip-fg: #F8FAFC;
+  --tooltip-muted: #CBD5E1;
+  --overlay-scrim: rgb(15 23 42 / 40%);
+
   /* ── Functional aliases & shell geometry ── */
   --border-focus: var(--brand-primary);
   --text-inverse: var(--canvas);
   --sidebar-bg: var(--surface-secondary);
   --sidebar-active-bg: #EFF6FF;
-  --overlay-scrim: rgb(15 23 42 / 40%);
   --sidebar-width-expanded: 240px;
   --sidebar-width-collapsed: 64px;
-  --topbar-height: 56px;
+  --topbar-height: 64px;
   --footer-height: 32px;
   --focus-ring: 0 0 0 3px rgb(29 78 216 / 24%);
 
@@ -71,6 +125,17 @@
   --text-meta: 12px;
   --text-meta-line: 18px;
 
+  /* ── Density defaults (comfortable) ── */
+  --density-font-body: 14px;
+  --density-line-body: 22px;
+  --density-row-height: 44px;
+  --density-cell-px: 16px;
+  --density-cell-py: 12px;
+  --density-card-pad: 20px;
+  --density-gap: 20px;
+  --density-cell-size: 26px;
+  --density-slot-height: 22px;
+
   /* ── Spacing (4px base) ── */
   --space-1: 4px;
   --space-2: 8px;
@@ -84,11 +149,15 @@
   --radius-badge: 4px;
   --radius-control: 6px;
   --radius-panel: 8px;
+  --radius-card: 16px;
   --radius-pill: 9999px;
 
-  /* ── Shadows ── */
+  /* ── Shadows (flat solid cards, soft depth only for active pill/popover) ── */
   --shadow-none: none;
   --shadow-panel: 0 1px 2px rgb(15 23 42 / 5%);
+  --shadow-pill-active: 0 1px 3px rgb(15 23 42 / 10%), 0 1px 1px rgb(15 23 42 / 6%);
+  --shadow-popover: 0 10px 28px rgb(15 23 42 / 12%);
+  --shadow-tooltip: 0 8px 24px rgb(15 23 42 / 18%);
   --shadow-overlay: 0 12px 32px rgb(15 23 42 / 16%);
 
   /* ── Motion ── */
@@ -96,6 +165,123 @@
   --duration-base: 180ms;
   --duration-slow: 240ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ── Powertools Slate Dark ([data-theme="dark"]) ── */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --canvas: #0B0F17;
+  --surface-secondary: #111827;
+  --border-hairline: #232F44;
+  --border-control: #64748B;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --brand-primary: #60A5FA;
+  --brand-hover: #93C5FD;
+  --quote-bar: #3B82F6;
+
+  --danger-fg: #FCA5A5;
+  --danger-bg: #2A1215;
+  --danger-border: #7F1D1D;
+
+  --warning-fg: #FCD34D;
+  --warning-bg: #291D0A;
+  --warning-border: #78350F;
+
+  --success-fg: #6EE7B7;
+  --success-bg: #0A251B;
+  --success-border: #065F46;
+
+  --info-fg: #7DD3FC;
+  --info-bg: #0C2233;
+  --info-border: #075985;
+
+  --neutral-fg: #CBD5E1;
+  --neutral-bg: #1E293B;
+  --neutral-border: #334155;
+
+  --bg-canvas: #0B0F17;
+  --bg-card: #111827;
+  --bg-elevated: #172033;
+  --bg-subtle: #1A2333;
+  --bg-search-pill: #182235;
+  --bg-icon-soft: #172554;
+  --brand-soft: #1E3A5F;
+  --brand-soft-fg: #BFDBFE;
+  --border-subtle: #1E293B;
+  --border-strong: #3B4C66;
+
+  --heat-0: #182235;
+  --heat-0-border: #2A3852;
+  --heat-1: #1E3A5F;
+  --heat-2: #1D4ED8;
+  --heat-3: #3B82F6;
+  --heat-4: #93C5FD;
+
+  --cat-1: #60A5FA;
+  --cat-2: #2DD4BF;
+  --cat-3: #FBBF24;
+  --cat-4: #A78BFA;
+  --cat-5: #38BDF8;
+  --cat-6: #94A3B8;
+
+  --bg-disabled: #1A2333;
+  --ink-disabled: #8B9BB0;
+  --border-disabled: #2A364B;
+
+  --status-idle: #263348;
+  --status-healthy: #34D399;
+  --status-warning: #FBBF24;
+  --status-error: #F87171;
+  --dot-healthy: #34D399;
+  --dot-warning: #FBBF24;
+  --dot-danger: #F87171;
+  --dot-info: #38BDF8;
+  --dot-brand: #60A5FA;
+  --dot-neutral: #94A3B8;
+
+  --tooltip-bg: #F1F5F9;
+  --tooltip-fg: #0B0F17;
+  --tooltip-muted: #334155;
+  --overlay-scrim: rgb(2 6 23 / 65%);
+
+  --border-focus: var(--brand-primary);
+  --text-inverse: #0B0F17;
+  --sidebar-bg: #111827;
+  --sidebar-active-bg: #172554;
+  --focus-ring: 0 0 0 3px rgb(96 165 250 / 32%);
+
+  --shadow-panel: 0 1px 2px rgb(2 6 23 / 40%);
+  --shadow-pill-active: 0 1px 3px rgb(2 6 23 / 45%);
+  --shadow-popover: 0 12px 32px rgb(2 6 23 / 50%);
+  --shadow-tooltip: 0 10px 28px rgb(2 6 23 / 55%);
+  --shadow-overlay: 0 12px 32px rgb(2 6 23 / 60%);
+}
+
+[data-density="comfortable"] {
+  --density-font-body: 14px;
+  --density-line-body: 22px;
+  --density-row-height: 44px;
+  --density-cell-px: 16px;
+  --density-cell-py: 12px;
+  --density-card-pad: 20px;
+  --density-gap: 20px;
+  --density-cell-size: 26px;
+  --density-slot-height: 22px;
+}
+
+[data-density="compact"] {
+  --density-font-body: 13px;
+  --density-line-body: 20px;
+  --density-row-height: 36px;
+  --density-cell-px: 12px;
+  --density-cell-py: 8px;
+  --density-card-pad: 16px;
+  --density-gap: 14px;
+  --density-cell-size: 22px;
+  --density-slot-height: 18px;
 }
 
 @layer base {
@@ -113,11 +299,11 @@
   }
 
   body {
-    background-color: var(--canvas);
+    background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-family: var(--font-sans);
-    font-size: var(--text-body);
-    line-height: var(--text-body-line);
+    font-size: var(--density-font-body);
+    line-height: var(--density-line-body);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -128,17 +314,27 @@
     outline-offset: 2px;
   }
 
-  /* Numeric tables and KPI values stay tabular for scan-friendly alignment. */
+  /* Non-opacity disabled baseline: always preserve opacity: 1. */
+  :disabled,
+  [aria-disabled="true"] {
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  /* Numeric tables and KPI values enforce tabular-nums lining-nums globally. */
   table,
   .tabular-nums,
-  .kpi-value {
-    font-variant-numeric: tabular-nums;
+  .kpi-value,
+  .num-hero,
+  .num-stacked-cell {
+    font-variant-numeric: tabular-nums lining-nums;
   }
 
   h1 {
     font-size: var(--text-h1);
     line-height: var(--text-h1-line);
     font-weight: 600;
+    letter-spacing: -0.02em;
     margin: 0;
   }
 
@@ -146,6 +342,7 @@
     font-size: var(--text-h2);
     line-height: var(--text-h2-line);
     font-weight: 600;
+    letter-spacing: -0.015em;
     margin: 0;
   }
 
@@ -155,6 +352,73 @@
     font-weight: 600;
     margin: 0;
   }
+}
+
+/* ── Powertools Craft v4.0 Optical typography & primitives ── */
+.num-hero {
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-optical-sizing: auto;
+}
+
+.metric-unit-baseline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.num-stacked-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  text-align: right;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.powertools-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  background-color: var(--bg-card);
+}
+
+@keyframes pt-refresh-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pt-spin-once {
+  animation: pt-refresh-spin 520ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+@keyframes pt-volume-pulse {
+  0% {
+    background-color: var(--brand-soft);
+    color: var(--brand-soft-fg);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.pt-volume-pulse-active {
+  animation: pt-volume-pulse 900ms ease-out 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

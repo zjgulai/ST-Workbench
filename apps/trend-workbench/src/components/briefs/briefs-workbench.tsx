@@ -14,9 +14,12 @@ import {
   Check,
   ClipboardList,
   Download,
+  Layers,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
+  Search,
   Send,
   Undo2,
 } from "lucide-react";
@@ -40,7 +43,6 @@ import {
   fetchTopicRadarItems,
   fetchTopicRadarProfiles,
   type TopicRadarItem,
-  type TopicRadarProfile,
 } from "@/lib/api/topic-radar";
 import { getErrorMessage, mapApiErrorToD10State } from "@/lib/api-client";
 import {
@@ -59,8 +61,17 @@ import {
   getViralClusterId,
   normalizeCountryCode,
   parseBriefQueryPrefill,
-  type BriefQueryPrefill,
 } from "@/lib/trend-workbench";
+import {
+  clearBriefLocalDraft,
+  createEmptyBriefFormState,
+  isBriefFormDifferent,
+  loadBriefLocalDraft,
+  mergeBriefPrefillAnchors,
+  saveBriefLocalDraft,
+  type BriefFormState,
+} from "@/lib/machines/briefDraftStorage";
+import { HeroKpiCard } from "@/components/powertools/HeroKpiCard";
 import { PageHeader } from "@/components/ui/page-header";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
@@ -83,13 +94,8 @@ const NEW_BRIEF_ID = "new";
 
 type ToneVariant = Exclude<StatusBadgeVariant, "numeric">;
 
-const DEFAULT_COMPLIANCE_REDLINES = [
-  "不引用未经交叉校对的整体情绪占比",
-  "非医疗产品不得宣称疗效",
-  "必须清晰展示当地广告合作标识",
-] as const;
-
-const DEFAULT_COMPLIANCE_TEXT = DEFAULT_COMPLIANCE_REDLINES.join("\n");
+const DISABLED_BUTTON_CLASS =
+  "disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)] disabled:border-[var(--border-disabled)] disabled:cursor-not-allowed";
 
 const COUNTRY_OPTIONS: readonly SelectOption[] = [
   { value: "UK", label: "英国 (UK)" },
@@ -113,35 +119,17 @@ const LOCALE_OPTIONS: readonly SelectOption[] = [
   { value: "nl-NL", label: "nl-NL · 荷兰语" },
 ];
 
-const STATUS_FILTER_OPTIONS: readonly SelectOption[] = [
+const STATUS_FILTER_CAPSULES: readonly Readonly<{
+  value: string;
+  label: string;
+}>[] = [
   { value: "", label: "全部" },
   { value: "draft", label: "草稿" },
   { value: "pending_approval", label: "待确认" },
   { value: "approved", label: "已通过" },
-  { value: "rejected", label: "已退回" },
   { value: "converted_to_draft", label: "已生成脚本" },
+  { value: "rejected", label: "已退回" },
 ];
-
-type BriefFormState = Readonly<{
-  title: string;
-  profile_id: string;
-  primary_item_id: string;
-  hashtag_ids: string[];
-  country_code: string;
-  locale: string;
-  applicable_categories: string[];
-  marketing_channels: string[];
-  voc_record_ids: string[];
-  viral_cluster_id: string;
-  trend_signal_summary: string;
-  hook_three_seconds: string;
-  identity_division: string;
-  compliance_redlines_text: string;
-  recommended_format: string;
-  evidence_grade: string;
-  counterevidence_note: string;
-  status: BriefStatus;
-}>;
 
 type ResolvedCompleteness = Readonly<{
   hasHashtag: boolean;
@@ -156,20 +144,45 @@ type ResolvedCompleteness = Readonly<{
 function briefStatusMeta(status: string | null | undefined): {
   label: string;
   variant: ToneVariant;
+  dotColorVar: string;
 } {
   switch (status) {
     case "draft":
-      return { label: "草稿", variant: "neutral" };
+      return {
+        label: "草稿",
+        variant: "neutral",
+        dotColorVar: "var(--dot-neutral)",
+      };
     case "pending_approval":
-      return { label: "待确认", variant: "warning" };
+      return {
+        label: "待确认",
+        variant: "warning",
+        dotColorVar: "var(--dot-warning)",
+      };
     case "approved":
-      return { label: "已通过", variant: "info" };
+      return {
+        label: "已通过",
+        variant: "info",
+        dotColorVar: "var(--dot-info)",
+      };
     case "rejected":
-      return { label: "已退回", variant: "danger" };
+      return {
+        label: "已退回",
+        variant: "danger",
+        dotColorVar: "var(--dot-danger)",
+      };
     case "converted_to_draft":
-      return { label: "已生成脚本", variant: "success" };
+      return {
+        label: "已生成脚本",
+        variant: "success",
+        dotColorVar: "var(--dot-healthy)",
+      };
     default:
-      return { label: "未测", variant: "neutral" };
+      return {
+        label: "未测",
+        variant: "neutral",
+        dotColorVar: "var(--dot-neutral)",
+      };
   }
 }
 
@@ -188,35 +201,10 @@ function vocPlatformLabel(value: string | null | undefined): string {
   return raw;
 }
 
-function createEmptyFormState(): BriefFormState {
-  return {
-    title: "",
-    profile_id: "",
-    primary_item_id: "",
-    hashtag_ids: [],
-    country_code: "Global",
-    locale: "Global",
-    applicable_categories: [],
-    marketing_channels: [],
-    voc_record_ids: [],
-    viral_cluster_id: "",
-    trend_signal_summary: "",
-    hook_three_seconds: "",
-    identity_division: "",
-    compliance_redlines_text: DEFAULT_COMPLIANCE_TEXT,
-    recommended_format: "",
-    evidence_grade: "",
-    counterevidence_note: "",
-    status: "draft",
-  };
-}
-
 function briefToFormState(brief: BriefItem): BriefFormState {
   const country = normalizeCountryCode(brief.country_code);
   const locale =
-    (brief.locale ?? "").trim() ||
-    COUNTRY_LOCALE_MAP[country] ||
-    "Global";
+    (brief.locale ?? "").trim() || COUNTRY_LOCALE_MAP[country] || "Global";
   return {
     title: brief.title ?? "",
     profile_id: brief.profile_id ?? "",
@@ -269,10 +257,7 @@ function buildBriefPayload(
     primary_item_id: form.primary_item_id.trim() || null,
     hashtag_ids: form.hashtag_ids.map(normalizeNfc).filter(Boolean),
     country_code: form.country_code || "Global",
-    locale:
-      form.locale ||
-      COUNTRY_LOCALE_MAP[form.country_code] ||
-      "Global",
+    locale: form.locale || COUNTRY_LOCALE_MAP[form.country_code] || "Global",
     applicable_categories: form.applicable_categories
       .map(normalizeNfc)
       .filter(Boolean),
@@ -280,17 +265,13 @@ function buildBriefPayload(
       .map(normalizeNfc)
       .filter(Boolean),
     voc_record_ids: Array.from(
-      new Set(
-        form.voc_record_ids.map(normalizeNfc).filter(Boolean),
-      ),
+      new Set(form.voc_record_ids.map(normalizeNfc).filter(Boolean)),
     ),
     viral_cluster_id: form.viral_cluster_id.trim() || null,
     trend_signal_summary: form.trend_signal_summary.trim() || null,
     hook_three_seconds: form.hook_three_seconds.trim() || null,
     identity_division: form.identity_division.trim() || null,
-    compliance_redlines: parseComplianceRedlines(
-      form.compliance_redlines_text,
-    ),
+    compliance_redlines: parseComplianceRedlines(form.compliance_redlines_text),
     recommended_format: form.recommended_format.trim() || null,
     evidence_grade: form.evidence_grade.trim() || null,
     counterevidence_note: form.counterevidence_note.trim() || null,
@@ -298,94 +279,7 @@ function buildBriefPayload(
   };
 }
 
-function findMatchingProfile(
-  item: TopicRadarItem | undefined,
-  profiles: readonly TopicRadarProfile[],
-): TopicRadarProfile | undefined {
-  if (profiles.length === 0) return undefined;
-  const country = item ? resolveCountry(item) : "Global";
-  const sameCountry = profiles.filter(
-    (profile) =>
-      normalizeCountryCode(
-        profile.country_code ?? profile.target_locale,
-      ) === country,
-  );
-  const pool = sameCountry.length > 0 ? sameCountry : profiles;
-  if (!item) return pool[0];
-  const categories = item.applicable_categories ?? [];
-  const meaning = (item.meaning_zh ?? "").trim();
-  const matched = pool.find((profile) => {
-    const subCategory = (profile.sub_category ?? "").trim();
-    if (!subCategory) return false;
-    return (
-      categories.includes(subCategory) ||
-      (meaning.length > 0 &&
-        (meaning.includes(subCategory) || subCategory.includes(meaning)))
-    );
-  });
-  if (matched) return matched;
-  const categoryLineMatch = pool.find(
-    (profile) => profile.category_line === item.category_line,
-  );
-  return categoryLineMatch ?? pool[0];
-}
-
-function buildPrefillFormState(
-  prefill: BriefQueryPrefill,
-  item: TopicRadarItem | undefined,
-  profiles: readonly TopicRadarProfile[],
-): BriefFormState {
-  const base = createEmptyFormState();
-  const viralClusterId = prefill.viralCluster
-    ? prefill.viralCluster.toUpperCase()
-    : "";
-  if (!item) {
-    return {
-      ...base,
-      primary_item_id: prefill.itemId ?? "",
-      hashtag_ids: prefill.itemId ? [prefill.itemId] : [],
-      voc_record_ids: prefill.vocId ? [prefill.vocId] : [],
-      viral_cluster_id: viralClusterId,
-      status: "draft",
-    };
-  }
-  const matchedProfile = findMatchingProfile(item, profiles);
-  const country = normalizeCountryCode(resolveCountry(item));
-  const locale =
-    item.locale ||
-    matchedProfile?.target_locale ||
-    COUNTRY_LOCALE_MAP[country] ||
-    "Global";
-  const categories =
-    item.applicable_categories && item.applicable_categories.length > 0
-      ? [...item.applicable_categories]
-      : matchedProfile?.sub_category
-        ? [matchedProfile.sub_category]
-        : [];
-  const channels = [...(item.marketing_channels ?? [])];
-  const hashtag = formatHashtag(item.hashtag_display ?? item.keyword);
-  const meaningSuffix = item.meaning_zh?.trim()
-    ? ` ${item.meaning_zh.trim()}`
-    : "";
-  return {
-    ...base,
-    title: `${hashtag}${meaningSuffix} 选题单`,
-    profile_id: matchedProfile?.id ?? item.profile_id ?? "",
-    primary_item_id: item.id,
-    hashtag_ids: [item.id],
-    country_code: country,
-    locale,
-    applicable_categories: categories,
-    marketing_channels: channels,
-    voc_record_ids: prefill.vocId ? [prefill.vocId] : [],
-    viral_cluster_id: viralClusterId,
-    status: "draft",
-  };
-}
-
-function resolveBriefCompleteness(
-  brief: BriefItem,
-): ResolvedCompleteness {
+function resolveBriefCompleteness(brief: BriefItem): ResolvedCompleteness {
   const assessed = assessBriefEvidenceCompleteness(brief);
   const raw = brief.evidence_completeness;
   if (!raw) return assessed;
@@ -407,6 +301,19 @@ function resolveBriefCompleteness(
     readyCount:
       raw.ready_count ?? raw.readyCount ?? flags.filter(Boolean).length,
     totalCount: raw.total_count ?? raw.totalCount ?? 4,
+    missingLabels,
+  };
+}
+
+function resolveFormCompleteness(form: BriefFormState): ResolvedCompleteness {
+  const assessed = assessBriefEvidenceCompleteness(form);
+  const missingLabels: string[] = [];
+  if (!assessed.hasHashtag) missingLabels.push("Hashtag");
+  if (!assessed.hasProfile) missingLabels.push("产品档案");
+  if (!assessed.hasVoc) missingLabels.push("用户原声");
+  if (!assessed.hasViral) missingLabels.push("拍法参考");
+  return {
+    ...assessed,
     missingLabels,
   };
 }
@@ -444,19 +351,21 @@ export function BriefsWorkbench() {
   const searchKey = searchParams ? searchParams.toString() : "";
   const queryClient = useQueryClient();
 
-  const [selectedBriefId, setSelectedBriefId] = useState<string | null>(
-    () => {
-      const initial = parseBriefQueryPrefill(searchKey);
-      if (initial.briefId) return initial.briefId;
-      if (initial.itemId || initial.vocId || initial.viralCluster) {
-        return NEW_BRIEF_ID;
-      }
-      return null;
-    },
-  );
+  const [selectedBriefId, setSelectedBriefId] = useState<string | null>(() => {
+    const initial = parseBriefQueryPrefill(searchKey);
+    if (initial.briefId) return initial.briefId;
+    if (initial.itemId || initial.vocId || initial.viralCluster) {
+      return NEW_BRIEF_ID;
+    }
+    return null;
+  });
   const [statusFilter, setStatusFilter] = useState("");
-  const [formState, setFormState] =
-    useState<BriefFormState>(createEmptyFormState);
+  const [queueSearch, setQueueSearch] = useState("");
+  const [formState, setFormState] = useState<BriefFormState>(
+    createEmptyBriefFormState,
+  );
+  const [hasLocalDraft, setHasLocalDraft] = useState(false);
+  const [restoredFromLocalDraft, setRestoredFromLocalDraft] = useState(false);
   const [hashtagFilter, setHashtagFilter] = useState("");
   const [vocFilter, setVocFilter] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -470,6 +379,7 @@ export function BriefsWorkbench() {
 
   const appliedPrefillKeyRef = useRef<string | null>(null);
   const loadedBriefKeyRef = useRef<string | null>(null);
+  const checkedBareRestoreRef = useRef(false);
 
   const briefsQuery = useQuery({
     queryKey: ["trend-workbench", "briefs", { limit: 100 }],
@@ -478,8 +388,7 @@ export function BriefsWorkbench() {
 
   const topicItemsQuery = useQuery({
     queryKey: ["topic-radar", "items", "briefs-workbench"],
-    queryFn: () =>
-      fetchTopicRadarItems({ limit: 500, sort: "priority_desc" }),
+    queryFn: () => fetchTopicRadarItems({ limit: 500, sort: "priority_desc" }),
   });
 
   const profilesQuery = useQuery({
@@ -543,10 +452,62 @@ export function BriefsWorkbench() {
     return briefs.find((brief) => brief.id === selectedExistingId) ?? null;
   }, [selectedExistingId, briefDetailQuery.data, briefs]);
 
+  const statusCounts = useMemo(() => {
+    let draft = 0;
+    let pending = 0;
+    let approved = 0;
+    let converted = 0;
+    let rejected = 0;
+    for (const brief of briefs) {
+      switch (brief.status) {
+        case "draft":
+          draft += 1;
+          break;
+        case "pending_approval":
+          pending += 1;
+          break;
+        case "approved":
+          approved += 1;
+          break;
+        case "converted_to_draft":
+          converted += 1;
+          break;
+        case "rejected":
+          rejected += 1;
+          break;
+        default:
+          break;
+      }
+    }
+    return {
+      draft,
+      pending,
+      approved,
+      converted,
+      rejected,
+      pendingAndDraft: draft + pending,
+      passedTotal: approved + converted,
+    };
+  }, [briefs]);
+
   const filteredBriefs = useMemo(() => {
-    if (!statusFilter) return briefs;
-    return briefs.filter((brief) => brief.status === statusFilter);
-  }, [briefs, statusFilter]);
+    const query = queueSearch.trim().toLowerCase();
+    return briefs.filter((brief) => {
+      if (statusFilter && brief.status !== statusFilter) return false;
+      if (!query) return true;
+      const haystack = [
+        brief.title,
+        brief.country_code ?? "",
+        brief.locale ?? "",
+        brief.primary_item_keyword ?? "",
+        brief.profile_name ?? "",
+        ...(brief.hashtag_keywords ?? []),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [briefs, statusFilter, queueSearch]);
 
   const sortedTopicItems = useMemo(() => {
     return [...topicItems].sort((left, right) => {
@@ -730,7 +691,10 @@ export function BriefsWorkbench() {
   const channelOptions = useMemo<string[]>(() => {
     const seen = new Set<string>();
     const values: string[] = [];
-    for (const value of [...MARKETING_CHANNELS, ...formState.marketing_channels]) {
+    for (const value of [
+      ...MARKETING_CHANNELS,
+      ...formState.marketing_channels,
+    ]) {
       const cleaned = normalizeNfc(value);
       if (!cleaned) continue;
       const key = cleaned.toLowerCase();
@@ -757,6 +721,26 @@ export function BriefsWorkbench() {
     [formState.voc_record_ids, vocRecords],
   );
 
+  const serverBaselineForm = useMemo<BriefFormState | null>(() => {
+    if (selectedBriefId === NEW_BRIEF_ID) {
+      return createEmptyBriefFormState();
+    }
+    if (selectedBrief) {
+      return briefToFormState(selectedBrief);
+    }
+    return null;
+  }, [selectedBriefId, selectedBrief]);
+
+  const activeCompleteness = useMemo<ResolvedCompleteness>(() => {
+    if (selectedBriefId) {
+      return resolveFormCompleteness(formState);
+    }
+    if (briefs[0]) {
+      return resolveBriefCompleteness(briefs[0]);
+    }
+    return resolveFormCompleteness(createEmptyBriefFormState());
+  }, [selectedBriefId, formState, briefs]);
+
   const invalidateBriefQueries = useCallback(
     (briefId?: string | null) => {
       void queryClient.invalidateQueries({
@@ -777,6 +761,31 @@ export function BriefsWorkbench() {
     [queryClient],
   );
 
+  // 裸进入 /briefs 时，若本地存在未保存的新建草稿则静默恢复。
+  useEffect(() => {
+    if (checkedBareRestoreRef.current) return;
+    checkedBareRestoreRef.current = true;
+    const prefill = parseBriefQueryPrefill(searchKey);
+    if (
+      prefill.briefId ||
+      prefill.itemId ||
+      prefill.vocId ||
+      prefill.viralCluster
+    ) {
+      return;
+    }
+    const storedNew = loadBriefLocalDraft(NEW_BRIEF_ID);
+    const empty = createEmptyBriefFormState();
+    if (storedNew && isBriefFormDifferent(storedNew.form, empty)) {
+      setSelectedBriefId(NEW_BRIEF_ID);
+      setFormState(storedNew.form);
+      setHasLocalDraft(true);
+      setRestoredFromLocalDraft(true);
+    }
+  }, [searchKey]);
+
+  // 跨页带参进入 /briefs?item_id=...&voc_id=...&viral_cluster=... 时，
+  // 保留既有本地草稿文案并智能合并新锚点。
   useEffect(() => {
     if (!searchParams) return;
     const key = searchKey;
@@ -807,12 +816,16 @@ export function BriefsWorkbench() {
       return;
     }
     appliedPrefillKeyRef.current = key;
-    const matchedItem = prefill.itemId
+    const matchedItem: TopicRadarItem | undefined = prefill.itemId
       ? (topicItemsQuery.data?.items ?? []).find(
           (item) => item.id === prefill.itemId,
         )
       : undefined;
-    const nextForm = buildPrefillFormState(
+    const existingLocal = loadBriefLocalDraft(NEW_BRIEF_ID);
+    const emptyForm = createEmptyBriefFormState();
+    const baseForm = existingLocal ? existingLocal.form : emptyForm;
+    const nextForm = mergeBriefPrefillAnchors(
+      baseForm,
       prefill,
       matchedItem,
       profilesQuery.data ?? [],
@@ -820,6 +833,12 @@ export function BriefsWorkbench() {
     loadedBriefKeyRef.current = null;
     setSelectedBriefId(NEW_BRIEF_ID);
     setFormState(nextForm);
+    const differs = isBriefFormDifferent(nextForm, emptyForm);
+    if (differs) {
+      saveBriefLocalDraft(NEW_BRIEF_ID, nextForm);
+    }
+    setHasLocalDraft(differs);
+    setRestoredFromLocalDraft(Boolean(existingLocal));
     setFeedback(null);
     setErrorText(null);
     setShowRejectPanel(false);
@@ -840,20 +859,54 @@ export function BriefsWorkbench() {
     const key = briefSyncKey(detailBrief);
     if (loadedBriefKeyRef.current === key) return;
     loadedBriefKeyRef.current = key;
-    setFormState(briefToFormState(detailBrief));
+    const serverForm = briefToFormState(detailBrief);
+    const stored = loadBriefLocalDraft(detailBrief.id);
+    if (
+      stored &&
+      detailBrief.status !== "converted_to_draft" &&
+      isBriefFormDifferent(stored.form, serverForm)
+    ) {
+      setFormState(stored.form);
+      setHasLocalDraft(true);
+      setRestoredFromLocalDraft(true);
+    } else {
+      setFormState(serverForm);
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
+    }
     setFeedback(null);
     setErrorText(null);
   }, [selectedExistingId, briefDetailQuery.data]);
 
+  const isConverted = selectedBrief?.status === "converted_to_draft";
+
+  // 实时镜像本地草稿到 localStorage，防止跨页查阅时误丢文案。
+  useEffect(() => {
+    if (!selectedBriefId || !serverBaselineForm || isConverted) return;
+    const differs = isBriefFormDifferent(formState, serverBaselineForm);
+    if (differs) {
+      saveBriefLocalDraft(selectedBriefId, formState);
+      setHasLocalDraft(true);
+    } else {
+      clearBriefLocalDraft(selectedBriefId);
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
+    }
+  }, [selectedBriefId, serverBaselineForm, formState, isConverted]);
+
   const saveMutation = useMutation({
     mutationFn: (input: { id: string | null; payload: BriefPayload }) =>
-      input.id
-        ? updateBrief(input.id, input.payload)
-        : createBrief(input.payload),
+      input.id ? updateBrief(input.id, input.payload) : createBrief(input.payload),
     onSuccess: (res, input) => {
+      if (!input.id) {
+        clearBriefLocalDraft(NEW_BRIEF_ID);
+      }
+      clearBriefLocalDraft(res.brief.id);
       loadedBriefKeyRef.current = briefSyncKey(res.brief);
       setSelectedBriefId(res.brief.id);
       setFormState(briefToFormState(res.brief));
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
       queryClient.setQueryData<BriefDetailResponse>(
         ["trend-workbench", "brief", res.brief.id],
         res,
@@ -886,6 +939,7 @@ export function BriefsWorkbench() {
         rejection_reason: input.reason.trim() || "退回补充内容",
       }),
     onSuccess: (res) => {
+      clearBriefLocalDraft(res.brief.id);
       loadedBriefKeyRef.current = briefSyncKey(res.brief);
       queryClient.setQueryData<BriefDetailResponse>(
         ["trend-workbench", "brief", res.brief.id],
@@ -895,6 +949,8 @@ export function BriefsWorkbench() {
         ...previous,
         status: res.brief.status,
       }));
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
       setShowRejectPanel(false);
       setRejectionReason("");
       setFeedback("已退回修改，补充后可重新保存草稿或提交确认");
@@ -907,7 +963,6 @@ export function BriefsWorkbench() {
     },
   });
 
-  const isConverted = selectedBrief?.status === "converted_to_draft";
   const busy =
     saveMutation.isPending ||
     approveMutation.isPending ||
@@ -931,9 +986,12 @@ export function BriefsWorkbench() {
   }
 
   function handleNewBrief(): void {
+    clearBriefLocalDraft(NEW_BRIEF_ID);
     loadedBriefKeyRef.current = null;
     setSelectedBriefId(NEW_BRIEF_ID);
-    setFormState(createEmptyFormState());
+    setFormState(createEmptyBriefFormState());
+    setHasLocalDraft(false);
+    setRestoredFromLocalDraft(false);
     setHashtagFilter("");
     setVocFilter("");
     setFeedback(null);
@@ -947,13 +1005,39 @@ export function BriefsWorkbench() {
   function handleSelectBrief(brief: BriefItem): void {
     loadedBriefKeyRef.current = briefSyncKey(brief);
     setSelectedBriefId(brief.id);
-    setFormState(briefToFormState(brief));
+    const serverForm = briefToFormState(brief);
+    const stored = loadBriefLocalDraft(brief.id);
+    if (
+      stored &&
+      brief.status !== "converted_to_draft" &&
+      isBriefFormDifferent(stored.form, serverForm)
+    ) {
+      setFormState(stored.form);
+      setHasLocalDraft(true);
+      setRestoredFromLocalDraft(true);
+    } else {
+      setFormState(serverForm);
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
+    }
     setFeedback(null);
     setErrorText(null);
     setExportFeedback(null);
     setExportError(null);
     setShowRejectPanel(false);
     setRejectionReason("");
+  }
+
+  function handleResetLocalDraft(): void {
+    if (!selectedBriefId) return;
+    clearBriefLocalDraft(selectedBriefId);
+    if (selectedBriefId === NEW_BRIEF_ID) {
+      setFormState(createEmptyBriefFormState());
+    } else if (selectedBrief) {
+      setFormState(briefToFormState(selectedBrief));
+    }
+    setHasLocalDraft(false);
+    setRestoredFromLocalDraft(false);
   }
 
   function handleCountryChange(nextCountry: string): void {
@@ -980,9 +1064,7 @@ export function BriefsWorkbench() {
       }
       const nextCountry =
         !previous.country_code || previous.country_code === "Global"
-          ? normalizeCountryCode(
-              profile.country_code ?? profile.target_locale,
-            )
+          ? normalizeCountryCode(profile.country_code ?? profile.target_locale)
           : previous.country_code;
       const nextLocale =
         !previous.locale || previous.locale === "Global"
@@ -1021,9 +1103,7 @@ export function BriefsWorkbench() {
           : previous.country_code;
       const nextLocale =
         !previous.locale || previous.locale === "Global"
-          ? item.locale ||
-            COUNTRY_LOCALE_MAP[nextCountry] ||
-            "Global"
+          ? item.locale || COUNTRY_LOCALE_MAP[nextCountry] || "Global"
           : previous.locale;
       const nextCategories =
         previous.applicable_categories.length > 0
@@ -1047,13 +1127,9 @@ export function BriefsWorkbench() {
 
   function handleToggleHashtag(itemId: string): void {
     setFormState((previous) => {
-      const nextHashtags = toggleStringValue(
-        previous.hashtag_ids,
-        itemId,
-      );
+      const nextHashtags = toggleStringValue(previous.hashtag_ids, itemId);
       const nextPrimary =
-        previous.primary_item_id === itemId &&
-        !nextHashtags.includes(itemId)
+        previous.primary_item_id === itemId && !nextHashtags.includes(itemId)
           ? ""
           : previous.primary_item_id;
       return {
@@ -1067,10 +1143,7 @@ export function BriefsWorkbench() {
   function handleToggleVoc(vocId: string): void {
     setFormState((previous) => ({
       ...previous,
-      voc_record_ids: toggleStringValue(
-        previous.voc_record_ids,
-        vocId,
-      ),
+      voc_record_ids: toggleStringValue(previous.voc_record_ids, vocId),
     }));
   }
 
@@ -1168,18 +1241,18 @@ export function BriefsWorkbench() {
         return;
       }
       const outcome = await approveMutation.mutateAsync(briefId);
+      clearBriefLocalDraft(NEW_BRIEF_ID);
+      clearBriefLocalDraft(briefId);
+      setHasLocalDraft(false);
+      setRestoredFromLocalDraft(false);
       invalidateBriefQueries(briefId);
       void queryClient.invalidateQueries({
         queryKey: ["trend-workbench", "drafts"],
       });
       if (outcome.draft?.id) {
-        router.push(
-          `/drafts?draft_id=${encodeURIComponent(outcome.draft.id)}`,
-        );
+        router.push(`/drafts?draft_id=${encodeURIComponent(outcome.draft.id)}`);
       } else {
-        setFeedback(
-          "已确认通过，但未返回脚本编号，请前往脚本草稿页查看",
-        );
+        setFeedback("已确认通过，但未返回脚本编号，请前往脚本草稿页查看");
       }
     } catch (error) {
       setErrorText(`确认通过失败：${getErrorMessage(error)}`);
@@ -1202,52 +1275,58 @@ export function BriefsWorkbench() {
       topicItems.find((item) => item.id === brief.primary_item_id)?.keyword ??
       null;
     const draftCount =
-      brief.draft_count ??
-      brief.draft_ids?.length ??
-      brief.drafts?.length ??
-      0;
+      brief.draft_count ?? brief.draft_ids?.length ?? brief.drafts?.length ?? 0;
+
     return (
-      <li key={brief.id}>
+      <li
+        key={brief.id}
+        className="border-b border-[var(--border-subtle)] last:border-b-0"
+      >
         <button
           type="button"
           onClick={() => handleSelectBrief(brief)}
           aria-current={isSelected ? "true" : undefined}
           className={cn(
-            "flex w-full flex-col gap-1.5 rounded-[6px] border px-3 py-2.5 text-left transition-colors duration-[120ms]",
+            "flex w-full items-start gap-2.5 px-3 py-3 text-left transition-colors duration-[120ms]",
             isSelected
-              ? "border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)]"
-              : "border-[var(--border-hairline)] bg-[var(--canvas)] hover:bg-[var(--surface-secondary)]",
+              ? "rounded-[8px] bg-[var(--sidebar-active-bg)]"
+              : "bg-transparent hover:bg-[var(--bg-subtle)]",
           )}
         >
-          <span className="flex items-start justify-between gap-2">
-            <span className="min-w-0 text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-              {brief.title || "未命名选题单"}
+          <span
+            aria-hidden="true"
+            className="status-dot mt-1.5"
+            style={{ backgroundColor: statusMeta.dotColorVar }}
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="flex items-start justify-between gap-2">
+              <span className="min-w-0 text-[13px] leading-[19px] font-semibold text-[var(--text-primary)]">
+                {brief.title || "未命名选题单"}
+              </span>
+              <span className="shrink-0 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                {statusMeta.label}
+              </span>
             </span>
-            <StatusBadge variant={statusMeta.variant}>
-              {statusMeta.label}
-            </StatusBadge>
-          </span>
-          <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-            <span>{brief.country_code || "Global"}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono text-[var(--text-secondary)]">
-              {hashtagDisplayLabel(primaryKeyword)}
+            <span className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              <span>{brief.country_code || "Global"}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[var(--text-secondary)]">
+                {hashtagDisplayLabel(primaryKeyword)}
+              </span>
             </span>
-          </span>
-          <span className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-              已生成 {draftCount} 份脚本
+            <span className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
+              <span>已生成 {draftCount} 份脚本</span>
+              <span
+                className={cn(
+                  "font-medium",
+                  completeness.readyCount >= completeness.totalCount
+                    ? "text-[var(--success-fg)]"
+                    : "text-[var(--warning-fg)]",
+                )}
+              >
+                资料齐备 {completeness.readyCount}/{completeness.totalCount}
+              </span>
             </span>
-            <StatusBadge
-              variant={
-                completeness.readyCount >= completeness.totalCount
-                  ? "success"
-                  : "warning"
-              }
-              className="tabular-nums"
-            >
-              资料齐备 {completeness.readyCount}/{completeness.totalCount}
-            </StatusBadge>
           </span>
         </button>
       </li>
@@ -1286,10 +1365,11 @@ export function BriefsWorkbench() {
       <>
         {filteredTopicItems.length > visibleTopicItems.length ? (
           <p className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-            匹配 {filteredTopicItems.length} 条，当前展示前 {visibleTopicItems.length} 条，可输入关键词缩小范围
+            匹配 {filteredTopicItems.length} 条，当前展示前{" "}
+            {visibleTopicItems.length} 条，可输入关键词缩小范围
           </p>
         ) : null}
-        <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2">
+        <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-[10px] bg-[var(--bg-subtle)] p-2.5">
           {missingSelectedHashtagIds.map((id) => (
             <CheckboxChip
               key={`fallback-hashtag-${id}`}
@@ -1354,7 +1434,7 @@ export function BriefsWorkbench() {
       );
     }
     return (
-      <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-[6px] bg-[var(--surface-secondary)] p-2">
+      <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-[10px] bg-[var(--bg-subtle)] p-2.5">
         {missingSelectedVocIds.map((id) => (
           <CheckboxChip
             key={`fallback-voc-${id}`}
@@ -1395,33 +1475,71 @@ export function BriefsWorkbench() {
       selectedBrief?.status ?? formState.status,
     );
     return (
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-hairline)] pb-3">
-          <h2 className="min-w-0 text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
-            {selectedBrief
-              ? selectedBrief.title || "未命名选题单"
-              : "新建选题单"}
-          </h2>
-          <StatusBadge variant={editorStatusMeta.variant}>
-            {editorStatusMeta.label}
-          </StatusBadge>
+      <div className="flex flex-col gap-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h2 className="min-w-0 text-[17px] leading-[24px] font-semibold text-[var(--text-primary)]">
+              {selectedBrief
+                ? selectedBrief.title || "未命名选题单"
+                : "新建选题单"}
+            </h2>
+            <StatusBadge variant={editorStatusMeta.variant}>
+              {editorStatusMeta.label}
+            </StatusBadge>
+          </div>
+          <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+            素材齐备 {activeCompleteness.readyCount}/
+            {activeCompleteness.totalCount} 项
+          </span>
         </div>
 
+        {hasLocalDraft && !isConverted ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-subtle)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--text-secondary)]"
+          >
+            <span className="inline-flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="status-dot"
+                style={{ backgroundColor: "var(--dot-info)" }}
+              />
+              <span>
+                本地草稿已自动保存
+                {restoredFromLocalDraft ? "（已保留未保存内容）" : ""}
+              </span>
+            </span>
+            <Button
+              type="button"
+              variant="tertiary"
+              size="sm"
+              onClick={handleResetLocalDraft}
+              disabled={busy}
+              className={DISABLED_BUTTON_CLASS}
+            >
+              <Icon icon={RotateCcw} size={13} />
+              {selectedBrief ? "恢复默认" : "清空"}
+            </Button>
+          </div>
+        ) : null}
+
         {isConverted ? (
-          <p className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]">
+          <p className="rounded-[10px] bg-[var(--success-bg)] px-3.5 py-2.5 text-[12px] leading-[18px] text-[var(--success-fg)]">
             该选题单已确认通过并生成脚本，不能重复确认或再次修改；请前往脚本草稿继续审校与定稿。
           </p>
         ) : null}
 
-        {selectedBrief?.status === "rejected" && selectedBrief.rejection_reason ? (
-          <p className="rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-            退回原因：{selectedBrief.rejection_reason}。补充后可重新保存草稿或提交确认。
+        {selectedBrief?.status === "rejected" &&
+        selectedBrief.rejection_reason ? (
+          <p className="rounded-[10px] bg-[var(--warning-bg)] px-3.5 py-2.5 text-[12px] leading-[18px] text-[var(--warning-fg)]">
+            退回原因：{selectedBrief.rejection_reason}
+            。补充后可重新保存草稿或提交确认。
           </p>
         ) : null}
 
         <section
           aria-label="关联标签与目标市场"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-3.5"
         >
           <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
             关联标签与目标市场
@@ -1525,7 +1643,7 @@ export function BriefsWorkbench() {
 
         <section
           aria-label="核心痛点与前 3 秒拍法"
-          className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-5"
+          className="flex flex-col gap-3.5 border-t border-[var(--border-subtle)] pt-5"
         >
           <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
             核心痛点与前 3 秒拍法
@@ -1651,7 +1769,7 @@ export function BriefsWorkbench() {
 
         <section
           aria-label="达人稿与官方稿分工"
-          className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-5"
+          className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-5"
         >
           <h3 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
             达人稿与官方稿分工
@@ -1670,11 +1788,11 @@ export function BriefsWorkbench() {
           />
         </section>
 
-        <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-4">
+        <div className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-4">
           {feedback ? (
             <p
               role="status"
-              className="tabular-nums rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+              className="tabular-nums rounded-[10px] bg-[var(--success-bg)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
             >
               {feedback}
             </p>
@@ -1682,7 +1800,7 @@ export function BriefsWorkbench() {
           {errorText ? (
             <p
               role="alert"
-              className="tabular-nums rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+              className="tabular-nums rounded-[10px] bg-[var(--danger-bg)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
             >
               {errorText}
             </p>
@@ -1694,6 +1812,7 @@ export function BriefsWorkbench() {
               size="sm"
               onClick={handleSaveDraft}
               disabled={busy || isConverted}
+              className={DISABLED_BUTTON_CLASS}
             >
               <Icon icon={Save} size={14} />
               {saveMutation.isPending ? "正在保存" : "保存草稿"}
@@ -1704,6 +1823,7 @@ export function BriefsWorkbench() {
               size="sm"
               onClick={handleSubmitPending}
               disabled={busy || isConverted}
+              className={DISABLED_BUTTON_CLASS}
             >
               <Icon icon={Send} size={14} />
               提交确认
@@ -1715,6 +1835,7 @@ export function BriefsWorkbench() {
                 size="sm"
                 onClick={() => setShowRejectPanel((previous) => !previous)}
                 disabled={busy || isConverted}
+                className={DISABLED_BUTTON_CLASS}
               >
                 <Icon icon={Undo2} size={14} />
                 退回修改
@@ -1731,6 +1852,7 @@ export function BriefsWorkbench() {
                   ? "请先从左侧选题列表选择一份已保存的选题单"
                   : undefined
               }
+              className={DISABLED_BUTTON_CLASS}
             >
               <Icon icon={Download} size={14} />
               {exportingFormat === "md" ? "正在导出" : "导出选题单"}
@@ -1746,6 +1868,7 @@ export function BriefsWorkbench() {
                   ? "请先从左侧选题列表选择一份已保存的选题单"
                   : undefined
               }
+              className={DISABLED_BUTTON_CLASS}
             >
               <Icon icon={Download} size={14} />
               {exportingFormat === "json" ? "正在导出 JSON" : "导出 JSON"}
@@ -1754,7 +1877,7 @@ export function BriefsWorkbench() {
               type="button"
               variant="primary"
               size="sm"
-              className="ml-auto"
+              className={cn("ml-auto", DISABLED_BUTTON_CLASS)}
               onClick={() => void handleApproveAndGenerate()}
               disabled={busy || isConverted || !formState.title.trim()}
             >
@@ -1776,7 +1899,7 @@ export function BriefsWorkbench() {
             </p>
           ) : null}
           {showRejectPanel && canShowReject ? (
-            <div className="flex flex-col gap-2 rounded-[6px] bg-[var(--surface-secondary)] p-3">
+            <div className="flex flex-col gap-2 rounded-[10px] bg-[var(--bg-subtle)] p-3">
               <TextareaField
                 label="退回原因"
                 value={rejectionReason}
@@ -1792,6 +1915,7 @@ export function BriefsWorkbench() {
                   size="sm"
                   onClick={handleConfirmReject}
                   disabled={rejectMutation.isPending}
+                  className={DISABLED_BUTTON_CLASS}
                 >
                   {rejectMutation.isPending ? "正在退回" : "确认退回"}
                 </Button>
@@ -1804,6 +1928,7 @@ export function BriefsWorkbench() {
                     setRejectionReason("");
                   }}
                   disabled={rejectMutation.isPending}
+                  className={DISABLED_BUTTON_CLASS}
                 >
                   取消
                 </Button>
@@ -1815,8 +1940,13 @@ export function BriefsWorkbench() {
     );
   }
 
+  const completenessSubtitle =
+    activeCompleteness.missingLabels.length === 0
+      ? "Hashtag、产品档案、用户原声与拍法均已关联"
+      : `待补充：${activeCompleteness.missingLabels.join("、")}`;
+
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <PageHeader
         title="选题单"
         subtitle="把选词、痛点和拍法整理成一页可确认的拍摄方案"
@@ -1844,7 +1974,7 @@ export function BriefsWorkbench() {
       {exportFeedback ? (
         <p
           role="status"
-          className="tabular-nums rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
+          className="tabular-nums rounded-[10px] bg-[var(--success-bg)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
         >
           {exportFeedback}
         </p>
@@ -1852,7 +1982,7 @@ export function BriefsWorkbench() {
       {exportError ? (
         <p
           role="alert"
-          className="tabular-nums rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+          className="tabular-nums rounded-[10px] bg-[var(--danger-bg)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
         >
           {exportError}
         </p>
@@ -1873,87 +2003,67 @@ export function BriefsWorkbench() {
           onRetry={() => void briefsQuery.refetch()}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,40fr)_minmax(0,60fr)]">
-          <aside
-            aria-label="选题单列表"
-            className="flex min-w-0 flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                  选题列表
-                </h2>
-                <p className="mt-0.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                  共 {briefs.length} 份 · 当前显示 {filteredBriefs.length} 份
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={handleNewBrief}
-              >
-                <Icon icon={Plus} size={14} />
-                新建选题单
-              </Button>
-            </div>
-
-            <SelectField
-              label="状态筛选"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={STATUS_FILTER_OPTIONS}
+        <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <HeroKpiCard
+              label="选题单总数"
+              value={briefs.length}
+              unit="份"
+              icon={ClipboardList}
+              breakdown={[
+                {
+                  label: "已通过/已生成",
+                  value: statusCounts.passedTotal,
+                  dotColorVar: "var(--dot-healthy)",
+                },
+                {
+                  label: "已退回",
+                  value: statusCounts.rejected,
+                  dotColorVar: "var(--dot-danger)",
+                },
+              ]}
             />
+            <HeroKpiCard
+              label="待确认与草稿队列"
+              value={statusCounts.pendingAndDraft}
+              unit="份"
+              icon={Send}
+              breakdown={[
+                {
+                  label: "待确认",
+                  value: statusCounts.pending,
+                  dotColorVar: "var(--dot-warning)",
+                },
+                {
+                  label: "草稿",
+                  value: statusCounts.draft,
+                  dotColorVar: "var(--dot-neutral)",
+                },
+              ]}
+            />
+            <HeroKpiCard
+              label="当前选题素材齐备度"
+              value={`${activeCompleteness.readyCount} / ${activeCompleteness.totalCount}`}
+              unit="项"
+              subtitle={completenessSubtitle}
+              icon={Layers}
+            />
+          </div>
 
-            {filteredBriefs.length === 0 ? (
-              <D10StateBoundary
-                state="empty"
-                title={
-                  briefs.length === 0
-                    ? "当前工作区还没有选题单"
-                    : "当前筛选下暂无选题单"
-                }
-                description={
-                  briefs.length === 0
-                    ? "可以从用户痛点原声或热门视频拍法参考发起新选题单，在这里整理后确认通过。"
-                    : "可切换状态筛选，或新建一份选题单开始填写。"
-                }
-                actionLabel="新建选题单"
-                onAction={handleNewBrief}
-              />
-            ) : (
-              <ul className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto pr-0.5">
-                {filteredBriefs.map(renderQueueItem)}
-              </ul>
-            )}
-          </aside>
-
-          <section className="flex min-w-0 flex-col gap-4 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4">
-            {selectedExistingId && briefDetailQuery.isLoading && !selectedBrief ? (
-              <D10StateBoundary
-                state="loading"
-                title="正在加载选题单"
-                description="正在读取这份选题单的内容与关联信息。"
-              />
-            ) : selectedExistingId && briefDetailQuery.isError ? (
-              <D10StateBoundary
-                state={mapApiErrorToD10State(briefDetailQuery.error)}
-                title="选题单详情读取失败"
-                description="无法读取这份选题单；这不代表没有数据，可能是选题单不存在或后端暂不可用。"
-                details={getErrorMessage(briefDetailQuery.error)}
-                onRetry={() => void briefDetailQuery.refetch()}
-              />
-            ) : !selectedBriefId ? (
-              <div className="flex flex-col items-start gap-3 rounded-[6px] bg-[var(--surface-secondary)] p-4">
-                <div className="flex items-center gap-2">
-                  <Icon icon={ClipboardList} size={18} />
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,36fr)_minmax(0,64fr)]">
+            <aside
+              aria-label="选题单列表"
+              className="flex min-w-0 flex-col gap-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
                   <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                    选题单编辑器
+                    选题列表
                   </h2>
+                  <p className="mt-0.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                    共 {briefs.length} 份 · 当前显示 {filteredBriefs.length} 份
+                  </p>
                 </div>
-                <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-                  请从左侧选题列表选择一份选题单，或点击「新建选题单」开始填写。
-                </p>
                 <Button
                   type="button"
                   variant="primary"
@@ -1964,12 +2074,118 @@ export function BriefsWorkbench() {
                   新建选题单
                 </Button>
               </div>
-            ) : (
-              renderEditor()
-            )}
-          </section>
-        </div>
+
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                >
+                  <Icon icon={Search} size={14} />
+                </span>
+                <input
+                  type="search"
+                  value={queueSearch}
+                  aria-label="搜索选题标题或市场"
+                  placeholder="搜索选题标题或市场"
+                  onChange={(event) => setQueueSearch(event.target.value)}
+                  className="min-h-[36px] w-full rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-search-pill)] py-1.5 pr-3.5 pl-9 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)]"
+                />
+              </div>
+
+              <div
+                role="group"
+                aria-label="状态筛选"
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {STATUS_FILTER_CAPSULES.map((option) => {
+                  const active = statusFilter === option.value;
+                  return (
+                    <button
+                      key={option.value || "all"}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(option.value)}
+                      className={cn(
+                        "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                        active
+                          ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {filteredBriefs.length === 0 ? (
+                <D10StateBoundary
+                  state="empty"
+                  title={
+                    briefs.length === 0
+                      ? "当前工作区还没有选题单"
+                      : "当前筛选下暂无选题单"
+                  }
+                  description={
+                    briefs.length === 0
+                      ? "可以从用户痛点原声或热门视频拍法参考发起新选题单，在这里整理后确认通过。"
+                      : "可切换状态筛选或清空搜索词，或新建一份选题单开始填写。"
+                  }
+                  actionLabel="新建选题单"
+                  onAction={handleNewBrief}
+                />
+              ) : (
+                <ul className="flex max-h-[68vh] flex-col overflow-y-auto pr-0.5">
+                  {filteredBriefs.map(renderQueueItem)}
+                </ul>
+              )}
+            </aside>
+
+            <section className="flex min-w-0 flex-col gap-4 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-5">
+              {selectedExistingId &&
+              briefDetailQuery.isLoading &&
+              !selectedBrief ? (
+                <D10StateBoundary
+                  state="loading"
+                  title="正在加载选题单"
+                  description="正在读取这份选题单的内容与关联信息。"
+                />
+              ) : selectedExistingId && briefDetailQuery.isError ? (
+                <D10StateBoundary
+                  state={mapApiErrorToD10State(briefDetailQuery.error)}
+                  title="选题单详情读取失败"
+                  description="无法读取这份选题单；这不代表没有数据，可能是选题单不存在或后端暂不可用。"
+                  details={getErrorMessage(briefDetailQuery.error)}
+                  onRetry={() => void briefDetailQuery.refetch()}
+                />
+              ) : !selectedBriefId ? (
+                <div className="flex flex-col items-start gap-3 rounded-[12px] bg-[var(--bg-subtle)] p-5">
+                  <div className="flex items-center gap-2">
+                    <Icon icon={ClipboardList} size={18} />
+                    <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                      选题单编辑器
+                    </h2>
+                  </div>
+                  <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
+                    请从左侧选题列表选择一份选题单，或点击「新建选题单」开始填写。
+                  </p>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={handleNewBrief}
+                  >
+                    <Icon icon={Plus} size={14} />
+                    新建选题单
+                  </Button>
+                </div>
+              ) : (
+                renderEditor()
+              )}
+            </section>
+          </div>
+        </>
       )}
-    </>
+    </div>
   );
 }

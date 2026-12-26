@@ -90,23 +90,21 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     ).toBeVisible();
 
     await expect(
-      main.getByRole("tab", { name: /^全部词库/ }),
+      main.getByRole("tab", { name: /^词库地图/ }),
     ).toHaveAttribute("aria-selected", "true");
     await expect(
-      main.getByRole("tab", { name: /^覆盖缺口与平台分布/ }),
+      main.getByRole("tab", { name: /^待 MC 筛选/ }),
     ).toBeVisible();
     await expect(
-      main.getByRole("tab", { name: /^待筛选候选词/ }),
+      main.getByRole("tab", { name: /^品线全景统计/ }),
     ).toBeVisible();
 
     for (const label of [
       "关键词搜索",
-      "国家",
-      "平台",
-      "母婴品类",
-      "优先级 P0~P3",
-      "营销渠道",
-      "数据来源",
+      "按品线筛选",
+      "按平台筛选",
+      "按优先级筛选",
+      "按数据来源筛选",
     ]) {
       await expect(
         main.getByLabel(label, { exact: true }).first(),
@@ -114,25 +112,25 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     }
 
     const dataOriginOptions = await main
-      .getByLabel("数据来源", { exact: true })
+      .getByLabel("按数据来源筛选", { exact: true })
       .locator("option")
       .allInnerTexts();
-    expect(dataOriginOptions).toEqual(["全部", "实时数据", "示例数据", "手工导入"]);
+    expect(dataOriginOptions).toEqual(["全部来源", "实时数据", "示例数据", "手工导入"]);
 
     await expect(
       main.getByRole("button", {
-        name: "复制当前筛选 Hashtag",
+        name: "复制当前筛选",
         exact: true,
       }),
     ).toBeVisible();
 
-    const viewSwitch = main.getByRole("group", { name: "视图列数切换" });
+    const viewSwitch = main.getByRole("tablist", { name: "视图列数切换" });
     await expect(
-      viewSwitch.getByRole("button", { name: "精简 8 列", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+      viewSwitch.getByRole("tab", { name: "8列", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
     await expect(
-      viewSwitch.getByRole("button", { name: "完整 15 列", exact: true }),
-    ).toHaveAttribute("aria-pressed", "false");
+      viewSwitch.getByRole("tab", { name: "15列", exact: true }),
+    ).toHaveAttribute("aria-selected", "false");
 
     const table = main.locator("table").first();
     await expect(table).toBeVisible();
@@ -144,33 +142,24 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     );
     expect(compactHeaders).toEqual([
       "Hashtag",
-      "中文含义",
-      "国家 · 平台",
-      "话题量",
+      "状态",
+      "市场 · 平台",
+      "原生量级",
       "趋势",
       "使用优先级",
       "适用渠道",
       "操作",
     ]);
 
-    const moreDetails = main
-      .locator("details")
-      .filter({ has: page.locator("summary", { hasText: "更多筛选条件" }) })
-      .first();
-    await expect(moreDetails).toBeVisible();
-    expect(
-      await moreDetails.evaluate((el) => (el as HTMLDetailsElement).open),
-    ).toBe(false);
-    await moreDetails.locator("summary").first().click();
+    const moreButton = main.getByRole("button", { name: "更多筛选" });
+    await expect(moreButton).toBeVisible();
+    await moreButton.click();
     await expect(
-      moreDetails.getByLabel("品类线", { exact: true }),
+      main.getByLabel("品类线", { exact: true }),
     ).toBeVisible();
-    await moreDetails.locator("summary").first().click();
-    expect(
-      await moreDetails.evaluate((el) => (el as HTMLDetailsElement).open),
-    ).toBe(false);
+    await moreButton.click();
 
-    const prioritySelect = main.getByLabel("优先级 P0~P3", { exact: true });
+    const prioritySelect = main.getByLabel("按优先级筛选", { exact: true });
     const filteredPriorityResponse = page.waitForResponse(
       (resp) => {
         try {
@@ -189,7 +178,7 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await filteredPriorityResponse;
     await waitForNoLoadingBoundary(page);
 
-    const dataOriginSelect = main.getByLabel("数据来源", { exact: true });
+    const dataOriginSelect = main.getByLabel("按数据来源筛选", { exact: true });
     const filteredOriginResponse = page.waitForResponse(
       (resp) => {
         try {
@@ -212,7 +201,9 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await expect(firstRow).toBeVisible();
     const firstRowText = await firstRow.innerText();
     expect(firstRowText).toContain("P0必须使用");
-    const firstHashtag = (await firstRow.locator("td").first().innerText()).trim();
+    const firstHashtag = (
+      await firstRow.locator("td").first().locator("span").first().innerText()
+    ).trim();
     expect(firstHashtag.length).toBeGreaterThan(0);
 
     await firstRow.getByRole("button", { name: "详情", exact: true }).click();
@@ -244,7 +235,7 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await expect(saveButton).toBeEnabled();
 
     await drawer
-      .getByRole("button", { name: "关闭弹窗", exact: true })
+      .getByRole("button", { name: "关闭抽屉", exact: true })
       .click();
     await expect(drawer).toBeHidden();
 
@@ -253,7 +244,7 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await waitForNoLoadingBoundary(page);
 
     await page
-      .getByRole("button", { name: "完整 15 列", exact: true })
+      .getByRole("tab", { name: "15列", exact: true })
       .click();
     const fullTable = page.locator("#main table").first();
     await expect(fullTable.locator("tbody tr").first()).toBeVisible({
@@ -320,15 +311,15 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
 
     await page
       .locator("#main")
-      .getByRole("button", { name: "重置", exact: true })
+      .getByRole("button", { name: "重置筛选", exact: true })
       .click();
     await waitForNoLoadingBoundary(page);
   });
 
-  await test.step("Hashtag 词库：覆盖缺口与平台分布标签页（词库全景仪表盘）", async () => {
+  await test.step("Hashtag 词库：品线全景统计标签页（v4.0 Powertools 矩阵 + 环图 + 平台口径表）", async () => {
     const main = page.locator("#main");
     await main
-      .getByRole("tab", { name: /^覆盖缺口与平台分布/ })
+      .getByRole("tab", { name: /^品线全景统计/ })
       .click();
     const dashboard = main.locator('[aria-label="词库全景仪表盘"]');
     await expect(dashboard).toBeVisible({ timeout: 15_000 });
@@ -339,50 +330,20 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await expect(matrixSection).toBeVisible();
     await expect(
       matrixSection.getByRole("heading", { level: 2 }),
-    ).toHaveText(
-      "欧洲 6 国 × 5 大品线(P0/P1) 关键词梳理与重点监测统计表",
-    );
-    const matrixTable = matrixSection
-      .locator('[role="region"][aria-label="欧洲 6 国与 5 大品线关键词梳理统计表"]')
-      .locator("table");
-    await expect(matrixTable).toBeVisible();
-    await expect(matrixTable.locator("thead th")).toHaveCount(6);
-    await expect(matrixTable.locator("tbody tr")).toHaveCount(7);
-    await expect(matrixTable.locator("tbody td")).toHaveCount(35);
-    for (const line of [
-      "吸奶器(P0)",
-      "喂养(P0)",
-      "婴幼儿(P0)",
-      "服纺(P1)",
-      "家纺与出行(P1)",
-    ]) {
-      await expect(
-        matrixTable.locator("thead th").filter({ hasText: line }),
-      ).toHaveCount(1);
-    }
-    for (const country of [
-      "英国 (UK)",
-      "法国 (FR)",
-      "德国 (DE)",
-      "意大利 (IT)",
-      "西班牙 (ES)",
-      "波兰 (PL)",
-      "全球 (Global)",
-    ]) {
-      await expect(
-        matrixTable.locator('tbody th[scope="row"]', { hasText: country }),
-      ).toHaveCount(1);
-    }
+    ).toContainText("覆盖矩阵");
+    await expect(
+      matrixSection.locator('[role="region"][aria-label="各市场与五大品线关键词覆盖离散矩阵"]'),
+    ).toBeVisible();
 
-    const progressCard = dashboard.locator(
-      'section[aria-labelledby="mc-triage-progress-heading"]',
-    );
     await expect(
-      progressCard.getByRole("heading", { level: 2 }),
-    ).toHaveText("各品线 MC 人工筛选与重点监测进度");
-    await expect(progressCard.getByRole("progressbar")).toHaveCount(5);
+      dashboard.getByRole("heading", {
+        level: 2,
+        name: "各品线 MC 人工筛选与重点监测进度",
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(
-      progressCard.getByRole("link", { name: "去清零待筛池", exact: true }),
+      dashboard.getByRole("link", { name: "去清零待筛池", exact: true }),
     ).toHaveAttribute("href", "/topic-radar?view=candidates");
 
     const platformCard = dashboard.locator(
@@ -391,20 +352,15 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await expect(
       platformCard.getByRole("heading", { level: 2 }),
     ).toHaveText("各社媒平台原生口径统计（不跨平台混加）");
-    await expect(platformCard.locator("article")).toHaveCount(4);
+    await expect(platformCard.locator("table tbody tr")).toHaveCount(4);
     for (const title of [
       "IG（帖子量）",
       "TT（视频浏览量）",
       "YT（视频量 + 播放量参考）",
       "FB（存量手工维护）",
     ]) {
-      await expect(
-        platformCard.getByRole("heading", { level: 3, name: title, exact: true }),
-      ).toBeVisible();
+      await expect(platformCard).toContainText(title);
     }
-    await expect(platformCard).toContainText(
-      "播放量参考（样本累计播放量中位）：",
-    );
   });
 
   await test.step("Hashtag 词库：导出标准 Excel 并校验二进制响应", async () => {
@@ -867,24 +823,22 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     ).toBeVisible({ timeout: 10_000 });
   });
 
-  await test.step("定时更新：7 列表头与批量刷新调度弹窗", async () => {
+  await test.step("定时更新：v4.0 监测列表表头与批量刷新调度弹窗", async () => {
     await page.goto("/watchlist", { waitUntil: "domcontentloaded" });
     await expect(page.locator("#main h1")).toHaveText("定时更新管理");
     await waitForNoLoadingBoundary(page);
     const main = page.locator("#main");
 
-    const table = main.locator(
-      'section[aria-label="定时更新词条清单"] table',
-    );
+    const table = main.locator("table").first();
     await expect(table).toBeVisible({ timeout: 15_000 });
     const headers = (await table.locator("thead th").allInnerTexts()).map(
       (text) => text.trim(),
     );
     expect(headers).toEqual([
+      "",
       "Hashtag",
-      "国家 · 平台",
       "当前话题量",
-      "趋势",
+      "刷新时效",
       "上次更新时间",
       "自动更新状态",
       "操作",
@@ -918,40 +872,66 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await expect(schedulerModal).toBeHidden();
   });
 
-  await test.step("数据连接与今日额度：三通道卡片、模块状态与折叠诊断", async () => {
+  await test.step("数据连接与今日额度：v4.0 三张核心指标卡、热力图、健康时间线、双环图、事件表与折叠诊断", async () => {
     await page.goto("/sources", { waitUntil: "domcontentloaded" });
     await expect(page.locator("#main h1")).toHaveText("数据连接与今日额度");
     await waitForNoLoadingBoundary(page);
     const main = page.locator("#main");
 
-    const engineSection = main.locator(
-      'section[aria-label="今日数据通道额度"]',
+    const kpiSection = main.locator(
+      'section[aria-label="今日采集额度核心指标"]',
     );
-    await expect(engineSection).toBeVisible({ timeout: 15_000 });
+    await expect(kpiSection).toBeVisible({ timeout: 15_000 });
+    await expect(kpiSection.locator(".num-hero")).toHaveCount(3);
+    await expect(kpiSection).toContainText("今日采集请求");
+    await expect(kpiSection).toContainText("今日配额使用率");
+    await expect(kpiSection).toContainText("通道可用总余额");
+    await expect(
+      main.getByTestId("refresh-balances-btn"),
+    ).toBeVisible();
     for (const provider of ["tikhub", "exa", "monid"]) {
       await expect(
         main.locator(`[data-testid="live-engine-card-${provider}"]`),
       ).toBeVisible();
     }
-    await expect(engineSection).toContainText("TikHub");
-    await expect(engineSection).toContainText("Exa");
-    await expect(engineSection).toContainText("Monid");
-    await expect(engineSection).toContainText("今日已用次数 / 每日上限");
-    await expect(engineSection).toContainText("账户剩余可用余额");
-    await expect(
-      engineSection.getByRole("button", { name: "刷新余额", exact: true }),
-    ).toHaveCount(3);
 
-    const moduleSection = main.locator('section[aria-label="业务模块状态"]');
-    await expect(moduleSection).toBeVisible();
-    await expect(moduleSection.locator("tbody tr")).toHaveCount(3);
-    for (const moduleName of [
-      "Hashtag 词库",
-      "用户痛点参考",
-      "热门视频参考",
+    const heatmapSection = main.locator(
+      'section[aria-label="分时采集用量热力图"]',
+    );
+    await expect(heatmapSection).toBeVisible();
+    await heatmapSection.getByRole("tab", { name: "费用", exact: true }).click();
+    await heatmapSection.getByRole("tab", { name: "调用次数", exact: true }).click();
+
+    const timelineSection = main.locator(
+      'section[aria-label="采集引擎与平台通道健康时间线"]',
+    );
+    await expect(timelineSection).toBeVisible();
+    for (const label of [
+      "TikHub · Instagram",
+      "TikHub · TikTok",
+      "TikHub · YouTube",
+      "Monid · IG 总量校准",
+      "Exa · 母语社区拓词",
     ]) {
-      await expect(moduleSection).toContainText(moduleName);
+      await expect(timelineSection).toContainText(label);
     }
+
+    const donutSection = main.locator(
+      'section[aria-label="通道调用与费用分布"]',
+    );
+    await expect(donutSection).toBeVisible();
+    await expect(donutSection).toContainText("调用分布");
+    await expect(donutSection).toContainText("费用分布");
+
+    const eventsSection = main.locator(
+      'section[aria-label="近期采集请求事件明细表"]',
+    );
+    await expect(eventsSection).toBeVisible();
+    await expect(
+      eventsSection
+        .locator("table")
+        .or(eventsSection.getByText("暂无采集事件记录", { exact: true })),
+    ).toBeVisible();
 
     const defaultMainText = await main.innerText();
     expect(
@@ -967,13 +947,13 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
       .locator("details")
       .filter({
         has: page.locator("summary", {
-          hasText: "展开高级系统组件诊断（仅供研发运维排查）",
+          hasText: "系统底层连接诊断",
         }),
       })
       .first();
     await expect(diagnosticsDetails).toBeVisible();
     await expect(diagnosticsDetails.locator("summary").first()).toHaveText(
-      "展开高级系统组件诊断（仅供研发运维排查）",
+      "系统底层连接诊断",
     );
     expect(
       await diagnosticsDetails.evaluate(

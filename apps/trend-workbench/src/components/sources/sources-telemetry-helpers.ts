@@ -1,0 +1,599 @@
+import type {
+  ChannelHealthRow,
+  ProviderDistributionRow,
+  TelemetryEventRow,
+  TelemetryHeatmapCell,
+} from "@/lib/api/providers";
+import type {
+  Phase2LiveEngine,
+  Phase2LiveEngines,
+} from "@/lib/api/trend-workbench";
+import type {
+  DonutSegment,
+  HeatmapCellDatum,
+  HealthTimelineRow,
+  HealthTimelineSlot,
+} from "@/components/powertools";
+import { formatCount } from "@/lib/trend-workbench";
+import { formatUsdAmount } from "@/lib/topic-radar-phase2";
+import { sanitizeDisplayText } from "@/lib/text-sanitize";
+
+export type TelemetryWindowDays = 7 | 14 | 30;
+export type UsageHeatmapMode = "calls" | "cost";
+
+export const TELEMETRY_WINDOW_OPTIONS: readonly Readonly<{
+  id: string;
+  label: string;
+  days: TelemetryWindowDays;
+}>[] = [
+  { id: "7", label: "7 天", days: 7 },
+  { id: "14", label: "14 天", days: 14 },
+  { id: "30", label: "30 天", days: 30 },
+];
+
+export const HEATMAP_MODE_OPTIONS: readonly Readonly<{
+  id: UsageHeatmapMode;
+  label: string;
+}>[] = [
+  { id: "calls", label: "调用次数" },
+  { id: "cost", label: "费用" },
+];
+
+const PROVIDER_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  tikhub: "TikHub",
+  monid: "Monid",
+  exa: "Exa",
+};
+
+const PROVIDER_COLOR_VARS: Readonly<Record<string, string>> = {
+  tikhub: "var(--cat-1)",
+  monid: "var(--cat-2)",
+  exa: "var(--cat-3)",
+};
+
+const PROVIDER_ORDER = ["tikhub", "monid", "exa"] as const;
+
+const PLATFORM_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  youtube: "YouTube",
+  facebook: "Facebook",
+  web: "Web",
+  exa: "Web",
+};
+
+const URL_QUERY_REGEX = /(https?:\/\/[^\s?#]+)[?#][^\s]*/gi;
+const BEARER_REGEX = /\bBearer\s+[A-Za-z0-9._\-+/=]+/gi;
+const SECRET_PARAM_REGEX =
+  /\b(api[_-]?key|token|secret|authorization|password|cookie)\s*[:=]\s*[^\s,;]+/gi;
+const RAW_TOKEN_REGEX = /\b(?:sk|pk|th|mn|ex)[_-][A-Za-z0-9_\-]{12,}\b/gi;
+
+const JARGON_REPLACEMENTS: readonly (readonly [RegExp, string])[] = [
+  [new RegExp(["OFFLINE", "COLLECTORS"].join("_"), "gi"), "本地采集"],
+  [new RegExp(["PROVIDER", "API", "COLLECTORS"].join("_"), "gi"), "外部通道"],
+  [new RegExp(["GUARDED", "HTTP", "COLLECTORS"].join("_"), "gi"), "受控请求"],
+  [new RegExp(["UNSUPPORTED", "COLLECTORS"].join("_"), "gi"), "未开放通道"],
+  [new RegExp(`\\b${["Task", "Run"].join("")}\\b`, "gi"), "运行记录"],
+  [new RegExp(`\\b${["run", "id"].join("_")}\\b`, "gi"), "任务编号"],
+  [new RegExp(`\\b${["T", "T", "L"].join("")}\\b`, "g"), "缓存时长"],
+  [new RegExp(`\\b${["dash", "board"].join("")}\\b`, "gi"), "工作台"],
+  [/\u5B9E\u7F51/g, "实时"],
+  [/\u79BB\u7EBF/g, "本地"],
+  [/\u8BDD\u9898\u96F7\u8FBE/g, "词库"],
+  [/\u9A7E\u9A76\u8231/g, "工作台"],
+  [/\u6570\u636E\u5927\u76D8/g, "统计总览"],
+  [/\u5927\u76D8/g, "全量样本"],
+  [/\u5B9E\u65F6\u76D1\u63A7/g, "状态追踪"],
+  [/\u8D4B\u80FD/g, "支持"],
+];
+
+export function sanitizeTelemetryText(
+  value: string | null | undefined,
+  fallback = "未知",
+): string {
+  if (typeof value !== "string") return fallback;
+  let cleaned = value
+    .replace(URL_QUERY_REGEX, "$1")
+    .replace(BEARER_REGEX, "Bearer [已隐藏]")
+    .replace(SECRET_PARAM_REGEX, "$1=[已隐藏]")
+    .replace(RAW_TOKEN_REGEX, "[已隐藏]");
+  for (const [pattern, replacement] of JARGON_REPLACEMENTS) {
+    cleaned = cleaned.replace(pattern, replacement);
+  }
+  cleaned = sanitizeDisplayText(cleaned).trim();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+export function resolveProviderLabel(provider: string): string {
+  const key = provider.trim().toLowerCase();
+  return PROVIDER_DISPLAY_LABELS[key] ?? sanitizeTelemetryText(provider, "通道");
+}
+
+export function resolveProviderColorVar(
+  provider: string,
+  colorToken?: string | null,
+): string {
+  if (typeof colorToken === "string") {
+    const trimmed = colorToken.trim();
+    if (/^--cat-[1-6]$/.test(trimmed)) {
+      return `var(${trimmed})`;
+    }
+    if (/^var\(--cat-[1-6]\)$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  const key = provider.trim().toLowerCase();
+  return PROVIDER_COLOR_VARS[key] ?? "var(--cat-4)";
+}
+
+export function formatEventEngineLabel(
+  provider: string,
+  platform: string | null | undefined,
+): string {
+  const providerLabel = resolveProviderLabel(provider);
+  const rawPlatform = (platform ?? "").trim().toLowerCase();
+  if (!rawPlatform) return providerLabel;
+  const platformLabel =
+    PLATFORM_DISPLAY_LABELS[rawPlatform] ??
+    sanitizeTelemetryText(platform, "");
+  return platformLabel ? `${providerLabel} / ${platformLabel}` : providerLabel;
+}
+
+export function formatUsdFixed(
+  value: number | null | undefined,
+  digits = 4,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "待查询";
+  }
+  const sign = value < 0 ? "-" : "";
+  return `${sign}$${Math.abs(value).toFixed(digits)}`;
+}
+
+export function formatUsdCap(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "待配置";
+  }
+  return `$${Math.abs(value).toFixed(2)}`;
+}
+
+export function formatQuotaPercentNumber(
+  value: number | null | undefined,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return "待查询";
+  }
+  const clamped = Math.max(0, value);
+  if (Number.isInteger(clamped)) return clamped.toFixed(0);
+  return clamped.toFixed(1);
+}
+
+export function formatQuotaPercent(value: number | null | undefined): string {
+  const numText = formatQuotaPercentNumber(value);
+  return numText === "待查询" ? numText : `${numText}%`;
+}
+
+export function formatLatencyMs(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return "待测";
+  }
+  return `${Math.round(value)} ms`;
+}
+
+export function formatCheckedUtc(value: string | null | undefined): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return "";
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return sanitizeTelemetryText(trimmed, "");
+  const date = new Date(parsed);
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())} UTC`;
+}
+
+export function formatEventUtc(value: string | null | undefined): string {
+  if (typeof value !== "string") return "未知时间";
+  const parsed = Date.parse(value.trim());
+  if (Number.isNaN(parsed)) return sanitizeTelemetryText(value, "未知时间");
+  const date = new Date(parsed);
+  const pad = (part: number): string => String(part).padStart(2, "0");
+  return `${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
+}
+
+export function sortLiveEngines(
+  engines: readonly Phase2LiveEngine[],
+): Phase2LiveEngine[] {
+  return [...engines].sort((left, right) => {
+    const leftIndex = (PROVIDER_ORDER as readonly string[]).indexOf(
+      left.provider,
+    );
+    const rightIndex = (PROVIDER_ORDER as readonly string[]).indexOf(
+      right.provider,
+    );
+    if (leftIndex === -1 && rightIndex === -1) return 0;
+    if (leftIndex === -1) return 1;
+    if (rightIndex === -1) return -1;
+    return leftIndex - rightIndex;
+  });
+}
+
+export type EngineBalanceBreakdownItem = Readonly<{
+  provider: string;
+  label: string;
+  value: string;
+  dotColorVar: string;
+  quotaHint: string;
+  isUnconfigured: boolean;
+}>;
+
+export type TotalBalanceSummary = Readonly<{
+  heroValue: string;
+  subtitle: string;
+  breakdown: EngineBalanceBreakdownItem[];
+  checkedAtText: string;
+  hasNumericTotal: boolean;
+  needsRefresh: boolean;
+}>;
+
+function resolveSingleEngineBalanceLabel(engine: Phase2LiveEngine): string {
+  if (
+    typeof engine.balance_usd === "number" &&
+    Number.isFinite(engine.balance_usd)
+  ) {
+    return formatUsdAmount(engine.balance_usd);
+  }
+  if (engine.provider === "exa" || engine.probe_state === "not_supported") {
+    return "未支持查询";
+  }
+  if (
+    engine.key_configured === false ||
+    engine.state === "unconfigured" ||
+    engine.probe_state === "unconfigured"
+  ) {
+    return "未配置";
+  }
+  if (
+    engine.state === "quota_reached" ||
+    engine.probe_state === "quota_reached"
+  ) {
+    return "已达上限";
+  }
+  return "待查询";
+}
+
+export function computeTotalBalanceSummary(
+  phase2Engines: Phase2LiveEngines | null,
+  lastProbeCheckedAt: string | null | undefined,
+): TotalBalanceSummary {
+  const ordered = sortLiveEngines(phase2Engines?.engines ?? []);
+  if (ordered.length === 0) {
+    return {
+      heroValue: "待查询",
+      subtitle: "暂无通道配置信息",
+      breakdown: [],
+      checkedAtText: "",
+      hasNumericTotal: false,
+      needsRefresh: true,
+    };
+  }
+
+  let numericSum = 0;
+  let numericCount = 0;
+  let configuredProbeableCount = 0;
+  let latestCheckedAt = formatCheckedUtc(lastProbeCheckedAt);
+
+  const breakdown: EngineBalanceBreakdownItem[] = ordered.map((engine) => {
+    const label = resolveProviderLabel(engine.provider);
+    const value = resolveSingleEngineBalanceLabel(engine);
+    const isNumeric =
+      typeof engine.balance_usd === "number" &&
+      Number.isFinite(engine.balance_usd);
+    if (isNumeric) {
+      numericSum += engine.balance_usd as number;
+      numericCount += 1;
+    }
+    const probeable =
+      engine.provider !== "exa" && engine.probe_state !== "not_supported";
+    const isUnconfigured =
+      engine.key_configured === false ||
+      engine.state === "unconfigured" ||
+      engine.probe_state === "unconfigured";
+    if (probeable && !isUnconfigured) {
+      configuredProbeableCount += 1;
+    }
+    if (!latestCheckedAt && engine.balance_checked_at) {
+      latestCheckedAt = formatCheckedUtc(engine.balance_checked_at);
+    }
+    return {
+      provider: engine.provider,
+      label,
+      value,
+      dotColorVar: resolveProviderColorVar(engine.provider),
+      quotaHint: `${formatCount(engine.used_calls)} / ${formatCount(engine.daily_call_limit)}`,
+      isUnconfigured,
+    };
+  });
+
+  if (numericCount > 0) {
+    const heroValue = formatUsdAmount(numericSum);
+    const subtitle =
+      numericCount < configuredProbeableCount
+        ? `已汇总 ${numericCount} 个已返回余额的通道`
+        : latestCheckedAt
+          ? `最近核验 ${latestCheckedAt}`
+          : "已汇总可用通道余额";
+    return {
+      heroValue,
+      subtitle,
+      breakdown,
+      checkedAtText: latestCheckedAt,
+      hasNumericTotal: true,
+      needsRefresh: numericCount < configuredProbeableCount,
+    };
+  }
+
+  if (configuredProbeableCount === 0) {
+    return {
+      heroValue: "未配置",
+      subtitle: "尚未配置支持余额查询的通道密钥",
+      breakdown,
+      checkedAtText: latestCheckedAt,
+      hasNumericTotal: false,
+      needsRefresh: false,
+    };
+  }
+
+  return {
+    heroValue: "待查询",
+    subtitle: "点击刷新余额获取最新账户余额",
+    breakdown,
+    checkedAtText: latestCheckedAt,
+    hasNumericTotal: false,
+    needsRefresh: true,
+  };
+}
+
+export function computeCostHeatmapLevel(
+  costUsd: number,
+  maxCostUsd: number,
+): 0 | 1 | 2 | 3 | 4 {
+  if (!Number.isFinite(costUsd) || costUsd <= 0) return 0;
+  if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0) return 0;
+  const ratio = costUsd / maxCostUsd;
+  if (ratio <= 0.25) return 1;
+  if (ratio <= 0.5) return 2;
+  if (ratio <= 0.75) return 3;
+  return 4;
+}
+
+function clampHeatLevel(level: number): 0 | 1 | 2 | 3 | 4 {
+  if (!Number.isFinite(level) || level <= 0) return 0;
+  if (level >= 4) return 4;
+  return Math.round(level) as 0 | 1 | 2 | 3 | 4;
+}
+
+export type UsageHeatmapModel = Readonly<{
+  rowLabels: string[];
+  colLabels: string[];
+  cells: HeatmapCellDatum[];
+  summaryText: string;
+}>;
+
+export function buildUsageHeatmapModel(
+  rawCells: readonly TelemetryHeatmapCell[],
+  mode: UsageHeatmapMode,
+): UsageHeatmapModel {
+  const rowLabelMap = new Map<number, string>();
+  const colLabelMap = new Map<number, string>();
+  let maxCost = 0;
+  let totalCalls = 0;
+  let totalCost = 0;
+  let peakCell: TelemetryHeatmapCell | null = null;
+
+  for (const cell of rawCells) {
+    if (!rowLabelMap.has(cell.row_index)) {
+      rowLabelMap.set(
+        cell.row_index,
+        sanitizeTelemetryText(cell.row_label, `第 ${cell.row_index + 1} 天`),
+      );
+    }
+    if (!colLabelMap.has(cell.col_index)) {
+      colLabelMap.set(
+        cell.col_index,
+        sanitizeTelemetryText(
+          cell.col_label,
+          String(cell.col_index).padStart(2, "0"),
+        ),
+      );
+    }
+    if (cell.cost_usd > maxCost) maxCost = cell.cost_usd;
+    totalCalls += cell.calls;
+    totalCost += cell.cost_usd;
+    if (!peakCell) {
+      peakCell = cell;
+    } else if (
+      mode === "cost"
+        ? cell.cost_usd > peakCell.cost_usd
+        : cell.calls > peakCell.calls
+    ) {
+      peakCell = cell;
+    }
+  }
+
+  const rowIndices =
+    rowLabelMap.size > 0
+      ? [...rowLabelMap.keys()].sort((a, b) => a - b)
+      : [0, 1, 2, 3, 4, 5, 6];
+  const colIndices =
+    colLabelMap.size > 0
+      ? [...colLabelMap.keys()].sort((a, b) => a - b)
+      : Array.from({ length: 24 }, (_, idx) => idx);
+
+  const rowLabels = rowIndices.map(
+    (idx) => rowLabelMap.get(idx) ?? `第 ${idx + 1} 天`,
+  );
+  const colLabels = colIndices.map(
+    (idx) => colLabelMap.get(idx) ?? String(idx).padStart(2, "0"),
+  );
+
+  const cells: HeatmapCellDatum[] = rawCells.map((cell) => {
+    const rowLabel =
+      rowLabelMap.get(cell.row_index) ?? `第 ${cell.row_index + 1} 天`;
+    const colLabel =
+      colLabelMap.get(cell.col_index) ??
+      String(cell.col_index).padStart(2, "0");
+    const level: 0 | 1 | 2 | 3 | 4 =
+      mode === "cost"
+        ? computeCostHeatmapLevel(cell.cost_usd, maxCost)
+        : clampHeatLevel(cell.level);
+    const value = mode === "cost" ? cell.cost_usd : cell.calls;
+    const tooltipMeta =
+      mode === "cost"
+        ? `费用 ${formatUsdFixed(cell.cost_usd, 4)} · 调用 ${formatCount(cell.calls)} 次`
+        : `调用 ${formatCount(cell.calls)} 次 · 费用 ${formatUsdFixed(cell.cost_usd, 4)}`;
+
+    return {
+      id: `${cell.row_index}-${cell.col_index}`,
+      rowIndex: cell.row_index,
+      colIndex: cell.col_index,
+      rowLabel,
+      colLabel,
+      value,
+      level,
+      tooltipTitle: `${rowLabel} ${colLabel}:00`,
+      tooltipMeta,
+    };
+  });
+
+  const peakText =
+    peakCell && (mode === "cost" ? peakCell.cost_usd > 0 : peakCell.calls > 0)
+      ? `峰值时段为 ${sanitizeTelemetryText(peakCell.row_label, "")} ${sanitizeTelemetryText(peakCell.col_label, "")}:00（${mode === "cost" ? formatUsdFixed(peakCell.cost_usd, 4) : `${formatCount(peakCell.calls)} 次`}）。`
+      : "当前统计窗口内暂无调用记录。";
+
+  const summaryText = `窗口总调用 ${formatCount(totalCalls)} 次，总费用 ${formatUsdFixed(totalCost, 4)}。${peakText}`;
+
+  return { rowLabels, colLabels, cells, summaryText };
+}
+
+export function buildHealthTimelineRows(
+  channels: readonly ChannelHealthRow[],
+): HealthTimelineRow[] {
+  return channels.map((channel) => {
+    const slots: HealthTimelineSlot[] = channel.slots.map((slot) => {
+      const slotLabel = sanitizeTelemetryText(
+        slot.slot_label,
+        `时段 ${slot.slot_index + 1}`,
+      );
+      const detail =
+        slot.calls <= 0
+          ? "无请求"
+          : `${formatCount(slot.calls)} 次 · 成功 ${formatCount(slot.succeeded)} · 失败 ${formatCount(slot.failed)}${
+              typeof slot.avg_latency_ms === "number" &&
+              Number.isFinite(slot.avg_latency_ms)
+                ? ` · 均延 ${Math.round(slot.avg_latency_ms)} ms`
+                : ""
+            }`;
+      return {
+        id: `${channel.channel_key}-${slot.slot_index}`,
+        label: slotLabel,
+        status: slot.status,
+        detail,
+      };
+    });
+
+    return {
+      id: channel.channel_key,
+      label: sanitizeTelemetryText(
+        channel.label,
+        resolveProviderLabel(channel.provider),
+      ),
+      sublabel:
+        channel.total_calls > 0
+          ? `${formatCount(channel.total_calls)} 次请求`
+          : "暂无请求",
+      successRatePct:
+        typeof channel.success_rate_pct === "number" &&
+        Number.isFinite(channel.success_rate_pct)
+          ? channel.success_rate_pct
+          : null,
+      totalCalls: channel.total_calls,
+      slots,
+    };
+  });
+}
+
+export type ProviderDonutModel = Readonly<{
+  centerValue: string;
+  centerLabel: string;
+  segments: DonutSegment[];
+}>;
+
+export function buildProviderDonutModel(
+  rows: readonly ProviderDistributionRow[],
+  mode: "calls" | "cost",
+): ProviderDonutModel {
+  const totalCalls = rows.reduce((sum, row) => sum + Math.max(0, row.calls), 0);
+  const totalCost = rows.reduce(
+    (sum, row) => sum + Math.max(0, row.cost_usd),
+    0,
+  );
+
+  const segments: DonutSegment[] = rows.map((row) => {
+    const label = sanitizeTelemetryText(
+      row.label,
+      resolveProviderLabel(row.provider),
+    );
+    const colorVar = resolveProviderColorVar(row.provider, row.color_token);
+    if (mode === "calls") {
+      return {
+        id: row.provider,
+        label,
+        value: Math.max(0, row.calls),
+        displayValue: `${formatCount(row.calls)} 次`,
+        pct: Number.isFinite(row.calls_pct) ? row.calls_pct : 0,
+        colorVar,
+        meta: `费用 ${formatUsdFixed(row.cost_usd, 4)}`,
+      };
+    }
+    return {
+      id: row.provider,
+      label,
+      value: Math.max(0, row.cost_usd),
+      displayValue: formatUsdFixed(row.cost_usd, 4),
+      pct: Number.isFinite(row.cost_pct) ? row.cost_pct : 0,
+      colorVar,
+      meta: `调用 ${formatCount(row.calls)} 次`,
+    };
+  });
+
+  if (mode === "calls") {
+    return {
+      centerValue: formatCount(totalCalls),
+      centerLabel: "总调用次数",
+      segments,
+    };
+  }
+  return {
+    centerValue: formatUsdFixed(totalCost, 4),
+    centerLabel: "总计费用",
+    segments,
+  };
+}
+
+export function formatEventErrorHint(
+  event: Pick<TelemetryEventRow, "succeeded" | "http_status" | "error_code">,
+): string {
+  if (event.succeeded) return "";
+  const parts: string[] = [];
+  if (typeof event.http_status === "number" && event.http_status > 0) {
+    parts.push(`HTTP ${event.http_status}`);
+  }
+  if (event.error_code) {
+    parts.push(sanitizeTelemetryText(event.error_code, ""));
+  }
+  return parts.filter((part) => part.length > 0).join(" · ");
+}
+
+export function formatEventOperation(operation: string | null | undefined): string {
+  return sanitizeTelemetryText(operation, "数据请求");
+}

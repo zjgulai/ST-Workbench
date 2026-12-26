@@ -3,10 +3,20 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { Compass, Play, Plus, RefreshCw, Search } from "lucide-react";
+import {
+  Compass,
+  Database,
+  Layers,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Tag,
+} from "lucide-react";
 import {
   createTopicRadarProfile,
   expandTopicRadarProfileWithExa,
+  fetchTopicRadarItems,
   fetchTopicRadarMeta,
   fetchTopicRadarProfiles,
   fetchTopicRadarThemes,
@@ -18,39 +28,40 @@ import {
   type TopicRadarProfile,
   type TopicRadarProfilePayload,
 } from "@/lib/api/topic-radar";
-import {
-  ApiError,
-  getErrorMessage,
-  mapApiErrorToD10State,
-} from "@/lib/api-client";
+import { getErrorMessage, mapApiErrorToD10State } from "@/lib/api-client";
 import {
   COUNTRY_LOCALE_MAP,
-  DIMENSION_LABELS,
-  WORD_TYPE_LABELS,
-  buildProfileMetricTiles,
   countryDisplay,
-  formatHashtag,
   localeToCountry,
   metaCountryOptions,
   metaOptionList,
   parseTermList,
-  platformDisplay,
 } from "@/lib/topic-radar";
 import {
-  formatUsdAmount,
   sanitizeExaCandidates,
   sanitizeExaEvidence,
 } from "@/lib/topic-radar-phase2";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
+import { HeroKpiCard } from "@/components/powertools";
 import { PageHeader } from "@/components/ui/page-header";
-import { InlineMetricSummary } from "@/components/ui/inline-metric-summary";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
-import { CheckboxChip, SelectField, TextareaField } from "@/components/ui/form-controls";
+import { SelectField, TextareaField } from "@/components/ui/form-controls";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Icon } from "@/components/ui/icon";
+import { ProfileExaPanel } from "@/components/profiles/profile-exa-panel";
+import { ProfileExplorePanel } from "@/components/profiles/profile-explore-panel";
+import { ProfileRelatedTagsTable } from "@/components/profiles/profile-related-tags-table";
+import {
+  countFilledDimensions,
+  getDimensionBlockLevels,
+  getProductLineDotVar,
+  mergeUniqueTerms,
+  profileCountry,
+  profileTermCount,
+  resolveRelatedItemsForProfile,
+} from "@/components/profiles/profile-helpers";
 
 const EMPTY_PROFILES: TopicRadarProfile[] = [];
 
@@ -163,13 +174,6 @@ function resolveProfileSubCategory(profile: TopicRadarProfile): string {
   return canonical.length > 0 ? canonical : (profile.sub_category?.trim() ?? "");
 }
 
-
-const EXPLORE_PLATFORM_CHOICES = [
-  { value: "instagram", label: "IG · Instagram（帖子量）" },
-  { value: "youtube", label: "YT · YouTube（浏览量）" },
-  { value: "tiktok", label: "TT · TikTok（浏览量）" },
-] as const;
-
 const CATEGORY_LINE_FALLBACK = [
   "mother_baby",
   "beauty",
@@ -180,16 +184,6 @@ const CATEGORY_LINE_FALLBACK = [
   "food",
 ] as const;
 
-const CATEGORY_LINE_FALLBACK_LABELS: Readonly<Record<string, string>> = {
-  mother_baby: "母婴用品",
-  beauty: "美妆个护",
-  fashion: "服饰鞋包",
-  home: "家居生活",
-  electronics: "3C 电子",
-  health: "健康保健",
-  food: "食品饮料",
-};
-
 const COUNTRY_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   UK: "英语",
   FR: "法语",
@@ -198,46 +192,15 @@ const COUNTRY_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   ES: "西班牙语",
   PL: "波兰语",
   Global: "英语",
-  NL: "荷兰语",
 };
 
-function toggleValue(current: readonly string[], value: string): string[] {
-  return current.includes(value)
-    ? current.filter((item) => item !== value)
-    : [...current, value];
-}
-
-function profileCountry(profile: TopicRadarProfile): string {
-  return (
-    profile.country_code?.trim() || localeToCountry(profile.target_locale)
-  );
-}
-
-function profileTermCount(profile: TopicRadarProfile): number {
-  return (
-    (profile.audience?.length ?? 0) +
-    (profile.pain_points?.length ?? 0) +
-    (profile.scenarios?.length ?? 0) +
-    (profile.selling_points?.length ?? 0) +
-    (profile.product_attributes?.length ?? 0)
-  );
-}
-
-function mergeUniqueTerms(
-  ...groups: readonly (readonly string[] | string | null | undefined)[]
-): string[] {
-  const merged: string[] = [];
-  for (const group of groups) {
-    const items = Array.isArray(group) ? group : group ? [group] : [];
-    for (const raw of items) {
-      const trimmed = raw.trim();
-      if (trimmed.length > 0 && !merged.includes(trimmed)) {
-        merged.push(trimmed);
-      }
-    }
-  }
-  return merged;
-}
+const BLOCK_COLOR_VARS: Readonly<Record<0 | 1 | 2 | 3 | 4, string>> = {
+  0: "var(--heat-0)",
+  1: "var(--heat-1)",
+  2: "var(--heat-2)",
+  3: "var(--heat-3)",
+  4: "var(--heat-4)",
+};
 
 export default function ProfilesPage() {
   const router = useRouter();
@@ -254,7 +217,7 @@ export default function ProfilesPage() {
   const [createName, setCreateName] = useState("");
   const [createProductName, setCreateProductName] = useState("");
   const [createCountry, setCreateCountry] = useState("DE");
-  const [createProductLine, setCreateProductLine] = useState(
+  const [createProductLine, setCreateProductLine] = useState<string>(
     PRODUCT_LINE_OPTIONS[0].value,
   );
   const [createSubCategory, setCreateSubCategory] = useState("吸奶器");
@@ -280,7 +243,9 @@ export default function ProfilesPage() {
   const [exaError, setExaError] = useState<unknown>(null);
   const [exaSubmission, setExaSubmission] =
     useState<SubmissionResponse | null>(null);
-  const [exaSubmittedKeywords, setExaSubmittedKeywords] = useState<string[]>([]);
+  const [exaSubmittedKeywords, setExaSubmittedKeywords] = useState<string[]>(
+    [],
+  );
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const metaQuery = useQuery({
@@ -291,6 +256,11 @@ export default function ProfilesPage() {
   const profilesQuery = useQuery({
     queryKey: ["topic-radar", "profiles"],
     queryFn: fetchTopicRadarProfiles,
+  });
+
+  const relatedPoolQuery = useQuery({
+    queryKey: ["topic-radar", "profiles-related-items"],
+    queryFn: () => fetchTopicRadarItems({ limit: 500, sort: "updated_desc" }),
   });
 
   const meta = metaQuery.data;
@@ -307,17 +277,6 @@ export default function ProfilesPage() {
     () => metaOptionList(meta, "category_lines", CATEGORY_LINE_FALLBACK),
     [meta],
   );
-
-  const categoryLabelOf = useMemo(() => {
-    return (value: string | null | undefined): string => {
-      const trimmed = value?.trim() ?? "";
-      if (!trimmed) return "暂无品类";
-      const matched = categoryLineOptions.find(
-        (option) => option.value === trimmed,
-      );
-      return matched?.label ?? CATEGORY_LINE_FALLBACK_LABELS[trimmed] ?? trimmed;
-    };
-  }, [categoryLineOptions]);
 
   const productLineFilterCounts = useMemo(
     () =>
@@ -342,9 +301,7 @@ export default function ProfilesPage() {
     return profiles.filter((profile) => {
       if (productLineFilter) {
         const line = resolveProfileProductLine(profile);
-        if (!line || line.value !== productLineFilter) {
-          return false;
-        }
+        if (!line || line.value !== productLineFilter) return false;
       }
       const country = profileCountry(profile).toUpperCase();
       if (countryFilter && country !== countryFilter.toUpperCase()) {
@@ -408,10 +365,7 @@ export default function ProfilesPage() {
   const rootGroups = useMemo(() => {
     if (!activeProfile) return [];
     return [
-      {
-        label: "人群",
-        terms: mergeUniqueTerms(activeProfile.audience),
-      },
+      { label: "人群", terms: mergeUniqueTerms(activeProfile.audience) },
       {
         label: "产品品类",
         terms: mergeUniqueTerms(
@@ -419,14 +373,8 @@ export default function ProfilesPage() {
           activeProfile.product_attributes,
         ),
       },
-      {
-        label: "用户痛点",
-        terms: mergeUniqueTerms(activeProfile.pain_points),
-      },
-      {
-        label: "使用场景",
-        terms: mergeUniqueTerms(activeProfile.scenarios),
-      },
+      { label: "用户痛点", terms: mergeUniqueTerms(activeProfile.pain_points) },
+      { label: "使用场景", terms: mergeUniqueTerms(activeProfile.scenarios) },
       {
         label: "核心卖点",
         terms: mergeUniqueTerms(activeProfile.selling_points),
@@ -447,8 +395,9 @@ export default function ProfilesPage() {
       setSelectedThemeKeys([]);
       return;
     }
-    const keys = themesQuery.data.themes.map((theme) => theme.theme_key);
-    setSelectedThemeKeys(keys.slice(0, 8));
+    setSelectedThemeKeys(
+      themesQuery.data.themes.map((theme) => theme.theme_key).slice(0, 8),
+    );
   }, [themesQuery.data]);
 
   useEffect(() => {
@@ -458,6 +407,54 @@ export default function ProfilesPage() {
     setExaSubmission(null);
     setExaSubmittedKeywords([]);
   }, [selectedProfileId]);
+
+  const activeProfileLine = activeProfile
+    ? resolveProfileProductLine(activeProfile)
+    : null;
+  const activeProfileSubCategory = activeProfile
+    ? resolveProfileSubCategory(activeProfile)
+    : "";
+
+  const relatedPool = useMemo(
+    () => relatedPoolQuery.data?.items ?? [],
+    [relatedPoolQuery.data],
+  );
+
+  const relatedTags = useMemo(
+    () =>
+      resolveRelatedItemsForProfile(
+        relatedPool,
+        activeProfile,
+        activeProfileSubCategory,
+      ),
+    [relatedPool, activeProfile, activeProfileSubCategory],
+  );
+
+  const totalLinkedTagsCount = useMemo(
+    () => relatedPool.filter((item) => Boolean(item.profile_id)).length,
+    [relatedPool],
+  );
+
+  const kpiSummary = useMemo(() => {
+    let p0Count = 0;
+    let p1Count = 0;
+    let totalTerms = 0;
+    let fullFiveCount = 0;
+    for (const profile of profiles) {
+      const line = resolveProfileProductLine(profile);
+      if (line?.priority === "P0") p0Count += 1;
+      else if (line?.priority === "P1") p1Count += 1;
+      totalTerms += profileTermCount(profile);
+      if (countFilledDimensions(profile) === 5) fullFiveCount += 1;
+    }
+    return {
+      p0Count,
+      p1Count,
+      totalTerms,
+      fullFiveCount,
+      incompleteCount: Math.max(0, profiles.length - fullFiveCount),
+    };
+  }, [profiles]);
 
   const exaEnabled =
     meta?.exa_expand_enabled === true &&
@@ -477,15 +474,6 @@ export default function ProfilesPage() {
         .slice(0, 3)
         .map((source) => sanitizeExaEvidence(source)),
     [exaResult],
-  );
-
-  const metricTiles = useMemo(
-    () =>
-      buildProfileMetricTiles({
-        profiles,
-        themesCount: selectedProfileId ? themes.length : null,
-      }),
-    [profiles, selectedProfileId, themes.length],
   );
 
   const createMutation = useMutation({
@@ -511,21 +499,13 @@ export default function ProfilesPage() {
       const createdLine = resolveProfileProductLine(created);
       const createdSubCategory = resolveProfileSubCategory(created);
       setFeedback(
-        `已保存品线档案「${created.name}」（${countryDisplay(profileCountry(created))} · ${createdLine ? createdLine.value : "品线未归类"}${createdSubCategory ? ` · ${createdSubCategory}` : ""}）`,
+        `已保存产品档案「${sanitizeDisplayText(created.name)}」（${countryDisplay(profileCountry(created))} · ${createdLine ? createdLine.value : "品线未归类"}${createdSubCategory ? ` · ${createdSubCategory}` : ""}）`,
       );
-      setCreateName("");
-      setCreateProductName("");
-      setCreateAudience("");
-      setCreatePainPoints("");
-      setCreateScenarios("");
-      setCreateSellingPoints("");
-      setCreateAttributes("");
+      resetCreateForm();
       void queryClient.invalidateQueries({ queryKey: ["topic-radar"] });
       void queryClient.invalidateQueries({ queryKey: ["overview-probes"] });
     },
-    onError: (error) => {
-      setCreateError(getErrorMessage(error));
-    },
+    onError: (error) => setCreateError(getErrorMessage(error)),
   });
 
   const exploreMutation = useMutation({
@@ -562,11 +542,11 @@ export default function ProfilesPage() {
         .filter((item) => item.kind === "hashtag")
         .slice(0, 5)
         .map((item) => item.keyword);
-      const defaults =
+      setSelectedExaKeywords(
         hashtags.length > 0
           ? hashtags
-          : sanitized.slice(0, 5).map((item) => item.keyword);
-      setSelectedExaKeywords(defaults);
+          : sanitized.slice(0, 5).map((item) => item.keyword),
+      );
     },
     onError: (error) => {
       setExaResult(null);
@@ -636,6 +616,7 @@ export default function ProfilesPage() {
   function handleRefreshAll(): void {
     void profilesQuery.refetch();
     void metaQuery.refetch();
+    void relatedPoolQuery.refetch();
     if (selectedProfileId) void themesQuery.refetch();
   }
 
@@ -703,18 +684,12 @@ export default function ProfilesPage() {
     parseTermList(createScenarios).length +
     parseTermList(createSellingPoints).length +
     parseTermList(createAttributes).length;
-  const activeProfileLine = activeProfile
-    ? resolveProfileProductLine(activeProfile)
-    : null;
-  const activeProfileSubCategory = activeProfile
-    ? resolveProfileSubCategory(activeProfile)
-    : "";
 
   return (
-    <>
+    <div className="flex min-w-0 flex-col gap-[var(--density-gap)]">
       <PageHeader
         title="品线词根档案"
-        subtitle="按 5 大品线与 15 细分品类维护各目标市场的母语词根与当地表达习惯"
+        subtitle="按 5 大品线与 15 细分品类维护母语词根，支持检索三平台热门标签与 Exa 母语社区拓词"
         actions={
           <>
             <Button
@@ -723,6 +698,7 @@ export default function ProfilesPage() {
               size="sm"
               onClick={handleRefreshAll}
               disabled={profilesQuery.isFetching}
+              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
             >
               <Icon
                 icon={RefreshCw}
@@ -744,60 +720,195 @@ export default function ProfilesPage() {
         }
       />
 
-      <section aria-label="按品线筛选" className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
-          按品线筛选
-        </span>
-        <button
-          type="button"
-          aria-pressed={productLineFilter === ""}
-          onClick={() => setProductLineFilter("")}
-          className={
-            productLineFilter === ""
-              ? "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
-              : "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)]"
-          }
-        >
-          <span>全部品线</span>
-          <span className="tabular-nums">{profiles.length}</span>
-        </button>
-        {productLineFilterCounts.map((line) => {
-          const active = productLineFilter === line.value;
-          return (
-            <button
-              key={line.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setProductLineFilter(line.value)}
-              className={
-                active
-                  ? "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
-                  : "inline-flex items-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-secondary)]"
-              }
-            >
-              <span>{line.value}</span>
-              <span className="tabular-nums">{line.count}</span>
-            </button>
-          );
-        })}
-      </section>
-
       {feedback ? (
         <p
           role="status"
-          className="rounded-[6px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
+          className="rounded-[10px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
         >
           {feedback}
         </p>
       ) : null}
 
-      <InlineMetricSummary items={metricTiles} aria-label="产品档案核心指标" />
+      <section
+        aria-label="品线词根核心指标"
+        className="grid grid-cols-1 gap-[var(--density-gap)] md:grid-cols-3"
+      >
+        <HeroKpiCard
+          label="品线档案总数"
+          value={profiles.length}
+          unit="份"
+          subtitle="覆盖 5 大品线与 15 细分品类"
+          icon={Layers}
+          infoText="当前工作区已建立的产品档案总数，按 P0 核心品线与 P1 扩展品线拆分统计。"
+          breakdown={[
+            {
+              label: "P0 品线",
+              value: kpiSummary.p0Count,
+              dotColorVar: "var(--dot-brand)",
+            },
+            {
+              label: "P1 品线",
+              value: kpiSummary.p1Count,
+              dotColorVar: "var(--dot-info)",
+            },
+            {
+              label: "当前筛出",
+              value: filteredProfiles.length,
+              dotColorVar: "var(--dot-neutral)",
+            },
+          ]}
+        />
+
+        <HeroKpiCard
+          label="母语词根覆盖"
+          value={kpiSummary.totalTerms}
+          unit="词"
+          subtitle="人群、品类、痛点、场景与卖点累计词根"
+          icon={Database}
+          infoText="累计所有产品档案已填写的五维母语词根数量；完整填写 5 个维度的档案视为全覆盖。"
+          breakdown={[
+            {
+              label: "五维齐备",
+              value: kpiSummary.fullFiveCount,
+              dotColorVar: "var(--dot-healthy)",
+            },
+            {
+              label: "待补全",
+              value: kpiSummary.incompleteCount,
+              dotColorVar: "var(--dot-warning)",
+            },
+          ]}
+        />
+
+        <HeroKpiCard
+          label="关联精选标签"
+          value={relatedTags.items.length}
+          unit="条"
+          subtitle={
+            activeProfile
+              ? `当前档案可用检索主题 ${themes.length} 条`
+              : "请选择左侧产品档案查看关联"
+          }
+          icon={Tag}
+          infoText="显示与当前选中档案直接关联或同市场同品类匹配的标签数量；同步展示全工作区已挂档案的标签数。"
+          breakdown={[
+            {
+              label: "当前主题",
+              value: themes.length,
+              dotColorVar: "var(--dot-brand)",
+            },
+            {
+              label: "全区已挂档案",
+              value: totalLinkedTagsCount,
+              dotColorVar: "var(--dot-healthy)",
+            },
+          ]}
+        />
+      </section>
+
+      <section
+        aria-label="按品线筛选"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+            按品线筛选
+          </span>
+          <button
+            type="button"
+            aria-pressed={productLineFilter === ""}
+            onClick={() => setProductLineFilter("")}
+            className={
+              productLineFilter === ""
+                ? "inline-flex min-h-[32px] items-center gap-1.5 rounded-[9999px] bg-[var(--bg-icon-soft)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
+                : "inline-flex min-h-[32px] items-center gap-1.5 rounded-[9999px] bg-[var(--bg-subtle)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-icon-soft)]"
+            }
+          >
+            <span>全部品线</span>
+            <span className="tabular-nums text-[var(--text-muted)]">
+              {profiles.length}
+            </span>
+          </button>
+          {productLineFilterCounts.map((line) => {
+            const active = productLineFilter === line.value;
+            return (
+              <button
+                key={line.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  setProductLineFilter(active ? "" : line.value)
+                }
+                className={
+                  active
+                    ? "inline-flex min-h-[32px] items-center gap-1.5 rounded-[9999px] bg-[var(--bg-icon-soft)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]"
+                    : "inline-flex min-h-[32px] items-center gap-1.5 rounded-[9999px] bg-[var(--bg-subtle)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-icon-soft)]"
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: getProductLineDotVar(line.value) }}
+                />
+                <span>{line.value}</span>
+                <span className="tabular-nums text-[var(--text-muted)]">
+                  {line.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex min-w-[200px] items-center rounded-[9999px] bg-[var(--bg-search-pill)] px-3">
+            <Icon
+              icon={Search}
+              size={14}
+              className="shrink-0 text-[var(--text-muted)]"
+            />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              placeholder="搜索档案名称或母语词根"
+              aria-label="搜索产品档案"
+              className="h-[34px] w-full bg-transparent px-2 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+          </div>
+          <select
+            aria-label="按国家筛选档案"
+            value={countryFilter}
+            onChange={(event) => setCountryFilter(event.target.value)}
+            className="h-[34px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12px] leading-[18px] text-[var(--text-primary)]"
+          >
+            <option value="">全部国家</option>
+            {countryOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="按业务类目筛选"
+            value={categoryFilter}
+            onChange={(event) => setCategoryFilter(event.target.value)}
+            className="h-[34px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12px] leading-[18px] text-[var(--text-primary)]"
+          >
+            <option value="">全部类目</option>
+            {categoryLineOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </section>
 
       {profilesQuery.isLoading ? (
         <D10StateBoundary
           state="loading"
-          title="正在加载产品档案"
-          description="正在读取当前工作区的产品档案与当地常用词。"
+          title="正在读取产品档案"
+          description="正在汇总 5 大品线的母语词根档案与检索配置，请稍候。"
         />
       ) : null}
 
@@ -805,821 +916,274 @@ export default function ProfilesPage() {
         <D10StateBoundary
           state={mapApiErrorToD10State(profilesQuery.error)}
           title="产品档案读取失败"
-          description="无法读取产品档案列表，这不代表当前工作区没有产品档案。"
+          description="无法读取品线词根档案；这不代表没有数据，请稍后重试。"
           details={getErrorMessage(profilesQuery.error)}
           onRetry={() => void profilesQuery.refetch()}
         />
       ) : null}
 
       {!profilesQuery.isLoading && !profilesQuery.isError ? (
-        <div className="grid gap-4 lg:grid-cols-[minmax(280px,340px)_1fr]">
-          <section aria-label="产品档案筛选与列表" className="flex flex-col gap-3">
-            <h2 className="text-[15px] leading-[22px] font-semibold tabular-nums text-[var(--text-primary)]">
-              产品档案（{filteredProfiles.length} / {profiles.length}）
-            </h2>
-
-            <div className="flex flex-col gap-2 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3">
-              <InputField
-                label="搜索档案或当地常用词"
-                value={searchInput}
-                placeholder="输入档案名、国家、品类或当地词"
-                onChange={(event) => setSearchInput(event.target.value)}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <SelectField
-                  label="目标国家"
-                  value={countryFilter}
-                  onChange={setCountryFilter}
-                  options={countryOptions}
-                  placeholder="全部国家"
-                />
-                <SelectField
-                  label="品类线"
-                  value={categoryFilter}
-                  onChange={setCategoryFilter}
-                  options={categoryLineOptions}
-                  placeholder="全部品类线"
-                />
-              </div>
-            </div>
-
-            {profiles.length === 0 ? (
-              <D10StateBoundary
-                state="empty"
-                title="当前工作区尚无产品档案"
-                description="点击「新建产品档案」填写目标国家的产品信息与当地常用词。"
-                actionLabel="新建产品档案"
-                onAction={handleOpenCreate}
-              />
-            ) : filteredProfiles.length === 0 ? (
-              <D10StateBoundary
-                state="empty"
-                title="没有符合条件的产品档案"
-                description="可调整国家、品类或搜索词，或重置筛选查看全部档案。"
-                actionLabel="重置筛选"
-                onAction={() => {
-                  setProductLineFilter("");
-                  setCountryFilter("");
-                  setCategoryFilter("");
-                  setSearchInput("");
-                }}
-              />
-            ) : (
-              <ul className="flex max-h-[560px] flex-col gap-2 overflow-y-auto pr-1">
-                {filteredProfiles.map((profile) => {
-                  const selected = profile.id === selectedProfileId;
-                  const country = profileCountry(profile);
-                  const terms = profileTermCount(profile);
-                  const line = resolveProfileProductLine(profile);
-                  const subCategory = resolveProfileSubCategory(profile);
-                  return (
-                    <li key={profile.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedProfileId(profile.id);
-                          setExploreResult(null);
-                          setExploreError(null);
-                        }}
-                        aria-pressed={selected}
-                        className={
-                          selected
-                            ? "w-full rounded-[8px] border border-[var(--brand-primary)] bg-[var(--sidebar-active-bg)] p-3 text-left transition-colors duration-[120ms]"
-                            : "w-full rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-3 text-left transition-colors duration-[120ms] hover:bg-[var(--surface-secondary)]"
-                        }
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="min-w-0 truncate text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                            {profile.name}
-                          </span>
-                          <StatusBadge
-                            variant={selected ? "info" : "neutral"}
-                          >
-                            {countryDisplay(country)}
-                          </StatusBadge>
-                        </div>
-                        <p className="mt-1 truncate text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                          产品：{profile.product_name}
-                          {subCategory ? ` · ${subCategory}` : ""}
-                        </p>
-                        <p className="mt-1 truncate text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                          {line ? line.value : "品线未归类"} · 常用词{" "}
-                          {terms} 条
-                        </p>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
-
-          <section
-            aria-label="产品档案详情与快捷操作"
-            className="flex min-w-0 flex-col gap-4"
+        <div className="grid grid-cols-1 items-start gap-[var(--density-gap)] lg:grid-cols-[minmax(0,34%)_minmax(0,1fr)]">
+          <aside
+            aria-label="产品档案列表"
+            className="flex min-w-0 flex-col gap-1.5 rounded-[16px] bg-[var(--bg-subtle)] p-2.5"
           >
-            {!activeProfile ? (
-              <D10StateBoundary
-                state="unconfigured"
-                title="请选择或新建一个产品档案"
-                description="选中左侧档案后可查看五类常用词，并发起热门标签检索或母语社区拓词。"
-                actionLabel="新建产品档案"
-                onAction={handleOpenCreate}
-              />
+            {filteredProfiles.length === 0 ? (
+              <div className="rounded-[12px] bg-[var(--bg-canvas)] px-4 py-8 text-center">
+                <p className="text-[13px] leading-[20px] text-[var(--text-muted)]">
+                  当前筛选下暂无匹配的产品档案
+                </p>
+                <div className="mt-3 flex justify-center gap-2">
+                  {productLineFilter ||
+                  countryFilter ||
+                  categoryFilter ||
+                  searchInput ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setProductLineFilter("");
+                        setCountryFilter("");
+                        setCategoryFilter("");
+                        setSearchInput("");
+                      }}
+                    >
+                      清空筛选
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={handleOpenCreate}
+                  >
+                    新建产品档案
+                  </Button>
+                </div>
+              </div>
             ) : (
-              <>
-                <section
-                  aria-label="产品档案概览"
-                  className="flex flex-col gap-4 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
-                        {activeProfile.name}
-                      </h2>
-                      <p className="mt-1 text-[13px] leading-[18px] text-[var(--text-secondary)]">
-                        产品：{activeProfile.product_name}
-                        {activeProfileSubCategory
-                          ? ` · ${activeProfileSubCategory}`
-                          : ""}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <StatusBadge variant="info">
-                          {countryDisplay(profileCountry(activeProfile))}
-                        </StatusBadge>
-                        <StatusBadge variant="neutral">
-                          {activeProfileLine
-                            ? activeProfileLine.value
-                            : "品线未归类"}
-                        </StatusBadge>
-                        {activeProfileSubCategory ? (
-                          <StatusBadge variant="neutral">
-                            {activeProfileSubCategory}
-                          </StatusBadge>
-                        ) : null}
-                        <StatusBadge variant="neutral">
-                          {categoryLabelOf(activeProfile.category_line)}
-                        </StatusBadge>
-                        <span className="text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                          已记录当地常用词 {profileTermCount(activeProfile)} 条
+              filteredProfiles.map((profile) => {
+                const isSelected = profile.id === selectedProfileId;
+                const line = resolveProfileProductLine(profile);
+                const sub = resolveProfileSubCategory(profile);
+                const country = profileCountry(profile);
+                const termsCount = profileTermCount(profile);
+                const blockLevels = getDimensionBlockLevels(profile);
+
+                return (
+                  <button
+                    key={profile.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setSelectedProfileId(profile.id)}
+                    className={
+                      isSelected
+                        ? "flex w-full min-w-0 flex-col gap-2 rounded-[12px] bg-[var(--bg-canvas)] p-3 text-left shadow-[var(--shadow-pill-active)] transition-colors duration-[120ms]"
+                        : "flex w-full min-w-0 flex-col gap-2 rounded-[12px] bg-transparent p-3 text-left transition-colors duration-[120ms] hover:bg-[var(--bg-card)]"
+                    }
+                  >
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="status-dot"
+                          style={{
+                            backgroundColor: getProductLineDotVar(line?.value),
+                          }}
+                        />
+                        <span className="truncate text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                          {sanitizeDisplayText(profile.name)}
                         </span>
                       </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={handleExploreSubmit}
-                        disabled={
-                          exploreMutation.isPending ||
-                          selectedThemeKeys.length === 0 ||
-                          explorePlatforms.length === 0
-                        }
-                      >
-                        <Icon
-                          icon={
-                            exploreMutation.isPending ? RefreshCw : Compass
-                          }
-                          size={14}
-                          className={
-                            exploreMutation.isPending ? "animate-spin" : undefined
-                          }
-                        />
-                        {exploreMutation.isPending
-                          ? "正在检索热门标签"
-                          : "检索三平台热门标签"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => exaPreviewMutation.mutate()}
-                        disabled={
-                          !exaEnabled ||
-                          !selectedProfileId ||
-                          exaPreviewMutation.isPending
-                        }
-                        title={
-                          !exaEnabled
-                            ? exaDisabledHint
-                            : "根据当前档案检索当地社区候选词"
-                        }
-                      >
-                        <Icon
-                          icon={
-                            exaPreviewMutation.isPending ? RefreshCw : Search
-                          }
-                          size={14}
-                          className={
-                            exaPreviewMutation.isPending
-                              ? "animate-spin"
-                              : undefined
-                          }
-                        />
-                        {exaPreviewMutation.isPending
-                          ? "正在拓词"
-                          : "Exa 母语社区拓词"}
-                      </Button>
-                    </div>
-                  </div>
-
-                  {!exaEnabled ? (
-                    <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                      {exaDisabledHint}
-                    </p>
-                  ) : null}
-
-                  <div className="flex flex-col gap-3 border-t border-[var(--border-hairline)] pt-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                        五维母语词根
-                      </h2>
-                      <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                        {activeProfileLine
-                          ? activeProfileLine.value
-                          : "品线未归类"}
-                        {activeProfileSubCategory
-                          ? ` · ${activeProfileSubCategory}`
-                          : ""}
+                      <span className="shrink-0 tabular-nums text-[11px] leading-[16px] font-medium text-[var(--text-muted)]">
+                        {termsCount} 词
                       </span>
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {rootGroups.map((group) => (
-                        <div
-                          key={group.label}
-                          className="flex min-w-0 flex-col gap-1.5"
-                        >
-                          <p className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
-                            {group.label}（
-                            <span className="tabular-nums">
-                              {group.terms.length}
-                            </span>
-                            ）
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {group.terms.length > 0 ? (
-                              group.terms.map((term) => (
-                                <span
-                                  key={term}
-                                  className="inline-flex max-w-full items-center break-words rounded-[9999px] border border-[var(--neutral-border)] bg-[var(--neutral-bg)] px-2.5 py-1 text-[12px] leading-[18px] text-[var(--neutral-fg)]"
-                                >
-                                  {term}
-                                </span>
-                              ))
-                            ) : (
-                              <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                                暂无
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </section>
 
-                <section className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                        检索三平台热门标签
-                      </h2>
-                      <p className="mt-1 text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                        按所选搜索主题与平台检索 IG / YT / TT 热门标签，预计发起{" "}
-                        {estimatedRuns} 项检索。
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="tertiary"
-                        size="sm"
-                        disabled={themes.length === 0}
-                        onClick={() =>
-                          setSelectedThemeKeys(
-                            themes.map((theme) => theme.theme_key),
-                          )
-                        }
-                      >
-                        全选
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="tertiary"
-                        size="sm"
-                        disabled={selectedThemeKeys.length === 0}
-                        onClick={() => setSelectedThemeKeys([])}
-                      >
-                        清空
-                      </Button>
-                    </div>
-                  </div>
-
-                  <p className="text-[13px] leading-[18px] font-medium tabular-nums text-[var(--text-secondary)]">
-                    搜索主题（已选 {selectedThemeKeys.length} / 共 {themes.length}{" "}
-                    条）
-                  </p>
-
-                  {themesQuery.isLoading ? (
-                    <p className="text-[13px] leading-[18px] text-[var(--text-muted)]">
-                      正在生成搜索主题
-                    </p>
-                  ) : null}
-
-                  {themesQuery.isError ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]">
-                      <span>
-                        搜索主题读取失败，这不代表当前档案没有可用词。
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-[16px] text-[var(--text-muted)]">
+                      <span className="truncate">
+                        {countryDisplay(country)} · {line ? line.base : "未归类"}
+                        {sub ? ` / ${sub}` : ""}
                       </span>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void themesQuery.refetch()}
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex shrink-0 items-center gap-[2px]"
                       >
-                        重试读取
-                      </Button>
-                    </div>
-                  ) : null}
-
-                  {!themesQuery.isLoading &&
-                  !themesQuery.isError &&
-                  themes.length === 0 ? (
-                    <p className="rounded-[6px] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-                      当前档案尚未填写人群、痛点或使用场景的当地常用词，暂无法生成搜索主题。
-                    </p>
-                  ) : null}
-
-                  {themes.length > 0 ? (
-                    <ul className="grid max-h-[280px] gap-2 overflow-y-auto pr-1 md:grid-cols-2">
-                      {themes.map((theme) => {
-                        const checked = selectedThemeKeys.includes(
-                          theme.theme_key,
-                        );
-                        return (
-                          <li key={theme.theme_key}>
-                            <label
-                              className={
-                                checked
-                                  ? "flex cursor-pointer items-start gap-2 rounded-[6px] bg-[var(--sidebar-active-bg)] p-2.5"
-                                  : "flex cursor-pointer items-start gap-2 rounded-[6px] bg-[var(--surface-secondary)] p-2.5 hover:bg-[var(--canvas)]"
-                              }
-                            >
-                              <input
-                                type="checkbox"
-                                className="mt-1 h-3.5 w-3.5 accent-[var(--brand-primary)]"
-                                checked={checked}
-                                onChange={() =>
-                                  setSelectedThemeKeys((current) =>
-                                    toggleValue(current, theme.theme_key),
-                                  )
-                                }
-                              />
-                              <div className="min-w-0">
-                                <p className="truncate text-[13px] leading-[18px] font-medium text-[var(--text-primary)]">
-                                  {theme.keyword}
-                                </p>
-                                <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                                  {DIMENSION_LABELS[theme.dimension] ??
-                                    theme.dimension}{" "}
-                                  ·{" "}
-                                  {WORD_TYPE_LABELS[theme.word_type] ??
-                                    theme.word_type}
-                                </p>
-                              </div>
-                            </label>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-
-                  <div className="flex flex-col gap-3">
-                    <div>
-                      <p className="text-[13px] leading-[18px] font-medium text-[var(--text-secondary)]">
-                        检索平台（Facebook 暂不支持自动抓取，可手工维护）
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {EXPLORE_PLATFORM_CHOICES.map((choice) => (
-                          <CheckboxChip
-                            key={choice.value}
-                            label={choice.label}
-                            checked={explorePlatforms.includes(choice.value)}
-                            onChange={() =>
-                              setExplorePlatforms((current) =>
-                                toggleValue(current, choice.value),
-                              )
-                            }
+                        {blockLevels.map((level, idx) => (
+                          <span
+                            key={idx}
+                            className="inline-block h-[8px] w-[7px] rounded-[2px]"
+                            style={{ backgroundColor: BLOCK_COLOR_VARS[level] }}
                           />
                         ))}
-                      </div>
+                      </span>
                     </div>
+                  </button>
+                );
+              })
+            )}
+          </aside>
 
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      <InputField
-                        label="每个主题保留条数"
-                        type="number"
-                        min={1}
-                        max={200}
-                        value={topN}
-                        onChange={(event) => setTopN(Number(event.target.value))}
-                        hint="每个主题在每个平台最多保留的高相关标签数"
-                      />
-                      <div className="flex flex-col justify-end gap-1.5">
-                        <CheckboxChip
-                          label="开启每日自动更新"
-                          checked={autoUpdateEnabled}
-                          onChange={setAutoUpdateEnabled}
-                        />
-                        <p className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                          开启后可在「定时更新」中持续跟踪。
-                        </p>
-                      </div>
-                    </div>
-
+          <section
+            aria-label="产品档案详情"
+            className="powertools-card flex min-w-0 flex-col gap-5 p-[var(--density-card-pad)]"
+          >
+            {!activeProfile ? (
+              <div className="py-12 text-center text-[13px] text-[var(--text-muted)]">
+                请从左侧选择一份产品档案，或新建档案开始维护母语词根。
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        onClick={handleExploreSubmit}
-                        disabled={
-                          exploreMutation.isPending ||
-                          selectedThemeKeys.length === 0 ||
-                          explorePlatforms.length === 0
-                        }
-                      >
-                        <Icon
-                          icon={
-                            exploreMutation.isPending ? RefreshCw : Compass
-                          }
-                          size={14}
-                          className={
-                            exploreMutation.isPending ? "animate-spin" : undefined
-                          }
-                        />
-                        {exploreMutation.isPending
-                          ? "正在发起三平台检索"
-                          : "发起三平台检索"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={handleJumpToRadar}
-                      >
-                        前往词库查看
-                      </Button>
+                      <span
+                        aria-hidden="true"
+                        className="status-dot"
+                        style={{
+                          backgroundColor: getProductLineDotVar(
+                            activeProfileLine?.value,
+                          ),
+                        }}
+                      />
+                      <h2 className="truncate text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
+                        {sanitizeDisplayText(activeProfile.name)}
+                      </h2>
                     </div>
-                  </div>
-
-                  {exploreError ? (
-                    <p
-                      role="alert"
-                      className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
-                    >
-                      {exploreError}
+                    <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                      {countryDisplay(profileCountry(activeProfile))}（
+                      {activeProfile.target_locale}） ·{" "}
+                      {activeProfileLine ? activeProfileLine.value : "品线未归类"}
+                      {activeProfileSubCategory
+                        ? ` · ${activeProfileSubCategory}`
+                        : ""}{" "}
+                      · 产品词：
+                      <span className="font-mono text-[var(--text-secondary)]">
+                        {sanitizeDisplayText(activeProfile.product_name)}
+                      </span>
                     </p>
-                  ) : null}
-
-                  {exploreResult ? (
-                    <div className="flex flex-col gap-2 rounded-[6px] bg-[var(--surface-secondary)] p-3 text-[12px] leading-[18px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-medium tabular-nums text-[var(--text-primary)]">
-                          检索结果：完成 {exploreResult.runs.length} 项 · 新增{" "}
-                          {exploreResult.items_created} 条 · 更新{" "}
-                          {exploreResult.items_updated} 条 · 合并{" "}
-                          {exploreResult.items_merged} 条 · 归档{" "}
-                          {exploreResult.retention_archived} 条
-                        </p>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={handleJumpToRadar}
-                        >
-                          在词库查看
-                        </Button>
-                      </div>
-                      {exploreResult.runs.length > 0 ? (
-                        <ul className="flex max-h-[220px] flex-col gap-1.5 overflow-y-auto">
-                          {exploreResult.runs.map((run) => (
-                            <li
-                              key={`${run.task_run_id}-${run.platform}-${run.keyword}`}
-                              className="flex flex-wrap items-center gap-2 py-1"
-                            >
-                              <StatusBadge
-                                variant={
-                                  run.status === "success" ? "success" : "danger"
-                                }
-                              >
-                                {run.status === "success"
-                                  ? "已采集"
-                                  : "采集失败"}
-                              </StatusBadge>
-                              <span className="font-medium text-[var(--text-primary)]">
-                                {platformDisplay(run.platform)}
-                              </span>
-                              <span className="font-mono text-[var(--text-secondary)]">
-                                {formatHashtag(run.keyword)}
-                              </span>
-                              <span className="tabular-nums text-[var(--text-muted)]">
-                                获取 {run.records_count} 条
-                              </span>
-                              {run.error_message ? (
-                                <span className="text-[var(--danger-fg)]">
-                                  {run.error_message}
-                                </span>
-                              ) : null}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-
-                <section
-                  aria-label="Exa 母语社区拓词"
-                  className="flex flex-col gap-3"
-                >
-                  {exaError ? (
-                    <D10StateBoundary
-                      state={
-                        exaError instanceof ApiError && exaError.status === 503
-                          ? "unconfigured"
-                          : mapApiErrorToD10State(exaError)
-                      }
-                      title="母语社区拓词未完成"
-                      description="若今日拓词次数已达上限，请等待次日自动恢复，或先在「数据连接与额度」查看配额。"
-                      details={getErrorMessage(exaError)}
-                      onRetry={() => exaPreviewMutation.mutate()}
-                    />
-                  ) : null}
-
-                  <div className="flex flex-col gap-3 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                            Exa 母语社区拓词
-                          </h2>
-                          <StatusBadge
-                            variant={exaEnabled ? "success" : "neutral"}
-                          >
-                            {exaEnabled ? "可用" : "暂未开启"}
-                          </StatusBadge>
-                        </div>
-                        <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                          根据当前档案的当地常用词，检索当地育儿社区与评测内容，提取常用标签和词组，并附上参考来源。
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        disabled={
-                          !exaEnabled ||
-                          !selectedProfileId ||
-                          exaPreviewMutation.isPending
-                        }
-                        onClick={() => exaPreviewMutation.mutate()}
-                      >
-                        <Icon
-                          icon={
-                            exaPreviewMutation.isPending ? RefreshCw : Compass
-                          }
-                          size={14}
-                          className={
-                            exaPreviewMutation.isPending
-                              ? "animate-spin"
-                              : undefined
-                          }
-                        />
-                        {exaPreviewMutation.isPending
-                          ? "正在拓词"
-                          : "Exa 母语社区拓词"}
-                      </Button>
-                    </div>
-
-                    {!exaEnabled ? (
-                      <p className="rounded-[6px] bg-[var(--surface-secondary)] px-3 py-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                        {exaDisabledHint}
-                      </p>
-                    ) : null}
-
-                    {exaResult ? (
-                      <div className="flex flex-col gap-3">
-                        <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                          <StatusBadge variant="info">
-                            {countryDisplay(
-                              localeToCountry(exaResult.locale),
-                            )}
-                          </StatusBadge>
-                          <StatusBadge variant="numeric">
-                            返回 {exaResult.results_count} 条内容
-                          </StatusBadge>
-                          <span className="tabular-nums">
-                            本次费用 {formatUsdAmount(exaResult.cost_usd)}
-                          </span>
-                          <span className="truncate">
-                            检索词：
-                            {sanitizeDisplayText(exaResult.query)}
-                          </span>
-                        </div>
-
-                        {exaCandidates.length === 0 ? (
-                          <p className="rounded-[6px] bg-[var(--warning-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--warning-fg)]">
-                            本次未提取到合适的母语候选词，可稍后重试或调整档案常用词。
-                          </p>
-                        ) : (
-                          <>
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-[12px] leading-[18px] tabular-nums text-[var(--text-secondary)]">
-                                候选词（已选 {selectedExaKeywords.length} / 共{" "}
-                                {exaCandidates.length} 条）
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Button
-                                  type="button"
-                                  variant="tertiary"
-                                  size="sm"
-                                  onClick={() =>
-                                    setSelectedExaKeywords(
-                                      exaCandidates.map(
-                                        (candidate) => candidate.keyword,
-                                      ),
-                                    )
-                                  }
-                                >
-                                  全选
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="tertiary"
-                                  size="sm"
-                                  disabled={selectedExaKeywords.length === 0}
-                                  onClick={() => setSelectedExaKeywords([])}
-                                >
-                                  清空
-                                </Button>
-                              </div>
-                            </div>
-
-                            <div className="flex max-h-[300px] flex-col gap-1.5 overflow-y-auto">
-                              {exaCandidates.map((candidate, index) => {
-                                const checked = selectedExaKeywords.includes(
-                                  candidate.keyword,
-                                );
-                                const topEvidence =
-                                  candidate.evidence[0] ?? null;
-                                const checkboxId = `profile-exa-candidate-${index}`;
-                                return (
-                                  <div
-                                    key={`${candidate.normalizedKey}-${index}`}
-                                    className="flex items-start gap-2 rounded-[6px] bg-[var(--surface-secondary)] px-2.5 py-1.5"
-                                  >
-                                    <input
-                                      id={checkboxId}
-                                      type="checkbox"
-                                      className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand-primary)]"
-                                      checked={checked}
-                                      onChange={() =>
-                                        setSelectedExaKeywords((current) =>
-                                          toggleValue(
-                                            current,
-                                            candidate.keyword,
-                                          ),
-                                        )
-                                      }
-                                    />
-                                    <div className="min-w-0 flex-1">
-                                      <label
-                                        htmlFor={checkboxId}
-                                        className="flex cursor-pointer flex-wrap items-center gap-1.5"
-                                      >
-                                        <span className="font-mono text-[13px] leading-[18px] font-medium text-[var(--text-primary)]">
-                                          {candidate.keyword}
-                                        </span>
-                                        <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                                          {candidate.kind === "hashtag"
-                                            ? "Hashtag"
-                                            : "母语短语"}{" "}
-                                          ·{" "}
-                                          <span className="tabular-nums">
-                                            出现 {candidate.occurrences} 次
-                                          </span>{" "}
-                                          ·{" "}
-                                          {WORD_TYPE_LABELS[candidate.wordType] ??
-                                            candidate.wordType}
-                                        </span>
-                                      </label>
-                                      {topEvidence ? (
-                                        <div className="mt-1 text-[11px] leading-[16px] text-[var(--text-muted)]">
-                                          <span>
-                                            来源 {topEvidence.domain}
-                                            {" · "}
-                                            {topEvidence.url ? (
-                                              <a
-                                                href={topEvidence.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="text-[var(--brand-primary)] hover:underline"
-                                              >
-                                                {topEvidence.title}
-                                              </a>
-                                            ) : (
-                                              <span>
-                                                {topEvidence.title}
-                                              </span>
-                                            )}
-                                          </span>
-                                          {topEvidence.snippet ? (
-                                            <p className="mt-0.5 text-[var(--text-secondary)]">
-                                              {topEvidence.snippet}
-                                            </p>
-                                          ) : null}
-                                        </div>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            {exaSources.length > 0 ? (
-                              <div className="flex flex-col gap-1">
-                                <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
-                                  参考来源（最多 3 条）
-                                </p>
-                                <ul className="flex flex-col gap-1">
-                                  {exaSources.map((source, index) => (
-                                    <li
-                                      key={`${source.domain}-${index}`}
-                                      className="rounded-[6px] bg-[var(--surface-secondary)] px-2.5 py-1.5 text-[11px] leading-[16px]"
-                                    >
-                                      <span className="font-mono text-[var(--text-secondary)]">
-                                        {source.domain}
-                                      </span>
-                                      {" · "}
-                                      {source.url ? (
-                                        <a
-                                          href={source.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="text-[var(--brand-primary)] hover:underline"
-                                        >
-                                          {source.title}
-                                        </a>
-                                      ) : (
-                                        <span>{source.title}</span>
-                                      )}
-                                      {source.snippet ? (
-                                        <span className="mt-0.5 block text-[var(--text-muted)]">
-                                          {source.snippet}
-                                        </span>
-                                      ) : null}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            ) : null}
-
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Button
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                disabled={
-                                  exaCollectMutation.isPending ||
-                                  selectedExaKeywords.length === 0 ||
-                                  explorePlatforms.length === 0
-                                }
-                                onClick={() => exaCollectMutation.mutate()}
-                              >
-                                {exaCollectMutation.isPending
-                                  ? "正在送入三平台采集"
-                                  : `一键送入词库采集（已选 ${selectedExaKeywords.length} 词 × ${explorePlatforms.length} 平台）`}
-                              </Button>
-                              <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                                沿用上方所选平台与每个主题保留条数，写入词库候选池。
-                              </span>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ) : null}
-
-                    {exaSubmission ? (
-                      <p className="rounded-[6px] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]">
-                        已送入 {exaSubmittedKeywords.length} 条候选词：完成{" "}
-                        {exaSubmission.runs.length} 项 · 新增{" "}
-                        {exaSubmission.items_created} 条 · 更新{" "}
-                        {exaSubmission.items_updated} 条 · 合并{" "}
-                        {exaSubmission.items_merged} 条
-                      </p>
-                    ) : null}
                   </div>
-                </section>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={
+                      !exaEnabled ||
+                      !selectedProfileId ||
+                      exaPreviewMutation.isPending
+                    }
+                    onClick={() => exaPreviewMutation.mutate()}
+                    className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                  >
+                    <Icon
+                      icon={exaPreviewMutation.isPending ? RefreshCw : Compass}
+                      size={14}
+                      className={
+                        exaPreviewMutation.isPending
+                          ? "animate-spin"
+                          : undefined
+                      }
+                    />
+                    {exaPreviewMutation.isPending
+                      ? "正在拓词"
+                      : "快速母语拓词"}
+                  </Button>
+                </div>
+
+                <div className="flex flex-col gap-3 border-t border-[var(--border-subtle)] pt-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                      五维母语词根
+                    </h2>
+                    <span className="tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                      共 {profileTermCount(activeProfile)} 条词根 · 覆盖{" "}
+                      {countFilledDimensions(activeProfile)} / 5 个维度
+                    </span>
+                  </div>
+
+                  <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+                    {rootGroups.map((group) => (
+                      <div
+                        key={group.label}
+                        className="flex min-w-0 flex-col gap-2 rounded-[10px] bg-[var(--bg-subtle)] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                            {group.label}
+                          </span>
+                          <span className="tabular-nums text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            {group.terms.length}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.terms.length > 0 ? (
+                            group.terms.map((term) => (
+                              <span
+                                key={term}
+                                className="inline-flex max-w-full items-center break-words rounded-[9999px] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[12px] leading-[18px] text-[var(--text-secondary)]"
+                              >
+                                {sanitizeDisplayText(term)}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                              待补充
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <ProfileExaPanel
+                  exaEnabled={exaEnabled}
+                  exaDisabledHint={exaDisabledHint}
+                  selectedProfileId={selectedProfileId}
+                  exaResult={exaResult}
+                  exaCandidates={exaCandidates}
+                  exaSources={exaSources}
+                  selectedExaKeywords={selectedExaKeywords}
+                  onChangeSelectedKeywords={setSelectedExaKeywords}
+                  exaError={exaError}
+                  exaSubmission={exaSubmission}
+                  exaSubmittedKeywords={exaSubmittedKeywords}
+                  explorePlatformsCount={explorePlatforms.length}
+                  isPreviewPending={exaPreviewMutation.isPending}
+                  isCollectPending={exaCollectMutation.isPending}
+                  onRunPreview={() => exaPreviewMutation.mutate()}
+                  onCollectSelected={() => exaCollectMutation.mutate()}
+                />
+
+                <ProfileExplorePanel
+                  themes={themes}
+                  isThemesLoading={themesQuery.isLoading}
+                  isThemesError={themesQuery.isError}
+                  onRetryThemes={() => void themesQuery.refetch()}
+                  selectedThemeKeys={selectedThemeKeys}
+                  onChangeSelectedThemeKeys={setSelectedThemeKeys}
+                  explorePlatforms={explorePlatforms}
+                  onChangeExplorePlatforms={setExplorePlatforms}
+                  topN={topN}
+                  onChangeTopN={setTopN}
+                  autoUpdateEnabled={autoUpdateEnabled}
+                  onChangeAutoUpdateEnabled={setAutoUpdateEnabled}
+                  estimatedRuns={estimatedRuns}
+                  isExplorePending={exploreMutation.isPending}
+                  exploreError={exploreError}
+                  exploreResult={exploreResult}
+                  onSubmitExplore={handleExploreSubmit}
+                  onJumpToRadar={handleJumpToRadar}
+                />
+
+                <ProfileRelatedTagsTable
+                  items={relatedTags.items}
+                  matchMode={relatedTags.matchMode}
+                  isLoading={relatedPoolQuery.isLoading}
+                  countryCode={profileCountry(activeProfile)}
+                />
               </>
             )}
           </section>
@@ -1646,6 +1210,7 @@ export default function ProfilesPage() {
               variant="primary"
               onClick={handleCreateSubmit}
               disabled={createMutation.isPending}
+              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
             >
               <Icon
                 icon={createMutation.isPending ? RefreshCw : Play}
@@ -1674,9 +1239,7 @@ export default function ProfilesPage() {
             <SelectField
               label="目标国家"
               value={createCountry}
-              onChange={(value) => {
-                setCreateCountry(value);
-              }}
+              onChange={setCreateCountry}
               options={countryOptions}
               hint={`将自动匹配当地语言：${COUNTRY_LANGUAGE_LABELS[createCountry] ?? "当地语言"}`}
             />
@@ -1763,13 +1326,13 @@ export default function ProfilesPage() {
           {createError ? (
             <p
               role="alert"
-              className="rounded-[6px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+              className="rounded-[10px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
             >
               {createError}
             </p>
           ) : null}
         </div>
       </OverlayPanel>
-    </>
+    </div>
   );
 }
