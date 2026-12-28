@@ -4,7 +4,10 @@ import {
   classifyApiStatus,
   resolveApiUrl,
 } from "@/lib/api-client";
+import type { WorkspaceTopicCounts } from "@/lib/api/topic-radar";
 import { sanitizeDisplayValue } from "@/lib/text-sanitize";
+
+export type { WorkspaceTopicCounts };
 
 /* -------------------------------------------------------------------------- */
 /* Shared evidence boundary                                                   */
@@ -73,8 +76,21 @@ export type VocCounts = Readonly<{
   canonical_by_source?: Record<string, number>;
   frame_counts?: Record<string, number>;
   annotation_totals?: Record<string, number> | number;
+  angle_counts?: Record<string, number>;
   deduction_reasons?: Record<string, number>;
   eligible_by_frame?: Record<string, number>;
+}>;
+
+export type VocAngleBreakdownItem = Readonly<{
+  key: string;
+  label: string;
+  count: number;
+}>;
+
+export type VocProductLineBreakdownItem = Readonly<{
+  key: string;
+  label: string;
+  count: number;
 }>;
 
 export type VocEvidenceLedgerItem = Readonly<{
@@ -165,6 +181,8 @@ export type VocSummary = Readonly<{
   recommendations?: Record<string, unknown> | unknown[];
   evidence_grades?: Record<string, unknown> | unknown[];
   frame_denominators?: Record<string, unknown> | unknown[];
+  angle_breakdown?: VocAngleBreakdownItem[];
+  product_line_breakdown?: VocProductLineBreakdownItem[];
   workspace_brief_ref_count?: number;
   evidence_boundary?: EvidenceBoundary;
 }>;
@@ -196,6 +214,12 @@ export type VocRecord = Readonly<{
   annotations?: VocAnnotation[];
   medical_flags?: string[];
   evidence_grade?: string;
+  category_label?: string | null;
+  product_line_key?: string | null;
+  product_line_label?: string | null;
+  sub_category?: string | null;
+  angle_key?: string | null;
+  angle_label?: string | null;
   pain_mechanism_criterion: string;
   reusable_hook_3s: string;
   created_utc?: number | null;
@@ -206,9 +230,13 @@ export type VocRecord = Readonly<{
 export type VocRecordsParams = Readonly<{
   frame?: string;
   platform?: string;
+  angle?: string;
+  product_line?: string;
   q?: string;
   limit?: number;
   offset?: number;
+  page?: number;
+  page_size?: number;
 }>;
 
 export type VocRecordsResponse = Readonly<{
@@ -429,11 +457,21 @@ export type ViralArchiveReport = Readonly<{
   }>;
 }>;
 
+export type ViralMechanismSummary = Readonly<{
+  total_mechanisms?: number;
+  priority_count?: number;
+  evergreen_count?: number;
+  seasonal_count?: number;
+}>;
+
 export type ViralsSummary = Readonly<{
   sample_overview?: ViralSampleOverview;
   seasonality_warning?: ViralSeasonalityWarning;
   replicability_stats?: ViralReplicabilityStats;
   mechanisms?: ViralMechanismCluster[];
+  mechanism_summary?: ViralMechanismSummary;
+  multi_label_note?: string | null;
+  default_mechanism_detail?: ViralMechanismDetail | null;
   saturation_overview?: ViralSaturationOverview;
   theme_motifs?: ViralThemeMotif[];
   comment_opportunities?: unknown[];
@@ -851,12 +889,24 @@ export type TrendWorkbenchOverviewMetrics = Readonly<{
   voc_g7_blocked?: boolean;
   /** 词库词条总数（用于实时数据覆盖率） */
   topic_radar_total_count?: number;
-  /** 已完成实网采集刷新的词条数 */
+  /** 已完成实时采集刷新的词条数 */
   topic_radar_live_count?: number;
-  /** 当前生效的实网采集供应方标识 */
+  /** 当前生效的实时采集供应方标识 */
   active_topic_provider?: string;
-  /** 当前网络模式（离线 / 受限实网等） */
+  /** 当前网络模式（本地 / 受限实时等） */
   network_mode?: string;
+  /** 词库权威计数口径 */
+  total_items?: number;
+  active_total?: number;
+  retained_count?: number;
+  pending_candidate_count?: number;
+  monitored_count?: number;
+  archived_rejected_count?: number;
+  live_with_volume_count?: number;
+  live_sample_only_count?: number;
+  pending_live_count?: number;
+  gap_cell_count?: number;
+  topic_counts?: WorkspaceTopicCounts | null;
 }>;
 
 export type TrendWorkbenchDecisionQueue = Readonly<{
@@ -905,9 +955,13 @@ export function buildVocRecordsQuery(
   return appendQueryParams(new URLSearchParams(), {
     frame: params.frame,
     platform: params.platform,
+    angle: params.angle,
+    product_line: params.product_line,
     q: params.q,
     limit: params.limit,
     offset: params.offset,
+    page: params.page,
+    page_size: params.page_size,
   });
 }
 

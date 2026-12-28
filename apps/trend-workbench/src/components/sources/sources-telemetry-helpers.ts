@@ -20,6 +20,7 @@ import { sanitizeDisplayText } from "@/lib/text-sanitize";
 
 export type TelemetryWindowDays = 7 | 14 | 30;
 export type UsageHeatmapMode = "calls" | "cost";
+export type UsageHeatmapSpan = "24h" | "7d";
 
 export const TELEMETRY_WINDOW_OPTIONS: readonly Readonly<{
   id: string;
@@ -30,6 +31,11 @@ export const TELEMETRY_WINDOW_OPTIONS: readonly Readonly<{
   { id: "14", label: "14 天", days: 14 },
   { id: "30", label: "30 天", days: 30 },
 ];
+
+export const HEATMAP_SPAN_OPTIONS = [
+  { id: "24h", label: "近 24 小时活跃" },
+  { id: "7d", label: "近 7 天全景" },
+] as const;
 
 export const HEATMAP_MODE_OPTIONS: readonly Readonly<{
   id: UsageHeatmapMode;
@@ -135,7 +141,9 @@ export function formatEventEngineLabel(
   if (!rawPlatform) return providerLabel;
   const platformLabel =
     PLATFORM_DISPLAY_LABELS[rawPlatform] ??
-    sanitizeTelemetryText(platform, "");
+    (SNAKE_CASE_TOKEN_REGEX.test(rawPlatform)
+      ? ""
+      : sanitizeTelemetryText(platform, ""));
   return platformLabel ? `${providerLabel} / ${platformLabel}` : providerLabel;
 }
 
@@ -379,10 +387,49 @@ export type UsageHeatmapModel = Readonly<{
   summaryText: string;
 }>;
 
+const SNAKE_CASE_TOKEN_REGEX = /[a-z0-9]+_[a-z0-9_]+/i;
+const DUPLICATE_HTTP_DETAIL_REGEX =
+  /\bHTTP\s+\d{3}\s*[·•|/:-]\s*(?:HTTP[\s_]+\d{3}|\d{3})\b/i;
+
 export function buildUsageHeatmapModel(
   rawCells: readonly TelemetryHeatmapCell[],
   mode: UsageHeatmapMode,
+  span: UsageHeatmapSpan = "7d",
 ): UsageHeatmapModel {
+  let effectiveCells: readonly TelemetryHeatmapCell[] = rawCells;
+  if (span === "24h" && rawCells.length > 0) {
+    const callsByRow = new Map<number, number>();
+    for (const cell of rawCells) {
+      callsByRow.set(
+        cell.row_index,
+        (callsByRow.get(cell.row_index) ?? 0) + Math.max(0, cell.calls),
+      );
+    }
+    const sortedRows = [...callsByRow.keys()].sort((a, b) => a - b);
+    const latestRow = sortedRows[sortedRows.length - 1];
+    if (latestRow !== undefined) {
+      const selectedRows: number[] = [];
+      if ((callsByRow.get(latestRow) ?? 0) === 0) {
+        const recentActiveRow = [...sortedRows]
+          .reverse()
+          .find((rowIdx) => rowIdx !== latestRow && (callsByRow.get(rowIdx) ?? 0) > 0);
+        if (recentActiveRow !== undefined) {
+          selectedRows.push(recentActiveRow);
+        }
+      }
+      selectedRows.push(latestRow);
+      const rowRemap = new Map<number, number>(
+        selectedRows.map((origIdx, newIdx) => [origIdx, newIdx]),
+      );
+      effectiveCells = rawCells
+        .filter((cell) => rowRemap.has(cell.row_index))
+        .map((cell) => ({
+          ...cell,
+          row_index: rowRemap.get(cell.row_index) ?? 0,
+        }));
+    }
+  }
+
   const rowLabelMap = new Map<number, string>();
   const colLabelMap = new Map<number, string>();
   let maxCost = 0;
@@ -390,7 +437,7 @@ export function buildUsageHeatmapModel(
   let totalCost = 0;
   let peakCell: TelemetryHeatmapCell | null = null;
 
-  for (const cell of rawCells) {
+  for (const cell of effectiveCells) {
     if (!rowLabelMap.has(cell.row_index)) {
       rowLabelMap.set(
         cell.row_index,
@@ -423,22 +470,26 @@ export function buildUsageHeatmapModel(
   const rowIndices =
     rowLabelMap.size > 0
       ? [...rowLabelMap.keys()].sort((a, b) => a - b)
-      : [0, 1, 2, 3, 4, 5, 6];
+      : span === "24h"
+        ? [0]
+        : [0, 1, 2, 3, 4, 5, 6];
   const colIndices =
     colLabelMap.size > 0
       ? [...colLabelMap.keys()].sort((a, b) => a - b)
       : Array.from({ length: 24 }, (_, idx) => idx);
 
   const rowLabels = rowIndices.map(
-    (idx) => rowLabelMap.get(idx) ?? `第 ${idx + 1} 天`,
+    (idx) =>
+      rowLabelMap.get(idx) ?? (span === "24h" ? "近 24 小时" : `第 ${idx + 1} 天`),
   );
   const colLabels = colIndices.map(
     (idx) => colLabelMap.get(idx) ?? String(idx).padStart(2, "0"),
   );
 
-  const cells: HeatmapCellDatum[] = rawCells.map((cell) => {
+  const cells: HeatmapCellDatum[] = effectiveCells.map((cell) => {
     const rowLabel =
-      rowLabelMap.get(cell.row_index) ?? `第 ${cell.row_index + 1} 天`;
+      rowLabelMap.get(cell.row_index) ??
+      (span === "24h" ? "近 24 小时" : `第 ${cell.row_index + 1} 天`);
     const colLabel =
       colLabelMap.get(cell.col_index) ??
       String(cell.col_index).padStart(2, "0");
@@ -580,20 +631,113 @@ export function buildProviderDonutModel(
   };
 }
 
-export function formatEventErrorHint(
-  event: Pick<TelemetryEventRow, "succeeded" | "http_status" | "error_code">,
-): string {
-  if (event.succeeded) return "";
-  const parts: string[] = [];
-  if (typeof event.http_status === "number" && event.http_status > 0) {
-    parts.push(`HTTP ${event.http_status}`);
-  }
-  if (event.error_code) {
-    parts.push(sanitizeTelemetryText(event.error_code, ""));
-  }
-  return parts.filter((part) => part.length > 0).join(" · ");
+const OPERATION_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  instagram_apify_hashtag_fallback: "Instagram 备用通道补采",
+  tiktok_hashtag_detail: "TikTok 话题详情采集",
+  hashtag_detail: "TikTok 话题详情采集",
+  tiktok_hashtag_posts: "TikTok 话题样本采集",
+  hashtag_posts: "TikTok 话题样本采集",
+  instagram_hashtag_search: "Instagram 话题声量采集",
+  instagram_hashtag: "Instagram 话题声量采集",
+  youtube_search: "YouTube 关键词视频采集",
+  youtube_hashtag: "YouTube 关键词视频采集",
+  exa_search: "Exa 语义拓词检索",
+  exa_expand: "Exa 语义拓词检索",
+  monid_hashtag: "多平台话题总量核验",
+  mrscraper: "多平台话题总量核验",
+};
+
+function inferPlatformPrefixFromOp(rawOp: string): string {
+  const lower = rawOp.toLowerCase();
+  if (lower.includes("instagram") || lower.startsWith("ig_")) return "Instagram ";
+  if (lower.includes("tiktok") || lower.startsWith("tt_")) return "TikTok ";
+  if (lower.includes("youtube") || lower.startsWith("yt_")) return "YouTube ";
+  if (lower.includes("facebook") || lower.startsWith("fb_")) return "Facebook ";
+  if (lower.includes("exa")) return "Exa ";
+  return "";
 }
 
-export function formatEventOperation(operation: string | null | undefined): string {
-  return sanitizeTelemetryText(operation, "数据请求");
+export function formatEventErrorHint(
+  event: Pick<
+    TelemetryEventRow,
+    "succeeded" | "http_status" | "error_code" | "status_detail"
+  >,
+): string {
+  const explicitDetail =
+    typeof event.status_detail === "string"
+      ? sanitizeTelemetryText(event.status_detail, "")
+      : "";
+  if (
+    explicitDetail.length > 0 &&
+    !SNAKE_CASE_TOKEN_REGEX.test(explicitDetail) &&
+    !DUPLICATE_HTTP_DETAIL_REGEX.test(explicitDetail)
+  ) {
+    return explicitDetail;
+  }
+
+  const httpStatus =
+    typeof event.http_status === "number" && event.http_status > 0
+      ? event.http_status
+      : null;
+  const codeRaw = (event.error_code ?? "").trim().toLowerCase();
+  const parsedFromCode = /^http_(\d{3})$/.exec(codeRaw);
+  const effectiveStatus =
+    httpStatus ?? (parsedFromCode ? Number(parsedFromCode[1]) : null);
+
+  if (event.succeeded) {
+    return effectiveStatus !== null ? `采集成功 (${effectiveStatus})` : "";
+  }
+  if (effectiveStatus === 402 || codeRaw.includes("402") || codeRaw.includes("balance")) {
+    return "上游通道余额不足 (402)";
+  }
+  if (effectiveStatus === 429 || codeRaw.includes("429") || codeRaw.includes("quota")) {
+    return "通道请求频次受限 (429)";
+  }
+  if (effectiveStatus === 401 || effectiveStatus === 403) {
+    return `通道凭据受限 (${effectiveStatus})`;
+  }
+  if (effectiveStatus === 404) {
+    return "目标话题未收录 (404)";
+  }
+  if (effectiveStatus !== null && effectiveStatus >= 500) {
+    return `上游通道响应异常 (${effectiveStatus})`;
+  }
+  if (codeRaw.includes("timeout")) {
+    return "上游通道响应超时";
+  }
+  if (effectiveStatus !== null) {
+    return `上游通道响应异常 (${effectiveStatus})`;
+  }
+  if (codeRaw.length > 0 && !codeRaw.includes("_") && !DUPLICATE_HTTP_DETAIL_REGEX.test(codeRaw)) {
+    return sanitizeTelemetryText(codeRaw, "上游请求未完成");
+  }
+  return "上游请求未完成";
+}
+
+export function formatEventOperation(
+  operation: string | null | undefined,
+  operationLabel?: string | null,
+): string {
+  const explicit =
+    typeof operationLabel === "string"
+      ? sanitizeTelemetryText(operationLabel, "")
+      : "";
+  if (
+    explicit.length > 0 &&
+    !SNAKE_CASE_TOKEN_REGEX.test(explicit) &&
+    !DUPLICATE_HTTP_DETAIL_REGEX.test(explicit)
+  ) {
+    return explicit;
+  }
+  const raw = (operation ?? "").trim();
+  if (!raw) return "话题数据采集";
+  const mapped = OPERATION_DISPLAY_LABELS[raw.toLowerCase()];
+  if (mapped) return mapped;
+  if (raw.toLowerCase().includes("mrscraper")) return "多平台话题总量核验";
+  if (raw.toLowerCase().includes("hashtag_detail")) return "TikTok 话题详情采集";
+  if (raw.toLowerCase().includes("hashtag_posts")) return "TikTok 话题样本采集";
+  if (/[a-z0-9]+_[a-z0-9_]+/i.test(raw)) {
+    return `${inferPlatformPrefixFromOp(raw)}话题数据采集`;
+  }
+  return sanitizeTelemetryText(raw, "话题数据采集");
 }

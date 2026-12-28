@@ -19,6 +19,7 @@ import {
   normalizePlatformValue,
   resolveCountry,
   resolveFreshnessStatus,
+  resolveLiveVerificationState,
 } from "@/lib/topic-radar";
 import { formatMetricNumber } from "@/lib/metric-display";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
@@ -160,6 +161,8 @@ export type OverviewRisingItem = Readonly<{
   countryCode: string;
   platform: string;
   platformCode: string;
+  platformCount: number;
+  platforms: readonly string[];
   trendText: string;
   trendRaw: string;
   heatScore: number | null;
@@ -310,28 +313,34 @@ function normalizeMarketCode(value: string | null | undefined): string {
     : "";
 }
 
-function isLiveVerifiedItem(item: TopicRadarItem): boolean {
+function isActiveTopicItem(item: TopicRadarItem): boolean {
   return (
-    typeof item.data_origin === "string" &&
-    item.data_origin.startsWith("live_")
+    item.status !== "archived" &&
+    (item.usage_priority ?? "").trim() !== "不建议使用"
   );
 }
 
-function hasNegativeDelta(item: TopicRadarItem): boolean {
+function isLiveVerifiedItem(item: TopicRadarItem): boolean {
+  return resolveLiveVerificationState(item) === "live_with_volume";
+}
+
+function effectiveTopicDelta(item: TopicRadarItem): number {
   const heatDelta = asFiniteNumber(item.heat_delta);
-  if (heatDelta !== null && heatDelta < 0) {
-    return true;
+  if (heatDelta !== null) {
+    return heatDelta;
   }
   const previousVolume = asFiniteNumber(item.previous_primary_volume);
   const currentVolume = asFiniteNumber(item.primary_volume);
-  if (
-    previousVolume !== null &&
-    currentVolume !== null &&
-    currentVolume < previousVolume
-  ) {
-    return true;
+  if (previousVolume !== null && currentVolume !== null) {
+    return currentVolume - previousVolume;
   }
-  return false;
+  return 0;
+}
+
+function roundOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value)
+    : null;
 }
 
 function isManualItem(item: TopicRadarItem): boolean {
@@ -420,8 +429,9 @@ function buildDailyBucketSparkline(
   items: readonly TopicRadarItem[] | undefined,
   pickIso: (item: TopicRadarItem) => string | null | undefined,
   predicate?: (item: TopicRadarItem) => boolean,
-): readonly number[] | undefined {
-  if (!items || items.length === 0) return undefined;
+): readonly number[] {
+  const emptyBuckets = Array.from({ length: SPARKLINE_BUCKETS }, () => 0);
+  if (!items || items.length === 0) return emptyBuckets;
   const timestamps: number[] = [];
   for (const item of items) {
     if (predicate && !predicate(item)) continue;
@@ -430,11 +440,11 @@ function buildDailyBucketSparkline(
     const parsed = new Date(raw).getTime();
     if (Number.isFinite(parsed)) timestamps.push(parsed);
   }
-  if (timestamps.length < 2) return undefined;
+  if (timestamps.length < 2) return emptyBuckets;
   const maxMs = Math.max(...timestamps);
   const minMs = Math.min(...timestamps);
   const span = maxMs - minMs;
-  if (span <= 0) return undefined;
+  if (span <= 0) return emptyBuckets;
   const buckets = new Array<number>(SPARKLINE_BUCKETS).fill(0);
   for (const ts of timestamps) {
     const ratio = (ts - minMs) / span;
@@ -445,7 +455,7 @@ function buildDailyBucketSparkline(
     buckets[idx] += 1;
   }
   const activeBuckets = buckets.filter((count) => count > 0).length;
-  return activeBuckets >= 2 ? buckets : undefined;
+  return activeBuckets >= 2 ? buckets : emptyBuckets;
 }
 
 function formatSyncTimestamp(isoValue: string | null | undefined): string {
@@ -541,8 +551,8 @@ function buildPlatformRows(
       collectionModeLabel: nativeMeta.isManual ? "手工维护" : "自动更新",
       count: fallbackCount,
       measuredCount: row.measuredCount,
-      median: row.median,
-      sampleViewsMedian: row.sampleViewsMedian,
+      median: roundOrNull(row.median),
+      sampleViewsMedian: roundOrNull(row.sampleViewsMedian),
       risingTrendCount: fallbackRising,
       p0p1Count: fallbackP0P1,
       manualCount: fallbackManual,
@@ -568,6 +578,7 @@ export function buildOverviewHeatmapView(input: {
   const cellValues = new Map<string, { sum: number; count: number }>();
 
   for (const item of items) {
+    if (!isActiveTopicItem(item)) continue;
     const marketCode = normalizeMarketCode(resolveCountry(item));
     if (!marketCode) continue;
     const subCategories = resolveItemSubCategories(item);
@@ -723,9 +734,21 @@ export function buildOverviewViewModel(input: {
   const matrixRows = Array.isArray(analytics?.product_line_country_matrix?.rows)
     ? analytics?.product_line_country_matrix?.rows ?? []
     : [];
-  const completeItems = isCompleteItemList(itemsList) ? itemsList.items : null;
   const loadedItems = itemsList?.items;
-  const itemsTotalCount = asFiniteNumber(itemsList?.total);
+  const activeLoadedItems = loadedItems
+    ? loadedItems.filter(isActiveTopicItem)
+    : undefined;
+  const completeItems = isCompleteItemList(itemsList)
+    ? itemsList.items.filter(isActiveTopicItem)
+    : null;
+  const topicCounts =
+    analytics?.topic_counts ??
+    itemsList?.topic_counts ??
+    overview?.metrics?.topic_counts ??
+    null;
+  const itemsTotalCount =
+    asFiniteNumber(topicCounts?.active_total) ??
+    asFiniteNumber(itemsList?.total);
   const itemsLoadedCount = loadedItems?.length ?? 0;
   const isItemsTruncated =
     itemsTotalCount !== null && itemsTotalCount > itemsLoadedCount;
@@ -770,8 +793,7 @@ export function buildOverviewViewModel(input: {
         totalCells = lineCells.length;
         gapCells = lineCells.filter((cell) => {
           const retainedCount = asFiniteNumber(cell.retained_count) ?? 0;
-          const pendingCount = asFiniteNumber(cell.pending_count) ?? 0;
-          return cell.status === "gap" || retainedCount + pendingCount === 0;
+          return cell.status === "gap" || retainedCount === 0;
         }).length;
         thinCells = lineCells.filter((cell) => cell.status === "thin").length;
       }
@@ -794,6 +816,8 @@ export function buildOverviewViewModel(input: {
   });
 
   const retained =
+    asFiniteNumber(topicCounts?.retained_count) ??
+    asFiniteNumber(overview?.metrics?.retained_count) ??
     asFiniteNumber(progress?.retained_count) ??
     (progressLines.length > 0
       ? sumNullable(progressLines.map((line) => asFiniteNumber(line.retained_count)))
@@ -804,6 +828,8 @@ export function buildOverviewViewModel(input: {
       : null);
 
   const monitored =
+    asFiniteNumber(topicCounts?.monitored_count) ??
+    asFiniteNumber(overview?.metrics?.monitored_count) ??
     asFiniteNumber(progress?.monitored_count) ??
     (progressLines.length > 0
       ? sumNullable(progressLines.map((line) => asFiniteNumber(line.monitored_count)))
@@ -814,16 +840,21 @@ export function buildOverviewViewModel(input: {
       : null);
 
   const pending =
+    asFiniteNumber(topicCounts?.pending_candidate_count) ??
+    asFiniteNumber(overview?.metrics?.pending_candidate_count) ??
     asFiniteNumber(progress?.pending_count) ??
     (progressLines.length > 0
       ? sumNullable(progressLines.map((line) => asFiniteNumber(line.pending_count)))
       : null) ??
     sumNullable(lines.map((line) => line.pending)) ??
     (completeItems
-      ? completeItems.filter((item) => item.status === "candidate").length
+      ? completeItems.filter((item) => item.status !== "monitored").length
       : null);
 
   const total =
+    asFiniteNumber(topicCounts?.active_total) ??
+    asFiniteNumber(overview?.metrics?.active_total) ??
+    (retained !== null && pending !== null ? retained + pending : null) ??
     asFiniteNumber(progress?.total_count) ??
     (progressLines.length > 0
       ? sumNullable(progressLines.map((line) => asFiniteNumber(line.total_count)))
@@ -831,22 +862,23 @@ export function buildOverviewViewModel(input: {
     asFiniteNumber(overview?.metrics?.topic_radar_total_count) ??
     (completeItems ? completeItems.length : asFiniteNumber(analytics?.total));
 
-  const liveFromMetrics = asFiniteNumber(overview?.metrics?.topic_radar_live_count);
   const live =
-    liveFromMetrics ??
+    asFiniteNumber(topicCounts?.live_with_volume_count) ??
+    asFiniteNumber(overview?.metrics?.live_with_volume_count) ??
+    asFiniteNumber(overview?.metrics?.topic_radar_live_count) ??
     (completeItems ? completeItems.filter(isLiveVerifiedItem).length : null);
 
-  const manualCount = loadedItems
-    ? loadedItems.filter(isManualItem).length
+  const manualCount = activeLoadedItems
+    ? activeLoadedItems.filter(isManualItem).length
     : null;
 
-  const samplePostCount = loadedItems
-    ? loadedItems.reduce((sum, item) => sum + (item.sample_posts?.length ?? 0), 0)
+  const samplePostCount = activeLoadedItems
+    ? activeLoadedItems.reduce((sum, item) => sum + (item.sample_posts?.length ?? 0), 0)
     : null;
 
-  const liveLineCoverage = loadedItems
+  const liveLineCoverage = activeLoadedItems
     ? new Set(
-        loadedItems
+        activeLoadedItems
           .filter(isLiveVerifiedItem)
           .map(resolveItemLineBase)
           .filter((base) => base.length > 0),
@@ -857,17 +889,17 @@ export function buildOverviewViewModel(input: {
     (line) => (line.retained ?? 0) > 0,
   ).length;
 
-  const p0Count = loadedItems
-    ? loadedItems.filter((item) => item.usage_priority === "P0必须使用").length
+  const p0Count = activeLoadedItems
+    ? activeLoadedItems.filter((item) => item.usage_priority === "P0必须使用").length
     : null;
-  const p1Count = loadedItems
-    ? loadedItems.filter((item) => item.usage_priority === "P1重点推荐").length
+  const p1Count = activeLoadedItems
+    ? activeLoadedItems.filter((item) => item.usage_priority === "P1重点推荐").length
     : null;
-  const fresh24hCount = loadedItems
-    ? loadedItems.filter((item) => resolveFreshnessStatus(item) === "fresh").length
+  const fresh24hCount = activeLoadedItems
+    ? activeLoadedItems.filter((item) => resolveFreshnessStatus(item) === "fresh").length
     : null;
-  const fbManualCount = loadedItems
-    ? loadedItems.filter(
+  const fbManualCount = activeLoadedItems
+    ? activeLoadedItems.filter(
         (item) => normalizePlatformValue(item.platform) === "facebook",
       ).length
     : null;
@@ -882,11 +914,7 @@ export function buildOverviewViewModel(input: {
       lineDenominator > 0
         ? Number(((lineValue / lineDenominator) * 100).toFixed(1))
         : 0;
-    const gapText =
-      line.gapCells !== null && line.gapCells > 0
-        ? ` · 缺口 ${line.gapCells} 格`
-        : "";
-    const metaText = `保留 ${formatOverviewCount(line.retained)} · 监测 ${formatOverviewCount(line.monitored)} · 待筛 ${formatOverviewCount(line.pending)}${gapText}`;
+    const metaText = `保留 ${formatOverviewCount(line.retained)} · 监测 ${formatOverviewCount(line.monitored)} · 待筛 ${formatOverviewCount(line.pending)}`;
     const hasPending = (line.pending ?? 0) > 0;
     const params = new URLSearchParams();
     if (hasPending) params.set("view", "candidates");
@@ -907,46 +935,86 @@ export function buildOverviewViewModel(input: {
     };
   });
 
-  const risingTop: OverviewRisingItem[] = (loadedItems ?? [])
-    .filter(
-      (item) =>
-        item.status !== "archived" &&
-        RISING_TRENDS.has((item.heat_trend ?? "").trim()) &&
-        !hasNegativeDelta(item),
+  const platformCodeMap: Readonly<Record<string, string>> = {
+    instagram: "IG",
+    tiktok: "TT",
+    youtube: "YT",
+    facebook: "FB",
+  };
+  const positiveRisingCandidates = (activeLoadedItems ?? []).filter(
+    (item) => effectiveTopicDelta(item) > 0,
+  );
+  const risingByKey = new Map<
+    string,
+    {
+      winner: TopicRadarItem;
+      winnerDelta: number;
+      platforms: Set<string>;
+    }
+  >();
+  for (const item of positiveRisingCandidates) {
+    const rawKey = (
+      item.normalized_key ||
+      formatHashtag(item.hashtag_display ?? item.keyword).replace(/^#+/, "")
     )
-    .slice()
+      .trim()
+      .toLowerCase();
+    if (!rawKey) continue;
+    const platform = normalizePlatformValue(item.platform);
+    const platformCode = platformCodeMap[platform] ?? platform.toUpperCase();
+    const delta = effectiveTopicDelta(item);
+    const existing = risingByKey.get(rawKey);
+    if (!existing) {
+      risingByKey.set(rawKey, {
+        winner: item,
+        winnerDelta: delta,
+        platforms: new Set(platformCode ? [platformCode] : []),
+      });
+      continue;
+    }
+    if (platformCode) existing.platforms.add(platformCode);
+    const winnerLiveDiff =
+      (isLiveVerifiedItem(item) ? 0 : 1) -
+      (isLiveVerifiedItem(existing.winner) ? 0 : 1);
+    const shouldReplace =
+      winnerLiveDiff < 0 ||
+      (winnerLiveDiff === 0 &&
+        (delta > existing.winnerDelta ||
+          (delta === existing.winnerDelta &&
+            (asFiniteNumber(item.primary_volume) ?? -1) >
+              (asFiniteNumber(existing.winner.primary_volume) ?? -1))));
+    if (shouldReplace) {
+      existing.winner = item;
+      existing.winnerDelta = delta;
+    }
+  }
+
+  const risingTop: OverviewRisingItem[] = [...risingByKey.values()]
     .sort((left, right) => {
       const liveDiff =
-        (isLiveVerifiedItem(left) ? 0 : 1) - (isLiveVerifiedItem(right) ? 0 : 1);
+        (isLiveVerifiedItem(left.winner) ? 0 : 1) -
+        (isLiveVerifiedItem(right.winner) ? 0 : 1);
       if (liveDiff !== 0) return liveDiff;
-      const trendDiff =
-        ((left.heat_trend ?? "").trim() === "快速上升" ? 0 : 1) -
-        ((right.heat_trend ?? "").trim() === "快速上升" ? 0 : 1);
-      if (trendDiff !== 0) return trendDiff;
-      const leftDelta = asFiniteNumber(left.heat_delta);
-      const rightDelta = asFiniteNumber(right.heat_delta);
-      const positiveDeltaDiff =
-        (leftDelta !== null && leftDelta > 0 ? 0 : 1) -
-        (rightDelta !== null && rightDelta > 0 ? 0 : 1);
-      if (positiveDeltaDiff !== 0) return positiveDeltaDiff;
+      const deltaDiff = right.winnerDelta - left.winnerDelta;
+      if (deltaDiff !== 0) return deltaDiff;
       const heatDiff =
-        (asFiniteNumber(right.heat_score) ?? -1) -
-        (asFiniteNumber(left.heat_score) ?? -1);
+        (asFiniteNumber(right.winner.heat_score) ?? -1) -
+        (asFiniteNumber(left.winner.heat_score) ?? -1);
       if (heatDiff !== 0) return heatDiff;
       return (
-        (asFiniteNumber(right.primary_volume) ?? -1) -
-        (asFiniteNumber(left.primary_volume) ?? -1)
+        (asFiniteNumber(right.winner.primary_volume) ?? -1) -
+        (asFiniteNumber(left.winner.primary_volume) ?? -1)
       );
     })
     .slice(0, TOP_RISING_LIMIT)
-    .map((entry) => {
+    .map(({ winner: entry, winnerDelta, platforms }) => {
       const platform = normalizePlatformValue(entry.platform);
-      const platformCodeMap: Readonly<Record<string, string>> = {
-        instagram: "IG",
-        tiktok: "TT",
-        youtube: "YT",
-        facebook: "FB",
-      };
+      const platformCode = platformCodeMap[platform] ?? platform.toUpperCase();
+      const normalizedTrend =
+        (entry.heat_trend ?? "").trim() === "快速上升" ||
+        (entry.heat_trend ?? "").trim() === "稳定上升"
+          ? (entry.heat_trend ?? "").trim()
+          : "快速上升";
       return {
         id: entry.id,
         hashtag: sanitizeDisplayText(
@@ -957,18 +1025,20 @@ export function buildOverviewViewModel(input: {
           : null,
         countryCode: resolveCountry(entry),
         platform,
-        platformCode: platformCodeMap[platform] ?? platform.toUpperCase(),
+        platformCode,
+        platformCount: platforms.size,
+        platforms: [...platforms],
         trendText: sanitizeDisplayText(
-          formatHeatTrendText(entry.heat_trend, entry.heat_delta),
+          formatHeatTrendText(normalizedTrend, winnerDelta),
         ),
-        trendRaw: (entry.heat_trend ?? "").trim(),
+        trendRaw: normalizedTrend,
         heatScore: asFiniteNumber(entry.heat_score),
         primaryVolumeText: formatPrimaryVolumeDisplay(entry),
         briefHref: `/briefs?item_id=${encodeURIComponent(entry.id)}`,
       };
     });
 
-  const latestCollectionMs = (loadedItems ?? []).reduce<number | null>(
+  const latestCollectionMs = (activeLoadedItems ?? []).reduce<number | null>(
     (latest, item) => {
       const raw = item.last_collected_at;
       if (!raw) return latest;
@@ -1006,22 +1076,22 @@ export function buildOverviewViewModel(input: {
     scopeLabel: `欧洲 ${marketCount} 市场 · 5 品线 · ${subCount} 细分品类`,
     syncSummary: formatSyncTimestamp(syncTimestampSource),
     activitySparkline: buildDailyBucketSparkline(
-      loadedItems,
+      activeLoadedItems,
       (item) => item.updated_at || item.created_at,
     ),
     liveSparkline: buildDailyBucketSparkline(
-      loadedItems,
+      activeLoadedItems,
       (item) => item.last_collected_at,
       isLiveVerifiedItem,
     ),
     monitoredSparkline: buildDailyBucketSparkline(
-      loadedItems,
+      activeLoadedItems,
       (item) => item.last_collected_at || item.updated_at,
       isMonitoredAutoItem,
     ),
     lines,
     donutSegments,
-    platformRows: buildPlatformRows(analytics, meta, loadedItems),
+    platformRows: buildPlatformRows(analytics, meta, activeLoadedItems),
     risingTop,
   };
 }

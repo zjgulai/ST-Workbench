@@ -9,10 +9,8 @@ import {
   Copy,
   FileText,
   Flame,
-  MessageSquareText,
   RefreshCw,
   Search,
-  Video,
 } from "lucide-react";
 import {
   fetchViralMechanismDetail,
@@ -41,7 +39,6 @@ import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
 import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { Icon } from "@/components/ui/icon";
-import { HeroKpiCard } from "@/components/powertools";
 import {
   buildViralOutlineText,
   resolveActTimecode,
@@ -189,8 +186,8 @@ export function ViralsWorkbench() {
 
   const mechanisms = useMemo(() => summary?.mechanisms ?? [], [summary]);
   const mechanismStats = useMemo(
-    () => summarizeViralMechanisms(mechanisms),
-    [mechanisms],
+    () => summarizeViralMechanisms(mechanisms, summary),
+    [mechanisms, summary],
   );
   const filteredMechanisms = useMemo(
     () =>
@@ -212,6 +209,7 @@ export function ViralsWorkbench() {
   }, [mechanisms]);
 
   const activeClusterId = selectedClusterId ?? defaultClusterId;
+  const effectiveClusterId = selectedClusterId ?? defaultClusterId ?? "F1";
 
   useEffect(() => {
     setOutlineCopyState("idle");
@@ -256,15 +254,22 @@ export function ViralsWorkbench() {
   }, [activeClusterId, filteredMechanisms, sampleNoteOpen]);
 
   const detailQuery = useQuery({
-    queryKey: ["trend-workbench", "virals", "mechanism", activeClusterId],
-    queryFn: () => fetchViralMechanismDetail(activeClusterId as string),
-    enabled:
-      summaryQuery.isSuccess &&
-      !summaryUnconfigured &&
-      Boolean(activeClusterId),
+    queryKey: ["trend-workbench", "virals", "mechanism", effectiveClusterId],
+    queryFn: () => fetchViralMechanismDetail(effectiveClusterId),
+    enabled: !summaryUnconfigured && Boolean(effectiveClusterId),
   });
 
-  const detail = detailQuery.data;
+  const summaryDefaultDetail = summary?.default_mechanism_detail ?? null;
+  const matchingSummaryDefaultDetail = useMemo(() => {
+    if (!summaryDefaultDetail?.cluster) return null;
+    const defaultId = getViralClusterId(summaryDefaultDetail.cluster);
+    if (!defaultId) return null;
+    return defaultId.toUpperCase() === effectiveClusterId.toUpperCase()
+      ? summaryDefaultDetail
+      : null;
+  }, [summaryDefaultDetail, effectiveClusterId]);
+
+  const detail = detailQuery.data ?? matchingSummaryDefaultDetail;
   const selectedSummaryCluster = useMemo(
     () =>
       mechanisms.find(
@@ -274,7 +279,8 @@ export function ViralsWorkbench() {
   );
   const cluster: ViralMechanismCluster | null =
     detail?.cluster ?? selectedSummaryCluster;
-  const clusterId = getViralClusterId(cluster) || activeClusterId || "";
+  const clusterId =
+    getViralClusterId(cluster) || activeClusterId || effectiveClusterId;
 
   const sample = summary?.sample_overview;
   const season = summary?.seasonality_warning;
@@ -300,11 +306,7 @@ export function ViralsWorkbench() {
 
   function handleRefresh(): void {
     void summaryQuery.refetch();
-    if (
-      summaryQuery.isSuccess &&
-      !summaryUnconfigured &&
-      activeClusterId
-    ) {
+    if (!summaryUnconfigured && effectiveClusterId) {
       void detailQuery.refetch();
     }
   }
@@ -339,7 +341,7 @@ export function ViralsWorkbench() {
   const clusterRecDotVar = resolveRecommendationDotVar(clusterRecLabel);
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-3">
       <PageHeader
         title="热门视频拍法参考"
         subtitle={`基于 ${nVideosText} 条高互动母婴视频归纳可复用的前 3 秒开场套路（已单独标记节日热点视频）`}
@@ -413,62 +415,93 @@ export function ViralsWorkbench() {
 
       {summary && !summaryUnconfigured && mechanisms.length > 0 ? (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <HeroKpiCard
-              label="归纳实用开场拍法"
-              value={formatCount(mechanisms.length)}
-              unit="种"
-              icon={Flame}
-              breakdown={[
-                {
-                  label: "优先尝试",
-                  value: `${formatCount(mechanismStats.priorityCount)} 种`,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-                {
-                  label: "常青参考",
-                  value: `${formatCount(mechanismStats.evergreenCount)} 种`,
-                  dotColorVar: "var(--dot-brand)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="参考高互动母婴视频"
-              value={nVideosText}
-              unit="条"
-              icon={Video}
-              breakdown={[
-                {
-                  label: "常青日常样本",
-                  value: `${nonHalloweenVideosText} 条`,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-                {
-                  label: "节日标记样本",
-                  value: `${halloweenVideosText} 条`,
-                  dotColorVar: "var(--dot-warning)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="配套真实评论样本"
-              value={formatCount(sample?.comments_total ?? 47073)}
-              unit="条"
-              subtitle="评论区高频提问与真实共鸣样本"
-              icon={MessageSquareText}
-            />
-          </div>
+          <section
+            data-testid="virals-summary-strip"
+            aria-label="热门拍法统计摘要"
+            className="flex min-h-[36px] flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-1 text-[12px] leading-[18px]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(mechanisms.length)}
+                </strong>
+                <span>类拍法</span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {nVideosText}
+                </strong>
+                <span>条独立高互动视频</span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-healthy)" }}
+                />
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(mechanismStats.priorityCount)}
+                </strong>
+                <span>类优先</span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                /
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-brand)" }}
+                />
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(mechanismStats.evergreenCount)}
+                </strong>
+                <span>类日常</span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                /
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-warning)" }}
+                />
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(mechanismStats.seasonalCount)}
+                </strong>
+                <span>类节日标记</span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="whitespace-nowrap tabular-nums text-[var(--text-muted)]">
+                常青 {nonHalloweenVideosText} · 节日 {halloweenVideosText}
+              </span>
+            </div>
+            {summary.multi_label_note ? (
+              <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                {summary.multi_label_note}
+              </p>
+            ) : null}
+          </section>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,42fr)_minmax(0,58fr)]">
             <section
               aria-label="拍法类型列表"
-              className="flex min-w-0 flex-col overflow-hidden rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)]"
+              className="flex min-w-0 flex-col overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)]"
             >
-              <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] px-4 py-3.5">
-                <div className="flex items-center gap-2 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-search-pill)] px-3.5 py-1.5">
+              <div className="flex flex-col gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5">
+                <div className="flex items-center gap-2 rounded-[9999px] bg-[var(--bg-search-pill)] px-3 py-1.5">
                   <Icon
                     icon={Search}
-                    size={15}
+                    size={14}
                     className="shrink-0 text-[var(--text-muted)]"
                   />
                   <input
@@ -477,7 +510,7 @@ export function ViralsWorkbench() {
                     value={keyword}
                     onChange={(event) => setKeyword(event.target.value)}
                     placeholder="搜索拍法关键词"
-                    className="w-full min-w-0 bg-transparent text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-[13px] leading-[18px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
                 </div>
 
@@ -490,10 +523,10 @@ export function ViralsWorkbench() {
                       setOnlySeasonalSkewed(false);
                     }}
                     className={cn(
-                      "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      "inline-flex min-h-[28px] items-center rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                       !onlyHighLowSat && !onlySeasonalSkewed
-                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                     )}
                   >
                     全部
@@ -503,10 +536,10 @@ export function ViralsWorkbench() {
                     aria-pressed={onlyHighLowSat}
                     onClick={() => setOnlyHighLowSat((previous) => !previous)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      "inline-flex min-h-[28px] items-center gap-1.5 rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                       onlyHighLowSat
-                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                     )}
                   >
                     <span
@@ -523,10 +556,10 @@ export function ViralsWorkbench() {
                       setOnlySeasonalSkewed((previous) => !previous)
                     }
                     className={cn(
-                      "inline-flex items-center gap-1.5 rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                      "inline-flex min-h-[28px] items-center gap-1.5 rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                       onlySeasonalSkewed
-                        ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                        ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                     )}
                   >
                     <span
@@ -540,7 +573,7 @@ export function ViralsWorkbench() {
                     type="button"
                     onClick={resetFilters}
                     disabled={!hasFilter}
-                    className="ml-auto inline-flex items-center rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                    className="ml-auto inline-flex min-h-[28px] items-center rounded-[9999px] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-card)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                   >
                     清空筛选
                   </button>
@@ -557,9 +590,10 @@ export function ViralsWorkbench() {
               </div>
 
               {filteredMechanisms.length === 0 ? (
-                <div className="p-4">
+                <div className="p-3.5">
                   <D10StateBoundary
                     state="empty"
+                    className="border-0 bg-[var(--bg-subtle)]"
                     title="当前筛选下暂无匹配拍法"
                     description="可取消筛选条件或清空关键词后重新浏览。"
                     actionLabel="清空筛选"
@@ -650,7 +684,7 @@ export function ViralsWorkbench() {
 
             <section
               aria-label="拍法拆解详情"
-              className="flex min-w-0 flex-col gap-5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-5"
+              className="flex min-w-0 flex-col gap-4 rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-4"
             >
               {cluster ? (
                 <header className="flex flex-wrap items-start justify-between gap-3">
@@ -684,7 +718,7 @@ export function ViralsWorkbench() {
                       type="button"
                       aria-label="复制拍法提纲"
                       onClick={handleCopyOutline}
-                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                      className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[9999px] bg-[var(--bg-subtle)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-card)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                     >
                       <Icon
                         icon={outlineCopyState === "copied" ? Check : Copy}
@@ -703,7 +737,7 @@ export function ViralsWorkbench() {
                       type="button"
                       variant="primary"
                       size="sm"
-                      className="rounded-[9999px] px-3.5 py-1"
+                      className="rounded-[9999px] border-0 px-3.5 py-1"
                       onClick={() => {
                         if (!clusterId) return;
                         router.push(
@@ -718,17 +752,19 @@ export function ViralsWorkbench() {
                 </header>
               ) : null}
 
-              {detailQuery.isLoading ? (
+              {!detail && detailQuery.isLoading ? (
                 <D10StateBoundary
                   state="loading"
+                  className="border-0 bg-[var(--bg-subtle)]"
                   title="正在加载拍法拆解"
                   description="正在读取三段式拍法、评论互动案例与参考视频样本，请稍候。"
                 />
               ) : null}
 
-              {detailQuery.isError ? (
+              {!detail && detailQuery.isError ? (
                 <D10StateBoundary
                   state={mapApiErrorToD10State(detailQuery.error)}
+                  className="border-0"
                   title="拍法拆解读取失败"
                   description="拍法拆解读取失败，这不代表没有数据；请重试或切换其他拍法类型。"
                   onRetry={() => void detailQuery.refetch()}
@@ -738,6 +774,7 @@ export function ViralsWorkbench() {
               {detail && detail.cluster === null ? (
                 <D10StateBoundary
                   state="unconfigured"
+                  className="border-0 bg-[var(--bg-subtle)]"
                   title="当前拍法拆解暂未接入"
                   description="暂未找到该拍法的详细步骤与案例，可切换其他拍法类型查看。"
                 />

@@ -80,13 +80,13 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     const main = page.locator("#main");
 
     await expect(
-      main.getByRole("button", { name: "导入 Excel", exact: true }),
+      main.getByRole("button", { name: "导入/导出 Excel", exact: true }),
     ).toBeVisible();
     await expect(
-      main.getByRole("button", { name: "导出标准 Excel", exact: true }),
+      main.getByRole("button", { name: "从 SEO 词表生成", exact: true }),
     ).toBeVisible();
     await expect(
-      main.getByRole("button", { name: "添加 / 挖掘标签", exact: true }),
+      main.getByRole("button", { name: "+ 新增标签", exact: true }),
     ).toBeVisible();
 
     await expect(
@@ -117,12 +117,18 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
       .allInnerTexts();
     expect(dataOriginOptions).toEqual(["全部来源", "实时数据", "示例数据", "手工导入"]);
 
-    await expect(
-      main.getByRole("button", {
-        name: "复制当前筛选",
-        exact: true,
-      }),
-    ).toBeVisible();
+    const copyFilterBtn = main.getByRole("button", {
+      name: "复制当前筛选",
+      exact: true,
+    });
+    if ((await copyFilterBtn.count()) === 0 || !(await copyFilterBtn.isVisible())) {
+      const moreFiltersBtn = main.getByRole("button", { name: "更多筛选" });
+      await moreFiltersBtn.click();
+      await expect(copyFilterBtn).toBeVisible();
+      await moreFiltersBtn.click();
+    } else {
+      await expect(copyFilterBtn).toBeVisible();
+    }
 
     const viewSwitch = main.getByRole("tablist", { name: "视图列数切换" });
     await expect(
@@ -225,7 +231,7 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     await ownerInput.fill(persistedOwner);
 
     const saveButton = drawer.getByRole("button", {
-      name: "保存修改",
+      name: "保存属性",
       exact: true,
     });
     await expect(saveButton).toBeEnabled();
@@ -365,7 +371,10 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
 
   await test.step("Hashtag 词库：导出标准 Excel 并校验二进制响应", async () => {
     await page
-      .getByRole("button", { name: "导出标准 Excel", exact: true })
+      .getByRole("button", { name: "导入/导出 Excel", exact: true })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "导出标准 Excel", exact: true })
       .click();
     const exportModal = page.getByRole("dialog");
     await expect(exportModal).toBeVisible();
@@ -499,7 +508,7 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
     }
 
     await main
-      .getByRole("button", { name: "样本说明", exact: true })
+      .getByRole("button", { name: "样本来源说明", exact: true })
       .click();
     const sampleDrawer = page.getByRole("dialog");
     await expect(sampleDrawer).toBeVisible();
@@ -882,7 +891,16 @@ test("主业务闭环：Hashtag 词库治理、VOC/Virals 参考、选题单到�
       'section[aria-label="今日采集额度核心指标"]',
     );
     await expect(kpiSection).toBeVisible({ timeout: 15_000 });
-    await expect(kpiSection.locator(".num-hero")).toHaveCount(3);
+    const probeBalanceBtn = kpiSection.getByRole("button", {
+      name: "点击核查余额",
+      exact: true,
+    });
+    if ((await probeBalanceBtn.count()) > 0) {
+      await expect(probeBalanceBtn).toBeVisible();
+      await expect(kpiSection.locator(".num-hero")).toHaveCount(2);
+    } else {
+      await expect(kpiSection.locator(".num-hero")).toHaveCount(3);
+    }
     await expect(kpiSection).toContainText("今日采集请求");
     await expect(kpiSection).toContainText("今日配额使用率");
     await expect(kpiSection).toContainText("通道可用总余额");

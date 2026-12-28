@@ -194,6 +194,28 @@ const COUNTRY_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
   Global: "英语",
 };
 
+const COUNTRY_DOT_CODE_LABELS: Readonly<Record<string, string>> = {
+  UK: "英国 · UK",
+  FR: "法国 · FR",
+  DE: "德国 · DE",
+  IT: "意大利 · IT",
+  ES: "西班牙 · ES",
+  PL: "波兰 · PL",
+  Global: "全球 · Global",
+};
+
+function formatCountryWithDotCode(code: string | null | undefined): string {
+  const trimmed = (code ?? "").trim();
+  if (!trimmed) return COUNTRY_DOT_CODE_LABELS.Global;
+  const upper = trimmed.toUpperCase();
+  if (upper === "GLOBAL") return COUNTRY_DOT_CODE_LABELS.Global;
+  const mapped = COUNTRY_DOT_CODE_LABELS[upper];
+  if (mapped) return mapped;
+  const display = countryDisplay(trimmed);
+  const match = display.match(/^([^(（]+?)\s*[(（]([^)）]+)[)）]$/);
+  return match ? `${match[1].trim()} · ${match[2].trim()}` : display;
+}
+
 const BLOCK_COLOR_VARS: Readonly<Record<0 | 1 | 2 | 3 | 4, string>> = {
   0: "var(--heat-0)",
   1: "var(--heat-1)",
@@ -685,8 +707,11 @@ export default function ProfilesPage() {
     parseTermList(createSellingPoints).length +
     parseTermList(createAttributes).length;
 
+  const primaryRootGroups = rootGroups.slice(0, 4);
+  const sellingPointsGroup = rootGroups[4] ?? null;
+
   return (
-    <div className="flex min-w-0 flex-col gap-[var(--density-gap)]">
+    <div className="flex min-w-0 flex-col gap-3.5">
       <PageHeader
         title="品线词根档案"
         subtitle="按 5 大品线与 15 细分品类维护母语词根，支持检索三平台热门标签与 Exa 母语社区拓词"
@@ -860,7 +885,7 @@ export default function ProfilesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex min-w-[200px] items-center rounded-[9999px] bg-[var(--bg-search-pill)] px-3">
+          <div className="relative flex min-w-[250px] items-center rounded-[9999px] bg-[var(--bg-search-pill)] px-3 sm:w-[280px]">
             <Icon
               icon={Search}
               size={14}
@@ -870,7 +895,7 @@ export default function ProfilesPage() {
               type="search"
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="搜索档案名称或母语词根"
+              placeholder="搜索档案名称或母语词根..."
               aria-label="搜索产品档案"
               className="h-[34px] w-full bg-transparent px-2 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
@@ -1003,7 +1028,8 @@ export default function ProfilesPage() {
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] leading-[16px] text-[var(--text-muted)]">
                       <span className="truncate">
-                        {countryDisplay(country)} · {line ? line.base : "未归类"}
+                        {formatCountryWithDotCode(country)} ·{" "}
+                        {line ? line.base : "未归类"}
                         {sub ? ` / ${sub}` : ""}
                       </span>
                       <span
@@ -1052,8 +1078,8 @@ export default function ProfilesPage() {
                       </h2>
                     </div>
                     <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-                      {countryDisplay(profileCountry(activeProfile))}（
-                      {activeProfile.target_locale}） ·{" "}
+                      {formatCountryWithDotCode(profileCountry(activeProfile))}{" "}
+                      ·{" "}
                       {activeProfileLine ? activeProfileLine.value : "品线未归类"}
                       {activeProfileSubCategory
                         ? ` · ${activeProfileSubCategory}`
@@ -1103,8 +1129,8 @@ export default function ProfilesPage() {
                     </span>
                   </div>
 
-                  <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-                    {rootGroups.map((group) => (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {primaryRootGroups.map((group) => (
                       <div
                         key={group.label}
                         className="flex min-w-0 flex-col gap-2 rounded-[10px] bg-[var(--bg-subtle)] p-3"
@@ -1136,6 +1162,71 @@ export default function ProfilesPage() {
                       </div>
                     ))}
                   </div>
+
+                  {sellingPointsGroup ? (
+                    <div className="flex min-w-0 flex-col gap-2 rounded-[10px] bg-[var(--bg-subtle)] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                          <span className="text-[12px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                            功能卖点词根
+                          </span>
+                          <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            核心卖点与差异化优势
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            {sellingPointsGroup.terms.length}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={
+                              !exaEnabled ||
+                              !selectedProfileId ||
+                              exaPreviewMutation.isPending
+                            }
+                            onClick={() => exaPreviewMutation.mutate()}
+                            className="min-h-[28px] px-2.5 py-0.5 text-[12px] disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                          >
+                            <Icon
+                              icon={
+                                exaPreviewMutation.isPending
+                                  ? RefreshCw
+                                  : Compass
+                              }
+                              size={13}
+                              className={
+                                exaPreviewMutation.isPending
+                                  ? "animate-spin"
+                                  : undefined
+                              }
+                            />
+                            {exaPreviewMutation.isPending
+                              ? "正在拓词"
+                              : "Exa 社区拓词"}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {sellingPointsGroup.terms.length > 0 ? (
+                          sellingPointsGroup.terms.map((term) => (
+                            <span
+                              key={term}
+                              className="inline-flex max-w-full items-center break-words rounded-[9999px] bg-[var(--bg-canvas)] px-2.5 py-0.5 text-[12px] leading-[18px] text-[var(--text-secondary)]"
+                            >
+                              {sanitizeDisplayText(term)}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                            待补充
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
 
                 <ProfileExaPanel

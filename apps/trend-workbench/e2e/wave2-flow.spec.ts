@@ -148,10 +148,7 @@ test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page
 
   const main = page.locator("#main");
   await main
-    .getByRole("button", { name: "添加 / 挖掘标签", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "从 SEO 词表生成标签", exact: true })
+    .getByRole("button", { name: "从 SEO 词表生成", exact: true })
     .click();
 
   const dialog = page.getByRole("dialog");
@@ -291,7 +288,7 @@ test("SEO 粘贴示例转待筛候选池：defer 零外部调用", async ({ page
   await expect(importedRow).toContainText("SEO 词表转化");
 });
 
-test("MC 分拣：候选池选中后点击保留+监测并显示成功提示", async ({
+test("MC 分拣：候选池选中后点击保留监测并显示成功提示", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -351,7 +348,7 @@ test("MC 分拣：候选池选中后点击保留+监测并显示成功提示", a
   await expect(checkbox).toBeChecked();
 
   const retainButton = poolPanel.getByRole("button", {
-    name: "保留+监测",
+    name: "保留监测",
     exact: true,
   });
   await expect(retainButton).toBeEnabled();
@@ -414,6 +411,26 @@ test("全景仪表盘：7×5 矩阵、gap 胶囊、品线进度条与四平台�
   await expect(pool).toBeVisible({ timeout: 15_000 });
   const totalSummary = candidatesMain.getByText(/候选池共 \d+ 条/).first();
   await expect(totalSummary).toBeVisible();
+
+  const searchInput = candidatesMain.getByLabel("搜索候选词", { exact: true });
+  await expect(searchInput).toBeVisible({ timeout: 15_000 });
+  const searchResponsePromise = page.waitForResponse(
+    (resp) => {
+      try {
+        const u = new URL(resp.url());
+        return (
+          u.pathname === "/api/topic-radar/items" &&
+          u.searchParams.get("q") === "KinderwagenTipps"
+        );
+      } catch {
+        return false;
+      }
+    },
+    { timeout: 15_000 },
+  );
+  await searchInput.fill("KinderwagenTipps");
+  await searchResponsePromise;
+  await waitForNoLoadingBoundary(page);
 
   const strollerRow = pool
     .locator("tbody tr")

@@ -30,7 +30,9 @@ export type SegmentedTabItem = Readonly<{
   id: string;
   label: string;
   href?: string;
-  badge?: string | number;
+  badge?: string | number | null;
+  badgeLoading?: boolean;
+  loading?: boolean;
   disabled?: boolean;
   ariaLabel?: string;
 }>;
@@ -40,6 +42,7 @@ export type SpringSegmentedTabsProps = Readonly<{
   value: string;
   onValueChange?: (id: string) => void;
   size?: "sm" | "md";
+  loading?: boolean;
   ariaLabel: string;
   className?: string;
 }>;
@@ -59,6 +62,7 @@ export function SpringSegmentedTabs({
   value,
   onValueChange,
   size = "md",
+  loading = false,
   ariaLabel,
   className,
 }: SpringSegmentedTabsProps) {
@@ -251,19 +255,29 @@ export function SpringSegmentedTabs({
             ? "font-semibold text-[var(--text-primary)]"
             : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]";
 
-        const badgeNode =
-          item.badge !== undefined ? (
-            <span
-              className={cn(
-                "tabular-nums text-[11px] leading-[16px]",
-                active
-                  ? "text-[var(--brand-primary)]"
-                  : "text-[var(--text-muted)]",
-              )}
-            >
-              {item.badge}
-            </span>
-          ) : null;
+        const showBadgeSkeleton =
+          item.badgeLoading ||
+          item.loading ||
+          item.badge === null ||
+          (loading && item.badge !== undefined);
+
+        const badgeNode = showBadgeSkeleton ? (
+          <span
+            aria-hidden="true"
+            className="skeleton-metric h-[14px] w-6"
+          />
+        ) : item.badge !== undefined ? (
+          <span
+            className={cn(
+              "tabular-nums text-[11px] leading-[16px]",
+              active
+                ? "text-[var(--brand-primary)]"
+                : "text-[var(--text-muted)]",
+            )}
+          >
+            {item.badge}
+          </span>
+        ) : null;
 
         if (item.href) {
           if (item.disabled) {

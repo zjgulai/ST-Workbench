@@ -44,9 +44,9 @@ export function BoundaryStatusBadge() {
       <StatusBadge
         variant="success"
         icon={Activity}
-        title="当前正在实时采集平台数据"
+        title="实网通道已连接，支持按需与定时更新"
       >
-        实时采集中
+        实网通道已连接
       </StatusBadge>
     );
   }

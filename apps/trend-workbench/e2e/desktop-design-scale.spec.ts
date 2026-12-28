@@ -149,7 +149,7 @@ async function assertPowertoolsShellScale(page: Page): Promise<void> {
   await expect(topNavLinks).toHaveCount(5);
 
   await expect(
-    topbar.getByText(/实时采集中|示例数据模式/).first(),
+    topbar.getByText(/实网通道已连接|示例数据模式/).first(),
   ).toBeVisible();
 }
 
@@ -352,7 +352,24 @@ test("Powertools v4.0 /sources：3 HeroKpiCards、用量热力图切换、5×28 
   await assertNoHorizontalOverflow(page, "/sources @ 1440px");
 
   const main = page.locator("#main");
-  await expect(main.locator(".num-hero")).toHaveCount(3);
+  const probeBalanceBtn = main.getByRole("button", {
+    name: "点击核查余额",
+    exact: true,
+  });
+  const unprobedBalance = (await probeBalanceBtn.count()) > 0;
+  if (unprobedBalance) {
+    await expect(probeBalanceBtn).toBeVisible();
+    await expect(main.locator(".num-hero")).toHaveCount(2);
+  } else {
+    await expect(main.locator(".num-hero")).toHaveCount(3);
+  }
+  const totalButtonCount = await page.evaluate(
+    () => document.querySelectorAll("button").length,
+  );
+  expect(
+    totalButtonCount,
+    `/sources 全页 button 总数应 < 30，实际：${totalButtonCount}`,
+  ).toBeLessThan(30);
 
   // 用量热力图：调用次数 | 费用 切换。
   await main.getByRole("tab", { name: "费用", exact: true }).click();

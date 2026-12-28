@@ -397,9 +397,9 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
   const topicTable = read("components", "topic-radar", "topic-radar-main-table.tsx");
   const topicCombined = `${topicPage}\n${topicFilters}\n${topicTable}`;
   assert.ok(topicPage.includes('title="Hashtag 词库"'));
-  assert.ok(topicPage.includes("导入 Excel"));
-  assert.ok(topicPage.includes("导出标准 Excel"));
-  assert.ok(topicPage.includes("添加 / 挖掘标签"));
+  assert.ok(topicPage.includes("导入/导出 Excel"));
+  assert.ok(topicPage.includes("从 SEO 词表生成"));
+  assert.ok(topicPage.includes("+ 新增标签"));
   assert.ok(topicPage.includes("手动批量添加标签"));
   assert.ok(topicPage.includes("从产品档案挖掘"));
   assert.ok(topicPage.includes("词库地图"));
@@ -407,16 +407,15 @@ test("Phase 2 UI source wires UX-2 plain-language sources, topic-radar drawer, p
   assert.ok(topicPage.includes("品线全景统计"));
   assert.ok(topicPage.includes("SpringSegmentedTabs"));
   assert.ok(topicFilters.includes("复制当前筛选"));
-  assert.ok(topicFilters.includes("复制分层指南"));
+  assert.ok(topicFilters.includes("复制指南"));
   assert.ok(topicFilters.includes("DATA_ORIGIN_FILTER_OPTIONS"));
   assert.ok(topicTable.includes("精简 8 列"));
   assert.ok(topicTable.includes("完整 15 列"));
   assert.ok(topicTable.includes("VolumeDeltaPulse"));
   assert.ok(topicTable.includes("status-dot"));
   assert.ok(topicCombined.includes("formatDataOrigin"));
-  assert.ok(topicCombined.includes("resolveDataOrigin"));
+  assert.ok(topicTable.includes("resolveThreeStateVolumeDisplay"));
   assert.ok(topicCombined.includes('updateFilter("data_origin"') || topicFilters.includes("data_origin"));
-  assert.ok(topicPage.includes("InlineMetricSummary"));
   assert.ok(topicPage.includes("PageHeader"));
 
   const watchlistPage = read("app", "(workbench)", "watchlist", "page.tsx");

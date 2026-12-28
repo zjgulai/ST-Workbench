@@ -21,28 +21,30 @@ import {
   formatCategoryList,
   formatChannelList,
   formatCount,
-  formatDataOrigin,
   formatDataUpdatedAt,
   formatFreshnessLabel,
   formatHashtag,
+  formatItemDataOrigin,
   formatMeaning,
   formatOwner,
   formatPrimaryVolume,
   heatDeltaText,
   isCoreUsablePriority,
+  itemDataOriginDotVar,
   metaCountryOptions,
   metaOptionList,
   normalizeNfc,
   platformDisplay,
   priorityBadgeVariant,
   resolveCountry,
-  resolveDataOrigin,
   resolveHeatTrend,
   resolveRelevance,
   resolveStatCaliber,
   resolveTagType,
   resolveUsagePriority,
   resolveYouTubeDualMetrics,
+  sanitizeVolumeCaliberNote,
+  scrubInternalProviderTokens,
   trendBadgeVariant,
 } from "@/lib/topic-radar";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
@@ -136,9 +138,9 @@ export function HashtagDrawer({
 
   useEffect(() => {
     if (!item) return;
-    setMeaningZh(item.meaning_zh ?? "");
+    setMeaningZh(scrubInternalProviderTokens(item.meaning_zh ?? ""));
     setProductLine(item.product_line ?? "");
-    setSubScenario(item.sub_scenario ?? "");
+    setSubScenario(scrubInternalProviderTokens(item.sub_scenario ?? ""));
     setEnglishRef(item.english_ref ?? "");
     setSeoSeedKeyword(item.seo_seed_keyword ?? "");
     setTagType(resolveTagType(item));
@@ -218,7 +220,8 @@ export function HashtagDrawer({
   const hashtag = sanitizeDisplayText(
     formatHashtag(item.hashtag_display ?? item.keyword),
   );
-  const dataOrigin = resolveDataOrigin(item);
+  const originLabel = formatItemDataOrigin(item);
+  const originDotVar = itemDataOriginDotVar(item);
   const volumeText = formatPrimaryVolume(item);
   const volumeCaliber = resolveStatCaliber(item);
   const volumeUnit =
@@ -226,8 +229,18 @@ export function HashtagDrawer({
       ? ""
       : volumeUnitLabel(volumeCaliber);
   const caliberNote = item.volume_caliber_note
-    ? sanitizeDisplayText(item.volume_caliber_note)
+    ? scrubInternalProviderTokens(
+        sanitizeDisplayText(
+          sanitizeVolumeCaliberNote(item.volume_caliber_note, item.platform),
+        ),
+      )
     : "";
+  const safeFeedback = feedback
+    ? scrubInternalProviderTokens(sanitizeDisplayText(feedback))
+    : null;
+  const safeErrorText = errorText
+    ? scrubInternalProviderTokens(sanitizeDisplayText(errorText))
+    : null;
 
   function buildPayload(nextStatus?: string): ItemUpdatePayload {
     if (!item) return {};
@@ -274,6 +287,74 @@ export function HashtagDrawer({
     onSave(item, buildPayload("archived"));
   }
 
+  const drawerFooter = (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => onRefresh(item)}
+          disabled={refreshing || isFacebook}
+          className="px-2 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+          title={
+            isFacebook
+              ? "Facebook 仅支持手工维护，不支持自动刷新"
+              : "重新采集一次话题数据并更新趋势（耗1次额度）"
+          }
+        >
+          <Icon
+            icon={RefreshCw}
+            size={14}
+            className={refreshing ? "animate-spin" : undefined}
+          />
+          {refreshing ? "刷新中" : "单条刷新 (耗1次额度)"}
+        </Button>
+        <span
+          aria-hidden="true"
+          className="h-4 w-px shrink-0 bg-[var(--border-hairline)]"
+        />
+        <Button
+          type="button"
+          variant="tertiary"
+          size="sm"
+          onClick={handleArchive}
+          disabled={saving || item.status === "archived"}
+          className="px-2 text-[12px] whitespace-nowrap text-[var(--danger-fg)] hover:bg-[var(--danger-bg)] disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+          title="将词条标记为已忽略归档"
+        >
+          <Icon icon={Archive} size={14} />
+          {item.status === "archived" ? "已归档" : "归档"}
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {onCreateBrief ? (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="px-2 text-[12px] whitespace-nowrap"
+            onClick={() => onCreateBrief(item)}
+          >
+            <Icon icon={Plus} size={14} />
+            去写选题
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="primary"
+          size="sm"
+          onClick={handleSave}
+          disabled={saving}
+          className="px-2 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+        >
+          <Icon icon={Save} size={14} />
+          {saving ? "保存中" : "保存属性"}
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <ResizableDrawer
       open={item !== null}
@@ -284,8 +365,9 @@ export function HashtagDrawer({
       defaultWidth={460}
       minWidth={380}
       maxWidth={680}
+      footer={drawerFooter}
     >
-      <div className="flex flex-col gap-5 pb-4">
+      <div className="flex flex-col gap-5">
         <section
           aria-label="热门原帖参考（Top 3）"
           className="flex flex-col gap-2"
@@ -380,7 +462,14 @@ export function HashtagDrawer({
             </StatusBadge>
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-            <span>数据来源：{formatDataOrigin(dataOrigin)}</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="status-dot"
+                style={{ backgroundColor: originDotVar }}
+              />
+              数据来源：{originLabel}
+            </span>
             <span className="tabular-nums">
               更新时间：{formatDataUpdatedAt(item)}
             </span>
@@ -393,20 +482,20 @@ export function HashtagDrawer({
           </div>
         </section>
 
-        {feedback ? (
+        {safeFeedback ? (
           <p
             role="status"
             className="rounded-[8px] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--success-fg)]"
           >
-            {sanitizeDisplayText(feedback)}
+            {safeFeedback}
           </p>
         ) : null}
-        {errorText ? (
+        {safeErrorText ? (
           <p
             role="alert"
             className="rounded-[8px] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
           >
-            {sanitizeDisplayText(errorText)}
+            {safeErrorText}
           </p>
         ) : null}
 
@@ -627,60 +716,6 @@ export function HashtagDrawer({
             当前已选：{formatChannelList(selectedChannels)}
           </p>
         </section>
-
-        <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-5 py-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => onRefresh(item)}
-            disabled={refreshing || isFacebook}
-            title={
-              isFacebook
-                ? "Facebook 仅支持手工维护，不支持自动刷新"
-                : "重新采集一次话题数据并更新趋势"
-            }
-          >
-            <Icon
-              icon={RefreshCw}
-              size={14}
-              className={refreshing ? "animate-spin" : undefined}
-            />
-            {refreshing ? "刷新中" : "立即刷新"}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={handleArchive}
-            disabled={saving || item.status === "archived"}
-            title="将词条标记为已忽略归档"
-          >
-            <Icon icon={Archive} size={14} />
-            {item.status === "archived" ? "已归档" : "归档"}
-          </Button>
-          {onCreateBrief ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => onCreateBrief(item)}
-            >
-              <Icon icon={Plus} size={14} />
-              写选题
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            onClick={handleSave}
-            disabled={saving}
-          >
-            <Icon icon={Save} size={14} />
-            {saving ? "保存中" : "保存修改"}
-          </Button>
-        </div>
       </div>
     </ResizableDrawer>
   );

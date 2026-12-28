@@ -80,7 +80,10 @@ export function SourcesEventsTable({
                   event.provider,
                   event.platform,
                 );
-                const operationLabel = formatEventOperation(event.operation);
+                const operationLabel = formatEventOperation(
+                  event.operation,
+                  event.operation_label,
+                );
                 const errorHint = formatEventErrorHint(event);
 
                 return (
@@ -111,7 +114,7 @@ export function SourcesEventsTable({
                         {errorHint ? (
                           <span
                             title={errorHint}
-                            className="max-w-[180px] truncate text-[11px] leading-[16px] text-[var(--text-muted)]"
+                            className="max-w-[220px] truncate text-[11px] leading-[16px] text-[var(--text-muted)]"
                           >
                             {errorHint}
                           </span>

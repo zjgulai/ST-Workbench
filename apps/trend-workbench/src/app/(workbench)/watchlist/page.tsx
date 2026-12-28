@@ -5,15 +5,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { CalendarClock, Play } from "lucide-react";
 import {
-  Activity,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Clock,
   Icon,
   RefreshCw,
   Search,
-  Target,
 } from "@/components/ui/icon";
 import {
   formatWatchlistBatchFeedback,
@@ -33,6 +30,7 @@ import {
   type TopicRadarItem,
   type TopicRadarItemFilters,
 } from "@/lib/api/topic-radar";
+import { fetchSourcesTelemetry } from "@/lib/api/providers";
 import { getErrorMessage, mapApiErrorToD10State } from "@/lib/api-client";
 import {
   FRESHNESS_FILTER_OPTIONS,
@@ -40,7 +38,6 @@ import {
   dataOriginBadgeVariant,
   formatDataOrigin,
   formatHashtag,
-  formatHeatTrendText,
   formatMeaning,
   formatPrimaryVolume,
   formatStatusLabel,
@@ -57,11 +54,10 @@ import {
   resolveUsagePriority,
 } from "@/lib/topic-radar";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
-import { HeroKpiCard, VolumeDeltaPulse } from "@/components/powertools";
+import { VolumeDeltaPulse } from "@/components/powertools";
 import { SpringSegmentedTabs } from "@/components/ui/SpringSegmentedTabs";
 import { PageHeader } from "@/components/ui/page-header";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
 import { CheckboxChip } from "@/components/ui/form-controls";
@@ -71,6 +67,7 @@ import {
   buildWatchlistKpiSummary,
   formatLastRefresh,
   formatNextRefresh,
+  formatWatchlistTrendWithUnit,
   freshnessDotVar,
   freshnessLabel,
   freshnessNote,
@@ -144,7 +141,7 @@ export default function WatchlistPage() {
 
   const [showScheduler, setShowScheduler] = useState(false);
   const [schedulerForce, setSchedulerForce] = useState(false);
-  const [schedulerLimit, setSchedulerLimit] = useState(8);
+  const [schedulerLimit, setSchedulerLimit] = useState<number>(4);
   const [schedulerResult, setSchedulerResult] =
     useState<SchedulerRunResponse | null>(null);
   const [schedulerError, setSchedulerError] = useState<string | null>(null);
@@ -183,14 +180,19 @@ export default function WatchlistPage() {
     queryFn: () => fetchTopicRadarItems({ limit: 500, sort: "priority_desc" }),
   });
 
+  const telemetryQuery = useQuery({
+    queryKey: ["trend-workbench", "sources", "telemetry", 7, 1],
+    queryFn: () => fetchSourcesTelemetry(7, 1),
+  });
+
   const listFilters = useMemo<TopicRadarItemFilters>(() => {
     const base: TopicRadarItemFilters = {
       country_code: countryFilter || undefined,
       platform: platformFilter || undefined,
       freshness_status: freshnessFilter || undefined,
       q: debouncedQ || undefined,
-      sort: sortDir ? undefined : sort,
-      sort_by: sortBy || undefined,
+      sort: sortDir ? undefined : sort === "default" ? undefined : sort,
+      sort_by: sortBy && sortBy !== "default" ? sortBy : undefined,
       sort_dir: sortDir,
     };
     if (activeTab === "monitored") {
@@ -248,9 +250,20 @@ export default function WatchlistPage() {
   );
 
   const kpi = useMemo(
-    () => buildWatchlistKpiSummary(workspaceItems),
-    [workspaceItems],
+    () =>
+      buildWatchlistKpiSummary(
+        workspaceItems,
+        workspaceItemsQuery.data?.topic_counts,
+      ),
+    [workspaceItems, workspaceItemsQuery.data?.topic_counts],
   );
+
+  const heroTelemetry = telemetryQuery.data?.hero_kpis;
+  const remainingQuota = heroTelemetry
+    ? Math.max(0, heroTelemetry.daily_call_cap - heroTelemetry.today_total_calls)
+    : null;
+  const isSummaryLoading =
+    workspaceItemsQuery.isLoading || telemetryQuery.isLoading;
 
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ["topic-radar"] });
@@ -369,7 +382,7 @@ export default function WatchlistPage() {
       }));
       setActionError(null);
       setFeedback(
-        `已完成 ${sanitizeDisplayText(formatHashtag(outcome.item.hashtag_display ?? outcome.item.keyword))} 刷新：热度变化 ${heatDeltaText(outcome.item.heat_delta)}，当前趋势 ${formatHeatTrendText(resolveHeatTrend(outcome.item), outcome.item.heat_delta)}`,
+        `已完成 ${sanitizeDisplayText(formatHashtag(outcome.item.hashtag_display ?? outcome.item.keyword))} 刷新：热度变化 ${heatDeltaText(outcome.item.heat_delta)}，当前趋势 ${formatWatchlistTrendWithUnit(resolveHeatTrend(outcome.item), outcome.item.heat_delta)}`,
       );
       invalidateAll();
     },
@@ -385,7 +398,7 @@ export default function WatchlistPage() {
       const requestedLimit = override?.limit ?? schedulerLimit;
       const safeLimit = Number.isFinite(requestedLimit)
         ? Math.max(1, Math.min(500, requestedLimit))
-        : 8;
+        : 4;
       const effectiveForce = override?.force ?? schedulerForce;
       return runTopicRadarScheduler({
         force: effectiveForce,
@@ -397,7 +410,7 @@ export default function WatchlistPage() {
       const requestedLimit = override?.limit ?? schedulerLimit;
       const safeLimit = Number.isFinite(requestedLimit)
         ? Math.max(1, Math.min(500, requestedLimit))
-        : 8;
+        : 4;
       const effectiveForce = override?.force ?? schedulerForce;
       const formatted = formatWatchlistBatchFeedback(outcome);
       setSchedulerResult(outcome);
@@ -543,50 +556,77 @@ export default function WatchlistPage() {
 
   const tabItems = useMemo(
     () => [
-      { id: "monitored", label: "重点监测", badge: kpi.monitoredCount },
-      { id: "p0p1", label: "P0/P1 核心词", badge: kpi.corePriorityCount },
-      { id: "all", label: "全部词条", badge: kpi.totalItems },
+      {
+        id: "monitored",
+        label: "重点监测",
+        badge: workspaceItemsQuery.isLoading ? undefined : kpi.monitoredCount,
+      },
+      {
+        id: "p0p1",
+        label: "P0/P1 核心词",
+        badge: workspaceItemsQuery.isLoading
+          ? undefined
+          : kpi.corePriorityCount,
+      },
+      {
+        id: "all",
+        label: "全部词条",
+        badge: workspaceItemsQuery.isLoading ? undefined : kpi.totalItems,
+      },
     ],
-    [kpi.monitoredCount, kpi.corePriorityCount, kpi.totalItems],
+    [
+      workspaceItemsQuery.isLoading,
+      kpi.monitoredCount,
+      kpi.corePriorityCount,
+      kpi.totalItems,
+    ],
   );
 
   return (
-    <div className="flex min-w-0 flex-col gap-[var(--density-gap)]">
+    <div className="flex min-w-0 flex-col gap-1">
       <PageHeader
+        compact
+        className="pb-1"
         title="定时更新管理"
-        subtitle="管理重点监测词条的每日定时刷新、时效鲜度与体量变化"
-        meta={
-          <>
-            <StatusBadge variant="info">
-              每 {meta?.auto_update_interval_hours ?? 24} 小时自动刷新
-            </StatusBadge>
-            <StatusBadge variant="neutral">Facebook 手工维护</StatusBadge>
-          </>
+        inlineTabs={
+          <SpringSegmentedTabs
+            size="sm"
+            ariaLabel="定时更新清单切换"
+            value={activeTab}
+            onValueChange={(id) => setActiveTab(id as WatchlistTab)}
+            items={tabItems}
+          />
         }
         actions={
-          <>
-            <Button
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setSchedulerError(null);
-                setSchedulerResult(null);
-                setShowScheduler(true);
-              }}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="单次补采条数"
+              value={schedulerLimit}
+              onChange={(event) =>
+                setSchedulerLimit(Number(event.target.value))
+              }
+              className="h-[32px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
             >
-              <Icon icon={CalendarClock} size={14} />
-              批量刷新
-            </Button>
+              <option value={4}>4 条（快速批）</option>
+              <option value={8}>8 条</option>
+              {schedulerLimit !== 4 && schedulerLimit !== 8 ? (
+                <option value={schedulerLimit}>
+                  {schedulerLimit} 条（自定义）
+                </option>
+              ) : null}
+            </select>
             <Button
               type="button"
               variant="secondary"
               size="sm"
               disabled={schedulerMutation.isPending}
               onClick={() =>
-                schedulerMutation.mutate({ force: false, limit: 8 })
+                schedulerMutation.mutate({
+                  force: false,
+                  limit: schedulerLimit,
+                })
               }
-              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              className="whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
             >
               <Icon
                 icon={schedulerMutation.isPending ? RefreshCw : Play}
@@ -599,15 +639,30 @@ export default function WatchlistPage() {
             </Button>
             <Button
               type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setSchedulerError(null);
+                setSchedulerResult(null);
+                setShowScheduler(true);
+              }}
+              className="whitespace-nowrap"
+            >
+              <Icon icon={CalendarClock} size={14} />
+              批量刷新
+            </Button>
+            <Button
+              type="button"
               variant="secondary"
               size="sm"
               onClick={() => {
                 void workspaceItemsQuery.refetch();
                 void listQuery.refetch();
                 void metaQuery.refetch();
+                void telemetryQuery.refetch();
               }}
               disabled={listQuery.isFetching}
-              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              className="whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
             >
               <Icon
                 icon={RefreshCw}
@@ -621,17 +676,18 @@ export default function WatchlistPage() {
               variant="secondary"
               size="sm"
               onClick={() => router.push("/topic-radar?view=candidates")}
+              className="whitespace-nowrap"
             >
               去 Hashtag 词库
             </Button>
-          </>
+          </div>
         }
       />
 
       {feedback ? (
         <p
           role="status"
-          className="rounded-[10px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-2 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
+          className="rounded-[10px] border border-[var(--success-border)] bg-[var(--success-bg)] px-3 py-1.5 text-[12px] leading-[18px] tabular-nums text-[var(--success-fg)]"
         >
           {feedback}
         </p>
@@ -639,7 +695,7 @@ export default function WatchlistPage() {
       {actionError ? (
         <p
           role="alert"
-          className="rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2 text-[12px] leading-[18px] text-[var(--danger-fg)]"
+          className="rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-1.5 text-[12px] leading-[18px] text-[var(--danger-fg)]"
         >
           {actionError}
         </p>
@@ -647,158 +703,129 @@ export default function WatchlistPage() {
 
       <section
         aria-label="重点监测核心指标"
-        className="grid grid-cols-1 gap-[var(--density-gap)] md:grid-cols-3"
+        data-testid="watchlist-summary-strip"
+        aria-busy={isSummaryLoading ? "true" : undefined}
+        className="flex min-h-[26px] flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-0.5 text-[12px] leading-[16px]"
       >
-        <HeroKpiCard
-          label="重点监测总数"
-          value={kpi.monitoredCount}
-          unit="条"
-          subtitle="纳入日常监测追踪的话题词条"
-          icon={Target}
-          infoText="当前工作区状态为重点监测的话题总数，拆分展示 P0/P1 核心词与全工作区总量。"
-          breakdown={[
-            {
-              label: "P0/P1 核心词",
-              value: kpi.corePriorityCount,
-              dotColorVar: "var(--dot-brand)",
-            },
-            {
-              label: "全区总词条",
-              value: kpi.totalItems,
-              dotColorVar: "var(--dot-neutral)",
-            },
-          ]}
-        />
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[var(--text-secondary)]">
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{ backgroundColor: "var(--dot-brand)" }}
+            />
+            <span>日更监测中</span>
+            {workspaceItemsQuery.isLoading ? (
+              <span
+                aria-hidden="true"
+                className="skeleton-metric inline-block h-[16px] w-10 rounded-[4px] bg-[var(--bg-subtle)]"
+              />
+            ) : (
+              <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                {kpi.autoEnabledCount}
+              </strong>
+            )}
+            <span>词</span>
+          </span>
 
-        <HeroKpiCard
-          label="已开启日更"
-          value={kpi.autoEnabledCount}
-          unit="条"
-          subtitle={`可自动刷新池共 ${kpi.autoEligibleCount} 条`}
-          icon={Activity}
-          infoText="统计已启用每日定时刷新的词条数量；Facebook 词条仅支持手工维护，不纳入自动刷新分母。"
-          breakdown={[
-            {
-              label: "可自动刷新",
-              value: kpi.autoEligibleCount,
-              dotColorVar: "var(--dot-healthy)",
-            },
-            {
-              label: "FB 手工维护",
-              value: kpi.manualFbCount,
-              dotColorVar: "var(--dot-neutral)",
-            },
-          ]}
-        />
+          <span aria-hidden="true" className="text-[var(--text-muted)]">
+            ·
+          </span>
 
-        <HeroKpiCard
-          label="今日鲜度与待更新"
-          value={kpi.freshCount}
-          unit="条"
-          subtitle="近 24 小时内已完成数据刷新"
-          icon={Clock}
-          infoText="按上次刷新时间划分：24 小时内为正常鲜度，超过 24 小时为待更新，尚未刷新为待首次刷新。"
-          breakdown={[
-            {
-              label: "正常",
-              value: kpi.freshCount,
-              dotColorVar: "var(--dot-healthy)",
-            },
-            {
-              label: "待更新",
-              value: kpi.staleCount,
-              dotColorVar: "var(--dot-warning)",
-            },
-            {
-              label: "待首刷",
-              value: kpi.pendingCount,
-              dotColorVar: "var(--dot-neutral)",
-            },
-          ]}
-        />
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{ backgroundColor: "var(--dot-healthy)" }}
+            />
+            <span>24h 内新鲜</span>
+            {workspaceItemsQuery.isLoading ? (
+              <span
+                aria-hidden="true"
+                className="skeleton-metric inline-block h-[16px] w-10 rounded-[4px] bg-[var(--bg-subtle)]"
+              />
+            ) : (
+              <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                {kpi.freshCount}
+              </strong>
+            )}
+            <span>词</span>
+          </span>
+
+          <span aria-hidden="true" className="text-[var(--text-muted)]">
+            ·
+          </span>
+
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{ backgroundColor: "var(--dot-warning)" }}
+            />
+            <span>超期待补采</span>
+            {workspaceItemsQuery.isLoading ? (
+              <span
+                aria-hidden="true"
+                className="skeleton-metric inline-block h-[16px] w-10 rounded-[4px] bg-[var(--bg-subtle)]"
+              />
+            ) : (
+              <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                {kpi.dueRefreshCount}
+              </strong>
+            )}
+            <span>词</span>
+          </span>
+
+          <span aria-hidden="true" className="text-[var(--text-muted)]">
+            ·
+          </span>
+
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{
+                backgroundColor:
+                  remainingQuota !== null && remainingQuota > 0
+                    ? "var(--dot-info)"
+                    : "var(--dot-neutral)",
+              }}
+            />
+            <span>今日剩余额度</span>
+            {telemetryQuery.isLoading ? (
+              <span
+                aria-hidden="true"
+                className="skeleton-metric inline-block h-[16px] w-10 rounded-[4px] bg-[var(--bg-subtle)]"
+              />
+            ) : remainingQuota !== null ? (
+              <>
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {remainingQuota}
+                </strong>
+                <span>次</span>
+              </>
+            ) : (
+              <span className="font-medium text-[var(--text-muted)]">
+                待查询
+              </span>
+            )}
+          </span>
+        </div>
+
+        <span className="shrink-0 text-[11px] leading-[16px] text-[var(--text-muted)]">
+          每 {meta?.auto_update_interval_hours ?? 24}h 周期 · FB 手工维护
+        </span>
       </section>
 
       <section
         aria-label="定时更新筛选与批量操作"
-        className="flex flex-col gap-3"
+        className="flex flex-wrap items-center justify-between gap-1.5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <SpringSegmentedTabs
-            size="sm"
-            ariaLabel="定时更新清单切换"
-            value={activeTab}
-            onValueChange={(id) => setActiveTab(id as WatchlistTab)}
-            items={tabItems}
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <CheckboxChip
-              label="仅看已开启每日刷新"
-              checked={autoOnly}
-              onChange={setAutoOnly}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={displayItems.length === 0 || allVisibleSelected}
-              onClick={() =>
-                setSelectedIds(displayItems.map((item) => item.id))
-              }
-              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-            >
-              全选当前
-            </Button>
-            {selectedIds.length > 0 ? (
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={autoUpdateMutation.isPending}
-                  onClick={() => handleBulkAutoUpdate(true)}
-                  className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                >
-                  恢复日更 ({selectedIds.length})
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={autoUpdateMutation.isPending}
-                  onClick={() => handleBulkAutoUpdate(false)}
-                  className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                >
-                  暂停日更
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={batchStatusMutation.isPending}
-                  onClick={() => handleBulkStatus("candidate")}
-                  className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                >
-                  移回待筛
-                </Button>
-                <Button
-                  type="button"
-                  variant="tertiary"
-                  size="sm"
-                  onClick={() => setSelectedIds([])}
-                >
-                  清空选择
-                </Button>
-              </>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="relative flex min-w-[260px] flex-1 items-center rounded-[9999px] bg-[var(--bg-search-pill)] px-3 sm:max-w-[380px]">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <div className="relative flex h-[28px] min-w-[200px] max-w-[260px] flex-1 items-center rounded-full bg-[var(--bg-search-pill)] px-3">
             <Icon
               icon={Search}
-              size={14}
+              size={13}
               className="shrink-0 text-[var(--text-muted)]"
             />
             <input
@@ -807,72 +834,142 @@ export default function WatchlistPage() {
               onChange={(event) => setQInput(event.target.value)}
               placeholder="搜索 Hashtag、释义或负责人"
               aria-label="搜索关键词 / 释义 / 负责人"
-              className="h-[36px] w-full bg-transparent px-2 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              className="h-[28px] w-full bg-transparent px-2 text-[12px] leading-[16px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="适用国家"
-              value={countryFilter}
-              onChange={(event) => setCountryFilter(event.target.value)}
-              className="h-[36px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
-            >
-              <option value="">全部国家</option>
-              {countryOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          <label
+            className={
+              autoOnly
+                ? "inline-flex h-[28px] cursor-pointer select-none items-center gap-1.5 rounded-full border border-[var(--brand-primary)] bg-[var(--bg-icon-soft)] px-2.5 text-[12px] leading-[16px] font-medium whitespace-nowrap text-[var(--brand-primary)] transition-colors duration-[120ms]"
+                : "inline-flex h-[28px] cursor-pointer select-none items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12px] leading-[16px] font-medium whitespace-nowrap text-[var(--text-secondary)] transition-colors duration-[120ms] hover:text-[var(--text-primary)]"
+            }
+          >
+            <input
+              type="checkbox"
+              checked={autoOnly}
+              onChange={(event) => setAutoOnly(event.target.checked)}
+              className="h-3.5 w-3.5 accent-[var(--brand-primary)]"
+            />
+            <span>仅看已开启每日刷新</span>
+          </label>
+        </div>
 
-            <select
-              aria-label="社媒平台"
-              value={platformFilter}
-              onChange={(event) => setPlatformFilter(event.target.value)}
-              className="h-[36px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
-            >
-              <option value="">全部平台</option>
-              {platformOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            aria-label="适用国家"
+            value={countryFilter}
+            onChange={(event) => setCountryFilter(event.target.value)}
+            className="h-[28px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] leading-[16px] text-[var(--text-primary)]"
+          >
+            <option value="">全部国家</option>
+            {countryOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
-            <select
-              aria-label="刷新时效"
-              value={freshnessFilter}
-              onChange={(event) => setFreshnessFilter(event.target.value)}
-              className="h-[36px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
-            >
-              <option value="">全部时效</option>
-              {FRESHNESS_FILTER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          <select
+            aria-label="社媒平台"
+            value={platformFilter}
+            onChange={(event) => setPlatformFilter(event.target.value)}
+            className="h-[28px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] leading-[16px] text-[var(--text-primary)]"
+          >
+            <option value="">全部平台</option>
+            {platformOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
 
-            <select
-              aria-label="排序方式"
-              value={sort}
-              onChange={(event) => {
-                const value = event.target.value;
-                setSort(value);
-                setSortColumn(null);
-                setSortBy(value === "default" ? "default" : "");
-                setSortDir(undefined);
-              }}
-              className="h-[36px] rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
-            >
-              {SORT_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            aria-label="刷新时效"
+            value={freshnessFilter}
+            onChange={(event) => setFreshnessFilter(event.target.value)}
+            className="h-[28px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] leading-[16px] text-[var(--text-primary)]"
+          >
+            <option value="">全部时效</option>
+            {FRESHNESS_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="排序方式"
+            value={sort}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSort(value);
+              setSortColumn(null);
+              setSortBy(value === "default" ? "default" : "");
+              setSortDir(undefined);
+            }}
+            className="h-[28px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 text-[12px] leading-[16px] text-[var(--text-primary)]"
+          >
+            {SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            disabled={displayItems.length === 0 || allVisibleSelected}
+            onClick={() => setSelectedIds(displayItems.map((item) => item.id))}
+            className="h-[28px] min-h-[28px] rounded-full px-2.5 py-0 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+          >
+            全选当前
+          </Button>
+          {selectedIds.length > 0 ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={autoUpdateMutation.isPending}
+                onClick={() => handleBulkAutoUpdate(true)}
+                className="h-[28px] min-h-[28px] rounded-full px-2.5 py-0 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              >
+                恢复日更 ({selectedIds.length})
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={autoUpdateMutation.isPending}
+                onClick={() => handleBulkAutoUpdate(false)}
+                className="h-[28px] min-h-[28px] rounded-full px-2.5 py-0 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              >
+                暂停日更
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={batchStatusMutation.isPending}
+                onClick={() => handleBulkStatus("candidate")}
+                className="h-[28px] min-h-[28px] rounded-full px-2.5 py-0 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              >
+                移回待筛
+              </Button>
+              <Button
+                type="button"
+                variant="tertiary"
+                size="sm"
+                onClick={() => setSelectedIds([])}
+                className="h-[28px] min-h-[28px] rounded-full px-2 py-0 text-[12px] whitespace-nowrap"
+              >
+                清空选择
+              </Button>
+            </>
+          ) : null}
         </div>
       </section>
 
@@ -907,15 +1004,15 @@ export default function WatchlistPage() {
       {!listQuery.isLoading && !listQuery.isError && displayItems.length > 0 ? (
         <section
           aria-label="重点监测清单"
-          className="powertools-card overflow-hidden p-[var(--density-card-pad)]"
+          className="powertools-card overflow-hidden"
         >
           <div className="max-h-[72vh] overflow-auto">
-            <table className="w-full min-w-[920px] border-collapse text-left text-[13px] leading-[20px]">
+            <table className="w-full min-w-[920px] border-collapse text-left text-[13px] leading-[18px]">
               <thead className="sticky top-0 z-10 bg-[var(--bg-card)]">
-                <tr className="border-b border-[var(--border-hairline)] text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-hairline)] text-[12px] leading-[16px] font-medium text-[var(--text-muted)]">
                   <th
                     scope="col"
-                    className="sticky top-0 z-10 w-10 bg-[var(--bg-card)] py-2.5 pr-3"
+                    className="sticky top-0 z-10 w-10 bg-[var(--bg-card)] px-3 py-1"
                   >
                     <input
                       type="checkbox"
@@ -933,7 +1030,7 @@ export default function WatchlistPage() {
                   </th>
                   <th
                     scope="col"
-                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] px-3 py-1 font-medium"
                   >
                     Hashtag
                   </th>
@@ -967,8 +1064,8 @@ export default function WatchlistPage() {
                         aria-sort={ariaSort}
                         className={
                           align === "right"
-                            ? "sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 text-right font-medium"
-                            : "sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                            ? "sticky top-0 z-10 bg-[var(--bg-card)] px-3 py-1 text-right font-medium"
+                            : "sticky top-0 z-10 bg-[var(--bg-card)] px-3 py-1 font-medium"
                         }
                       >
                         <button
@@ -1003,13 +1100,13 @@ export default function WatchlistPage() {
                   })}
                   <th
                     scope="col"
-                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 pr-4 font-medium"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] px-3 py-1 font-medium"
                   >
                     自动更新状态
                   </th>
                   <th
                     scope="col"
-                    className="sticky top-0 z-10 bg-[var(--bg-card)] py-2.5 text-right font-medium"
+                    className="sticky top-0 z-10 bg-[var(--bg-card)] px-3 py-1 text-right font-medium"
                   >
                     操作
                   </th>
@@ -1050,9 +1147,9 @@ export default function WatchlistPage() {
                   return (
                     <tr
                       key={item.id}
-                      className="h-[54px] border-b border-[var(--border-subtle)] last:border-b-0"
+                      className="h-[46px] border-b border-[var(--border-subtle)] last:border-b-0"
                     >
-                      <td className="py-2 pr-3">
+                      <td className="px-3 py-1.5">
                         <input
                           type="checkbox"
                           aria-label={`选择 ${tagText}`}
@@ -1062,17 +1159,17 @@ export default function WatchlistPage() {
                         />
                       </td>
 
-                      <td className="py-2 pr-4">
+                      <td className="px-3 py-1.5">
                         <div className="flex min-w-0 flex-col gap-0.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-[13px] font-medium text-[var(--text-primary)]">
                               {tagText}
                             </span>
-                            <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
                               {platformDisplay(item.platform)} ·{" "}
                               {resolveCountry(item)}
                             </span>
-                            <span className="inline-flex items-center gap-1 text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            <span className="inline-flex items-center gap-1 text-[11px] leading-[15px] text-[var(--text-muted)]">
                               <span
                                 aria-hidden="true"
                                 className="status-dot"
@@ -1082,14 +1179,14 @@ export default function WatchlistPage() {
                             </span>
                           </div>
                           {meaning && meaning !== "未标注" ? (
-                            <p className="truncate text-[11px] leading-[16px] text-[var(--text-muted)]">
+                            <p className="truncate text-[11px] leading-[15px] text-[var(--text-muted)]">
                               {meaning}
                             </p>
                           ) : null}
                         </div>
                       </td>
 
-                      <td className="py-2 pr-4 text-right">
+                      <td className="px-3 py-1.5 text-right">
                         <div className="num-stacked-cell">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <VolumeDeltaPulse
@@ -1101,18 +1198,18 @@ export default function WatchlistPage() {
                               {formatPrimaryVolume(item)}
                             </span>
                           </div>
-                          <span className="text-[11px] text-[var(--text-muted)]">
+                          <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
                             {resolveStatCaliber(item)}
                             {hasTrendData(item)
-                              ? ` · ${formatHeatTrendText(resolveHeatTrend(item), item.heat_delta)}`
+                              ? ` · ${formatWatchlistTrendWithUnit(resolveHeatTrend(item), item.heat_delta)}`
                               : ""}
                           </span>
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap py-2 pr-4">
+                      <td className="whitespace-nowrap px-3 py-1.5">
                         <div className="flex flex-col gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)]">
+                          <span className="inline-flex items-center gap-1.5 text-[12px] leading-[16px] text-[var(--text-primary)]">
                             <span
                               aria-hidden="true"
                               className="status-dot"
@@ -1120,26 +1217,31 @@ export default function WatchlistPage() {
                             />
                             <span>{freshnessLabel(item)}</span>
                           </span>
-                          <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                          <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
                             {freshnessNote(item)}
                           </span>
                         </div>
                       </td>
 
-                      <td className="tabular-nums whitespace-nowrap py-2 pr-4">
+                      <td className="tabular-nums whitespace-nowrap px-3 py-1.5">
                         <div className="flex flex-col gap-0.5">
-                          <span className="text-[var(--text-primary)]">
+                          <span className="text-[12px] leading-[16px] text-[var(--text-primary)]">
                             {formatLastRefresh(item)}
                           </span>
-                          <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
-                            下次：{isFb ? "手工维护" : formatNextRefresh(item)}
+                          <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
+                            下次：
+                            {isFb
+                              ? "手工维护"
+                              : formatNextRefresh(item, {
+                                  schedulerEnabled: meta?.scheduler_enabled,
+                                })}
                           </span>
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap py-2 pr-4">
+                      <td className="whitespace-nowrap px-3 py-1.5">
                         {isFb ? (
-                          <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                          <span className="text-[12px] leading-[16px] text-[var(--text-muted)]">
                             手工维护（不支持自动抓取）
                           </span>
                         ) : (
@@ -1152,8 +1254,8 @@ export default function WatchlistPage() {
                             onClick={() => handleToggleAutoUpdate(item)}
                             className={
                               effectiveAuto
-                                ? "inline-flex min-h-[30px] items-center gap-2 rounded-[9999px] bg-[var(--success-bg)] px-3 py-1 text-[12px] leading-[16px] font-medium text-[var(--success-fg)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                                : "inline-flex min-h-[30px] items-center gap-2 rounded-[9999px] bg-[var(--bg-subtle)] px-3 py-1 text-[12px] leading-[16px] font-medium text-[var(--text-secondary)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                                ? "inline-flex min-h-[28px] items-center gap-1.5 rounded-[9999px] bg-[var(--success-bg)] px-2.5 py-0.5 text-[12px] leading-[16px] font-medium text-[var(--success-fg)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                                : "inline-flex min-h-[28px] items-center gap-1.5 rounded-[9999px] bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[12px] leading-[16px] font-medium text-[var(--text-secondary)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                             }
                           >
                             <span
@@ -1176,7 +1278,7 @@ export default function WatchlistPage() {
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap py-2 text-right">
+                      <td className="whitespace-nowrap px-3 py-1.5 text-right">
                         {isFb ? (
                           <span className="text-[12px] text-[var(--text-muted)]">
                             仅手工更新
@@ -1188,7 +1290,7 @@ export default function WatchlistPage() {
                             size="sm"
                             disabled={refreshItemMutation.isPending}
                             onClick={() => refreshItemMutation.mutate(item)}
-                            className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                            className="min-h-[28px] py-0.5 disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                           >
                             <Icon
                               icon={RefreshCw}
@@ -1246,17 +1348,40 @@ export default function WatchlistPage() {
       >
         <div className="flex flex-col gap-4">
           <section className="grid gap-3 sm:grid-cols-2">
-            <InputField
-              label="单次最多刷新条数"
-              type="number"
-              min={1}
-              max={500}
-              value={schedulerLimit}
-              hint="默认每次优先补采 8 条，允许范围 1 到 500 条"
-              onChange={(event) =>
-                setSchedulerLimit(Number(event.target.value))
-              }
-            />
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
+                  快捷步长
+                </span>
+                <select
+                  aria-label="弹窗单次补采条数"
+                  value={schedulerLimit}
+                  onChange={(event) =>
+                    setSchedulerLimit(Number(event.target.value))
+                  }
+                  className="h-[32px] rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 text-[12px] leading-[18px] text-[var(--text-primary)]"
+                >
+                  <option value={4}>4 条（快速批）</option>
+                  <option value={8}>8 条</option>
+                  {schedulerLimit !== 4 && schedulerLimit !== 8 ? (
+                    <option value={schedulerLimit}>
+                      {schedulerLimit} 条（自定义）
+                    </option>
+                  ) : null}
+                </select>
+              </div>
+              <InputField
+                label="单次最多刷新条数"
+                type="number"
+                min={1}
+                max={500}
+                value={schedulerLimit}
+                hint="默认每次优先补采 4 条，允许范围 1 到 500 条"
+                onChange={(event) =>
+                  setSchedulerLimit(Number(event.target.value))
+                }
+              />
+            </div>
             <div className="flex flex-col justify-end gap-1.5">
               <CheckboxChip
                 label="忽略预定时间，立即强制刷新"

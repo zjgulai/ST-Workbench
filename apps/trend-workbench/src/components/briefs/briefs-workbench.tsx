@@ -14,8 +14,6 @@ import {
   Check,
   ClipboardList,
   Download,
-  Layers,
-  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -71,13 +69,11 @@ import {
   saveBriefLocalDraft,
   type BriefFormState,
 } from "@/lib/machines/briefDraftStorage";
-import { HeroKpiCard } from "@/components/powertools/HeroKpiCard";
 import { PageHeader } from "@/components/ui/page-header";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
 import { InputField } from "@/components/ui/input-field";
 import {
-  CheckboxChip,
   SelectField,
   TextareaField,
   type SelectOption,
@@ -345,6 +341,48 @@ function toggleStringValue(
     : [...current, value];
 }
 
+function SoftCheckboxChip({
+  label,
+  checked,
+  onChange,
+  disabled,
+  title,
+  surface = "subtle",
+}: Readonly<{
+  label: ReactNode;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+  title?: string;
+  surface?: "subtle" | "elevated";
+}>) {
+  return (
+    <label
+      title={title}
+      className={cn(
+        "inline-flex min-h-[30px] cursor-pointer select-none items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+        checked
+          ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+          : surface === "elevated"
+            ? "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+        disabled
+          ? "cursor-not-allowed bg-[var(--bg-disabled)] text-[var(--ink-disabled)] hover:text-[var(--ink-disabled)]"
+          : undefined,
+      )}
+    >
+      <input
+        type="checkbox"
+        className="h-3.5 w-3.5 accent-[var(--brand-primary)]"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>{label}</span>
+    </label>
+  );
+}
+
 export function BriefsWorkbench() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -380,6 +418,7 @@ export function BriefsWorkbench() {
   const appliedPrefillKeyRef = useRef<string | null>(null);
   const loadedBriefKeyRef = useRef<string | null>(null);
   const checkedBareRestoreRef = useRef(false);
+  const autoSelectedInitialBriefRef = useRef(false);
 
   const briefsQuery = useQuery({
     queryKey: ["trend-workbench", "briefs", { limit: 100 }],
@@ -732,14 +771,22 @@ export function BriefsWorkbench() {
   }, [selectedBriefId, selectedBrief]);
 
   const activeCompleteness = useMemo<ResolvedCompleteness>(() => {
-    if (selectedBriefId) {
+    if (selectedBriefId === NEW_BRIEF_ID) {
       return resolveFormCompleteness(formState);
     }
-    if (briefs[0]) {
-      return resolveBriefCompleteness(briefs[0]);
+    if (selectedExistingId) {
+      if (
+        selectedBrief &&
+        loadedBriefKeyRef.current === briefSyncKey(selectedBrief)
+      ) {
+        return resolveFormCompleteness(formState);
+      }
+      if (selectedBrief) {
+        return resolveBriefCompleteness(selectedBrief);
+      }
     }
     return resolveFormCompleteness(createEmptyBriefFormState());
-  }, [selectedBriefId, formState, briefs]);
+  }, [selectedBriefId, selectedExistingId, selectedBrief, formState]);
 
   const invalidateBriefQueries = useCallback(
     (briefId?: string | null) => {
@@ -772,11 +819,13 @@ export function BriefsWorkbench() {
       prefill.vocId ||
       prefill.viralCluster
     ) {
+      autoSelectedInitialBriefRef.current = true;
       return;
     }
     const storedNew = loadBriefLocalDraft(NEW_BRIEF_ID);
     const empty = createEmptyBriefFormState();
     if (storedNew && isBriefFormDifferent(storedNew.form, empty)) {
+      autoSelectedInitialBriefRef.current = true;
       setSelectedBriefId(NEW_BRIEF_ID);
       setFormState(storedNew.form);
       setHasLocalDraft(true);
@@ -1002,7 +1051,7 @@ export function BriefsWorkbench() {
     setRejectionReason("");
   }
 
-  function handleSelectBrief(brief: BriefItem): void {
+  const handleSelectBrief = useCallback((brief: BriefItem): void => {
     loadedBriefKeyRef.current = briefSyncKey(brief);
     setSelectedBriefId(brief.id);
     const serverForm = briefToFormState(brief);
@@ -1026,7 +1075,40 @@ export function BriefsWorkbench() {
     setExportError(null);
     setShowRejectPanel(false);
     setRejectionReason("");
-  }
+  }, []);
+
+  // 裸进入 /briefs 且无本地未保存新草稿时，自动选中列表首份真实选题单，避免右侧空洞。
+  useEffect(() => {
+    if (!checkedBareRestoreRef.current) return;
+    if (autoSelectedInitialBriefRef.current) return;
+    if (selectedBriefId !== null) {
+      autoSelectedInitialBriefRef.current = true;
+      return;
+    }
+    const prefill = parseBriefQueryPrefill(searchKey);
+    if (
+      prefill.briefId ||
+      prefill.itemId ||
+      prefill.vocId ||
+      prefill.viralCluster
+    ) {
+      autoSelectedInitialBriefRef.current = true;
+      return;
+    }
+    const storedNew = loadBriefLocalDraft(NEW_BRIEF_ID);
+    if (
+      storedNew &&
+      isBriefFormDifferent(storedNew.form, createEmptyBriefFormState())
+    ) {
+      autoSelectedInitialBriefRef.current = true;
+      return;
+    }
+    if (briefs.length === 0) return;
+    const firstBrief = filteredBriefs[0] ?? briefs[0];
+    if (!firstBrief) return;
+    autoSelectedInitialBriefRef.current = true;
+    handleSelectBrief(firstBrief);
+  }, [selectedBriefId, searchKey, briefs, filteredBriefs, handleSelectBrief]);
 
   function handleResetLocalDraft(): void {
     if (!selectedBriefId) return;
@@ -1371,10 +1453,11 @@ export function BriefsWorkbench() {
         ) : null}
         <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto rounded-[10px] bg-[var(--bg-subtle)] p-2.5">
           {missingSelectedHashtagIds.map((id) => (
-            <CheckboxChip
+            <SoftCheckboxChip
               key={`fallback-hashtag-${id}`}
               label="已绑定 Hashtag（当前词表未命中）"
               checked
+              surface="elevated"
               onChange={() => handleToggleHashtag(id)}
               title="该 Hashtag 不在当前词表中，仍保留已绑定引用"
             />
@@ -1384,9 +1467,10 @@ export function BriefsWorkbench() {
               item.hashtag_display ?? item.keyword,
             )} · ${resolveCountry(item)} · ${resolveUsagePriority(item)}`;
             return (
-              <CheckboxChip
+              <SoftCheckboxChip
                 key={item.id}
                 label={label}
+                surface="elevated"
                 title={item.meaning_zh ?? item.keyword}
                 checked={formState.hashtag_ids.includes(item.id)}
                 onChange={() => handleToggleHashtag(item.id)}
@@ -1436,17 +1520,19 @@ export function BriefsWorkbench() {
     return (
       <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-[10px] bg-[var(--bg-subtle)] p-2.5">
         {missingSelectedVocIds.map((id) => (
-          <CheckboxChip
+          <SoftCheckboxChip
             key={`fallback-voc-${id}`}
             label="已引用的原声（当前列表未命中）"
             checked
+            surface="elevated"
             onChange={() => handleToggleVoc(id)}
           />
         ))}
         {filteredVocRecords.map((record) => (
-          <CheckboxChip
+          <SoftCheckboxChip
             key={record.canonical_id}
             checked={formState.voc_record_ids.includes(record.canonical_id)}
+            surface="elevated"
             onChange={() => handleToggleVoc(record.canonical_id)}
             title={record.quote}
             label={
@@ -1483,7 +1569,10 @@ export function BriefsWorkbench() {
                 ? selectedBrief.title || "未命名选题单"
                 : "新建选题单"}
             </h2>
-            <StatusBadge variant={editorStatusMeta.variant}>
+            <StatusBadge
+              variant={editorStatusMeta.variant}
+              className="border-0 py-0.5"
+            >
               {editorStatusMeta.label}
             </StatusBadge>
           </div>
@@ -1615,7 +1704,7 @@ export function BriefsWorkbench() {
             </p>
             <div className="flex flex-wrap gap-1.5">
               {categoryOptions.map((category) => (
-                <CheckboxChip
+                <SoftCheckboxChip
                   key={category}
                   label={category}
                   checked={formState.applicable_categories.includes(category)}
@@ -1630,7 +1719,7 @@ export function BriefsWorkbench() {
             </p>
             <div className="flex flex-wrap gap-1.5">
               {channelOptions.map((channel) => (
-                <CheckboxChip
+                <SoftCheckboxChip
                   key={channel}
                   label={channel}
                   checked={formState.marketing_channels.includes(channel)}
@@ -1940,10 +2029,12 @@ export function BriefsWorkbench() {
     );
   }
 
-  const completenessSubtitle =
+  const completenessHint =
     activeCompleteness.missingLabels.length === 0
-      ? "Hashtag、产品档案、用户原声与拍法均已关联"
-      : `待补充：${activeCompleteness.missingLabels.join("、")}`;
+      ? ""
+      : `缺 ${activeCompleteness.missingLabels.slice(0, 2).join("、")}${
+          activeCompleteness.missingLabels.length > 2 ? "等" : ""
+        }`;
 
   return (
     <div className="flex flex-col gap-4">
@@ -1951,23 +2042,33 @@ export function BriefsWorkbench() {
         title="选题单"
         subtitle="把选词、痛点和拍法整理成一页可确认的拍摄方案"
         actions={
-          selectedBrief?.latest_draft_id ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedBrief?.latest_draft_id ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  router.push(
+                    `/drafts?draft_id=${encodeURIComponent(
+                      selectedBrief.latest_draft_id as string,
+                    )}`,
+                  )
+                }
+              >
+                <Icon icon={ClipboardList} size={14} />
+                查看脚本草稿
+              </Button>
+            ) : null}
             <Button
               type="button"
-              variant="secondary"
+              variant="primary"
               size="sm"
-              onClick={() =>
-                router.push(
-                  `/drafts?draft_id=${encodeURIComponent(
-                    selectedBrief.latest_draft_id as string,
-                  )}`,
-                )
-              }
+              onClick={handleNewBrief}
             >
-              <Icon icon={ClipboardList} size={14} />
-              查看脚本草稿
+              + 新建选题单
             </Button>
-          ) : undefined
+          </div>
         }
       />
 
@@ -2004,75 +2105,104 @@ export function BriefsWorkbench() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <HeroKpiCard
-              label="选题单总数"
-              value={briefs.length}
-              unit="份"
-              icon={ClipboardList}
-              breakdown={[
-                {
-                  label: "已通过/已生成",
-                  value: statusCounts.passedTotal,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-                {
-                  label: "已退回",
-                  value: statusCounts.rejected,
-                  dotColorVar: "var(--dot-danger)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="待确认与草稿队列"
-              value={statusCounts.pendingAndDraft}
-              unit="份"
-              icon={Send}
-              breakdown={[
-                {
-                  label: "待确认",
-                  value: statusCounts.pending,
-                  dotColorVar: "var(--dot-warning)",
-                },
-                {
-                  label: "草稿",
-                  value: statusCounts.draft,
-                  dotColorVar: "var(--dot-neutral)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="当前选题素材齐备度"
-              value={`${activeCompleteness.readyCount} / ${activeCompleteness.totalCount}`}
-              unit="项"
-              subtitle={completenessSubtitle}
-              icon={Layers}
-            />
-          </div>
+          <section
+            data-testid="briefs-summary-strip"
+            aria-label="选题单统计摘要"
+            className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-1 text-[12px] leading-[18px]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-brand)]"
+                />
+                <span>
+                  选题单总数{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {briefs.length}
+                  </strong>{" "}
+                  份
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-healthy)]"
+                />
+                <span>
+                  已通过/已生成{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {statusCounts.passedTotal}
+                  </strong>
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-warning)]"
+                />
+                <span>
+                  待确认与草稿队列{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {statusCounts.pendingAndDraft}
+                  </strong>
+                  （待确认 {statusCounts.pending} / 草稿 {statusCounts.draft}）
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-danger)]"
+                />
+                <span>
+                  已退回{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {statusCounts.rejected}
+                  </strong>
+                </span>
+              </span>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 tabular-nums text-[var(--text-secondary)]">
+              <span>当前选题素材齐备度：</span>
+              {selectedBriefId !== null ? (
+                <span className="font-semibold text-[var(--text-primary)]">
+                  {activeCompleteness.readyCount} /{" "}
+                  {activeCompleteness.totalCount} 项
+                  {completenessHint ? (
+                    <span className="ml-1 font-normal text-[var(--warning-fg)]">
+                      （{completenessHint}）
+                    </span>
+                  ) : null}
+                </span>
+              ) : (
+                <span className="text-[var(--text-muted)]">
+                  未选择（0 / 4 项）
+                </span>
+              )}
+            </span>
+          </section>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,36fr)_minmax(0,64fr)]">
             <aside
               aria-label="选题单列表"
               className="flex min-w-0 flex-col gap-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
-                    选题列表
-                  </h2>
-                  <p className="mt-0.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
-                    共 {briefs.length} 份 · 当前显示 {filteredBriefs.length} 份
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={handleNewBrief}
-                >
-                  <Icon icon={Plus} size={14} />
-                  新建选题单
-                </Button>
+              <div>
+                <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+                  选题列表
+                </h2>
+                <p className="mt-0.5 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  共 {briefs.length} 份 · 当前显示 {filteredBriefs.length} 份
+                </p>
               </div>
 
               <div className="relative">
@@ -2088,7 +2218,7 @@ export function BriefsWorkbench() {
                   aria-label="搜索选题标题或市场"
                   placeholder="搜索选题标题或市场"
                   onChange={(event) => setQueueSearch(event.target.value)}
-                  className="min-h-[36px] w-full rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-search-pill)] py-1.5 pr-3.5 pl-9 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)]"
+                  className="min-h-[36px] w-full rounded-[9999px] border-0 bg-[var(--bg-search-pill)] py-1.5 pr-3.5 pl-9 text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]"
                 />
               </div>
 
@@ -2106,10 +2236,10 @@ export function BriefsWorkbench() {
                       aria-pressed={active}
                       onClick={() => setStatusFilter(option.value)}
                       className={cn(
-                        "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                        "inline-flex items-center rounded-[9999px] px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                         active
-                          ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                          ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                          : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
                       )}
                     >
                       {option.label}
@@ -2121,6 +2251,7 @@ export function BriefsWorkbench() {
               {filteredBriefs.length === 0 ? (
                 <D10StateBoundary
                   state="empty"
+                  className="border-0 bg-[var(--bg-subtle)]"
                   title={
                     briefs.length === 0
                       ? "当前工作区还没有选题单"
@@ -2129,10 +2260,19 @@ export function BriefsWorkbench() {
                   description={
                     briefs.length === 0
                       ? "可以从用户痛点原声或热门视频拍法参考发起新选题单，在这里整理后确认通过。"
-                      : "可切换状态筛选或清空搜索词，或新建一份选题单开始填写。"
+                      : "可切换状态筛选或清空搜索词，或点击右上角按钮新建一份选题单。"
                   }
-                  actionLabel="新建选题单"
-                  onAction={handleNewBrief}
+                  actionLabel={
+                    statusFilter || queueSearch.trim() ? "清空筛选" : undefined
+                  }
+                  onAction={
+                    statusFilter || queueSearch.trim()
+                      ? () => {
+                          setStatusFilter("");
+                          setQueueSearch("");
+                        }
+                      : undefined
+                  }
                 />
               ) : (
                 <ul className="flex max-h-[68vh] flex-col overflow-y-auto pr-0.5">
@@ -2167,17 +2307,8 @@ export function BriefsWorkbench() {
                     </h2>
                   </div>
                   <p className="text-[13px] leading-[20px] text-[var(--text-secondary)]">
-                    请从左侧选题列表选择一份选题单，或点击「新建选题单」开始填写。
+                    请从左侧选题列表选择一份选题单，或点击右上角「+ 新建选题单」开始填写。
                   </p>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    onClick={handleNewBrief}
-                  >
-                    <Icon icon={Plus} size={14} />
-                    新建选题单
-                  </Button>
                 </div>
               ) : (
                 renderEditor()

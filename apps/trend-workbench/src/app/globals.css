@@ -16,6 +16,7 @@
   --surface-secondary: #F8FAFC;
   --border-hairline: #E2E8F0;
   --border-control: #7C8BA1;
+  --border-control-focus: var(--brand-primary);
   --text-primary: #0F172A;
   --text-secondary: #334155;
   --text-muted: #556377;
@@ -47,6 +48,7 @@
   /* ── Powertools Craft v4.0 Light surfaces & borders ── */
   --bg-canvas: #FFFFFF;
   --bg-card: #FAFAFC;
+  --bg-overview-row: #FAFAFC;
   --bg-elevated: #FFFFFF;
   --bg-subtle: #F3F5F9;
   --bg-search-pill: #F4F6F9;
@@ -174,7 +176,8 @@
   --canvas: #0B0F17;
   --surface-secondary: #111827;
   --border-hairline: #232F44;
-  --border-control: #64748B;
+  --border-control: #334155;
+  --border-control-focus: #60A5FA;
   --text-primary: #F1F5F9;
   --text-secondary: #CBD5E1;
   --text-muted: #94A3B8;
@@ -206,6 +209,7 @@
   --bg-card: #111827;
   --bg-elevated: #172033;
   --bg-subtle: #1A2333;
+  --bg-overview-row: var(--bg-subtle);
   --bg-search-pill: #182235;
   --bg-icon-soft: #172554;
   --brand-soft: #1E3A5F;
@@ -213,12 +217,12 @@
   --border-subtle: #1E293B;
   --border-strong: #3B4C66;
 
-  --heat-0: #182235;
-  --heat-0-border: #2A3852;
-  --heat-1: #1E3A5F;
-  --heat-2: #1D4ED8;
-  --heat-3: #3B82F6;
-  --heat-4: #93C5FD;
+  --heat-0: #131B2B;
+  --heat-0-border: #1F2B40;
+  --heat-1: #172554;
+  --heat-2: #1E40AF;
+  --heat-3: #2563EB;
+  --heat-4: #3B82F6;
 
   --cat-1: #60A5FA;
   --cat-2: #2DD4BF;
@@ -392,6 +396,12 @@
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-card);
   background-color: var(--bg-card);
+}
+
+.skeleton-metric {
+  display: inline-block;
+  background-color: var(--bg-subtle);
+  border-radius: 6px;
 }
 
 @keyframes pt-refresh-spin {

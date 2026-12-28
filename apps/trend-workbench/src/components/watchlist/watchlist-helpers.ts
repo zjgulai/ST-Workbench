@@ -1,14 +1,25 @@
 import type {
   SchedulerRunResponse,
   TopicRadarItem,
-} from "@/lib/api/topic-radar";
+  WorkspaceTopicCounts,
+} from "../../lib/api/topic-radar.ts";
 import {
   formatDataUpdatedAt,
+  heatDeltaText,
   isCoreUsablePriority,
   normalizePlatformValue,
   resolveFreshnessStatus,
   resolveUsagePriority,
-} from "@/lib/topic-radar";
+} from "../../lib/topic-radar.ts";
+
+const SPARKLINE_BUCKETS = 12;
+
+export function isActiveWatchlistItem(item: TopicRadarItem): boolean {
+  return (
+    item.status !== "archived" &&
+    (item.usage_priority ?? "").trim() !== "不建议使用"
+  );
+}
 
 export type SessionBatchRunRecord = Readonly<{
   id: string;
@@ -51,22 +62,53 @@ export function formatLastRefresh(item: TopicRadarItem): string {
   return formatted === "待首次刷新" ? "待更新" : formatted;
 }
 
-export function formatNextRefresh(item: TopicRadarItem): string {
-  return formatLocalDateTime(item.next_scheduled_at) ?? "待更新";
+export type FormatNextRefreshOptions = Readonly<{
+  schedulerEnabled?: boolean;
+  nowMs?: number;
+}>;
+
+export function formatNextRefresh(
+  item: TopicRadarItem,
+  options?: FormatNextRefreshOptions,
+): string {
+  if (!item.auto_update_enabled) return "已暂停自动";
+  if (options?.schedulerEnabled === false) return "按需手动触发";
+  if (!item.next_scheduled_at) return "按需手动触发";
+  const nextMs = new Date(item.next_scheduled_at).getTime();
+  const nowMs = options?.nowMs ?? Date.now();
+  if (!Number.isFinite(nextMs) || nextMs <= nowMs) return "按需手动触发";
+  return formatLocalDateTime(item.next_scheduled_at) ?? "按需手动触发";
 }
 
 export function freshnessNote(item: TopicRadarItem): string {
   const status = resolveFreshnessStatus(item);
-  if (status === "fresh") return "24 小时内已刷新";
-  if (status === "stale") return "超过 24 小时未刷新";
-  return "尚未完成首次刷新";
+  if (status === "fresh") return "时效正常";
+  if (status === "stale") return "距上次刷新已超 24 小时";
+  return "尚未采集基准值";
 }
+
+export const WATCHLIST_FRESHNESS_LABELS = {
+  fresh: "24h 内新鲜",
+  stale: "超期待补采",
+  unevaluated: "待首次刷新",
+} as const;
 
 export function freshnessLabel(item: TopicRadarItem): string {
   const status = resolveFreshnessStatus(item);
-  if (status === "fresh") return "今日鲜度正常";
-  if (status === "stale") return "超过 24 小时";
-  return "待首次刷新";
+  if (status === "fresh") return WATCHLIST_FRESHNESS_LABELS.fresh;
+  if (status === "stale") return WATCHLIST_FRESHNESS_LABELS.stale;
+  return WATCHLIST_FRESHNESS_LABELS.unevaluated;
+}
+
+export function formatWatchlistTrendWithUnit(
+  trend: string,
+  delta: number | null | undefined,
+): string {
+  const baseTrend = trend.trim() || "待观察";
+  if (delta === null || delta === undefined || !Number.isFinite(delta)) {
+    return baseTrend;
+  }
+  return `${baseTrend} · 热度 ${heatDeltaText(delta)}`;
 }
 
 export function freshnessDotVar(item: TopicRadarItem): string {
@@ -95,13 +137,25 @@ export type WatchlistKpiSummary = Readonly<{
   freshCount: number;
   staleCount: number;
   pendingCount: number;
+  dueRefreshCount: number;
 }>;
 
 export function buildWatchlistKpiSummary(
   items: readonly TopicRadarItem[],
+  topicCounts?: WorkspaceTopicCounts | null,
 ): WatchlistKpiSummary {
-  let monitoredCount = 0;
+  const activeItems = items.filter(isActiveWatchlistItem);
+  const monitoredItems = activeItems.filter(
+    (item) => item.status === "monitored",
+  );
+
   let corePriorityCount = 0;
+  for (const item of activeItems) {
+    if (isCoreUsablePriority(resolveUsagePriority(item))) {
+      corePriorityCount += 1;
+    }
+  }
+
   let autoEligibleCount = 0;
   let autoEnabledCount = 0;
   let manualFbCount = 0;
@@ -109,14 +163,7 @@ export function buildWatchlistKpiSummary(
   let staleCount = 0;
   let pendingCount = 0;
 
-  for (const item of items) {
-    if (item.status === "monitored") monitoredCount += 1;
-    if (
-      item.status !== "archived" &&
-      isCoreUsablePriority(resolveUsagePriority(item))
-    ) {
-      corePriorityCount += 1;
-    }
+  for (const item of monitoredItems) {
     const isFb = normalizePlatformValue(item.platform) === "facebook";
     if (isFb) {
       manualFbCount += 1;
@@ -130,15 +177,98 @@ export function buildWatchlistKpiSummary(
     else pendingCount += 1;
   }
 
+  const dueRefreshCount = staleCount + pendingCount;
+  const totalItems =
+    typeof topicCounts?.active_total === "number" &&
+    Number.isFinite(topicCounts.active_total)
+      ? topicCounts.active_total
+      : activeItems.length;
+  const monitoredCount =
+    typeof topicCounts?.retained_count === "number" &&
+    Number.isFinite(topicCounts.retained_count)
+      ? topicCounts.retained_count
+      : monitoredItems.length;
+  const resolvedAutoEnabled =
+    typeof topicCounts?.monitored_count === "number" &&
+    Number.isFinite(topicCounts.monitored_count)
+      ? topicCounts.monitored_count
+      : autoEnabledCount;
+
   return {
-    totalItems: items.length,
+    totalItems,
     monitoredCount,
     corePriorityCount,
     autoEligibleCount,
-    autoEnabledCount,
+    autoEnabledCount: resolvedAutoEnabled,
     manualFbCount,
     freshCount,
     staleCount,
     pendingCount,
+    dueRefreshCount,
+  };
+}
+
+function buildBucketSparkline(
+  items: readonly TopicRadarItem[],
+  pickIso: (item: TopicRadarItem) => string | null | undefined,
+): number[] {
+  const empty = Array.from({ length: SPARKLINE_BUCKETS }, () => 0);
+  const timestamps: number[] = [];
+  for (const item of items) {
+    const raw = pickIso(item);
+    if (!raw) continue;
+    const ms = new Date(raw).getTime();
+    if (Number.isFinite(ms)) timestamps.push(ms);
+  }
+  if (timestamps.length < 2) return empty;
+  const minMs = Math.min(...timestamps);
+  const maxMs = Math.max(...timestamps);
+  const span = maxMs - minMs;
+  if (span <= 0) return empty;
+  const buckets = new Array<number>(SPARKLINE_BUCKETS).fill(0);
+  for (const ts of timestamps) {
+    const ratio = (ts - minMs) / span;
+    const idx = Math.min(
+      SPARKLINE_BUCKETS - 1,
+      Math.max(0, Math.floor(ratio * SPARKLINE_BUCKETS)),
+    );
+    buckets[idx] += 1;
+  }
+  return buckets.filter((value) => value > 0).length >= 2 ? buckets : empty;
+}
+
+export type WatchlistSparklines = Readonly<{
+  monitored: readonly number[];
+  autoEnabled: readonly number[];
+  dueRefresh: readonly number[];
+}>;
+
+export function buildWatchlistSparklines(
+  items: readonly TopicRadarItem[],
+): WatchlistSparklines {
+  const monitoredItems = items.filter(
+    (item) => isActiveWatchlistItem(item) && item.status === "monitored",
+  );
+  const autoItems = monitoredItems.filter(
+    (item) =>
+      normalizePlatformValue(item.platform) !== "facebook" &&
+      item.auto_update_enabled,
+  );
+  const dueItems = monitoredItems.filter(
+    (item) => resolveFreshnessStatus(item) !== "fresh",
+  );
+  return {
+    monitored: buildBucketSparkline(
+      monitoredItems,
+      (item) => item.updated_at || item.created_at,
+    ),
+    autoEnabled: buildBucketSparkline(
+      autoItems,
+      (item) => item.last_collected_at || item.updated_at,
+    ),
+    dueRefresh: buildBucketSparkline(
+      dueItems,
+      (item) => item.last_collected_at || item.updated_at || item.created_at,
+    ),
   };
 }

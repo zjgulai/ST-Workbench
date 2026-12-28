@@ -1,6 +1,7 @@
 import type {
   ViralMechanismCluster,
   ViralThreeActSegment,
+  ViralsSummary,
 } from "@/lib/api/trend-workbench";
 
 export const ACT_TIMECODES = ["00-03s", "03-15s", "15-30s"] as const;
@@ -24,17 +25,50 @@ export function resolveRecommendationDotVar(label: string): string {
 
 export function summarizeViralMechanisms(
   mechanisms: readonly ViralMechanismCluster[],
-): Readonly<{ priorityCount: number; evergreenCount: number }> {
+  summary?: ViralsSummary | null,
+): Readonly<{
+  priorityCount: number;
+  evergreenCount: number;
+  seasonalCount: number;
+  totalCount: number;
+}> {
+  const fromSummary = summary?.mechanism_summary;
+  if (
+    fromSummary &&
+    typeof fromSummary.priority_count === "number" &&
+    typeof fromSummary.evergreen_count === "number" &&
+    typeof fromSummary.seasonal_count === "number"
+  ) {
+    return {
+      priorityCount: fromSummary.priority_count,
+      evergreenCount: fromSummary.evergreen_count,
+      seasonalCount: fromSummary.seasonal_count,
+      totalCount:
+        typeof fromSummary.total_mechanisms === "number"
+          ? fromSummary.total_mechanisms
+          : fromSummary.priority_count +
+            fromSummary.evergreen_count +
+            fromSummary.seasonal_count,
+    };
+  }
   let priorityCount = 0;
   let evergreenCount = 0;
+  let seasonalCount = 0;
   for (const item of mechanisms) {
     if (item.is_high_replicable_low_saturation) {
       priorityCount += 1;
-    } else if (!item.is_seasonal_skewed) {
+    } else if (item.is_seasonal_skewed) {
+      seasonalCount += 1;
+    } else {
       evergreenCount += 1;
     }
   }
-  return { priorityCount, evergreenCount };
+  return {
+    priorityCount,
+    evergreenCount,
+    seasonalCount,
+    totalCount: priorityCount + evergreenCount + seasonalCount,
+  };
 }
 
 export function buildViralOutlineText(

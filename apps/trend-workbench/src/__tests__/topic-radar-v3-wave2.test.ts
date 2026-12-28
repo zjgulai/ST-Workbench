@@ -437,8 +437,8 @@ test("Wave 2 analytics helpers build matrix, triage progress and native platform
   const pendingCell = ukRow.cells.find(
     (cell) => cell.productLineBase === "喂养",
   );
-  assert.equal(pendingCell?.isGap, false);
-  assert.equal(pendingCell?.status, "thin");
+  assert.equal(pendingCell?.isGap, true);
+  assert.equal(pendingCell?.status, "gap");
   const deRow = matrix.rows.find((row) => row.countryCode === "DE");
   assert.equal(
     deRow?.cells.every((cell) => cell.hasCell === false),
@@ -554,7 +554,7 @@ test("Wave 2 UI components wire v4.0 Powertools analytics, candidate triage queu
   for (const expected of [
     "各品线 MC 待筛候选池",
     "品线 MC 负责人",
-    "保留+监测",
+    "保留监测",
     "仅保留",
     "剔除",
     "onOpenDrawer",

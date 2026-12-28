@@ -13,7 +13,6 @@ import {
   buildProductLineMatrixView,
   formatCaliberMetric,
   platformNativeTitle,
-  summarizeAnalyticsBoundary,
 } from "@/lib/topic-radar-analytics";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import {
@@ -218,7 +217,10 @@ export function AnalyticsPanel({
         const pendingText = formatCount(cell.pendingCount) ?? "未测";
         let tooltipMeta = "未测";
         if (cell.hasCell && cell.isGap) {
-          tooltipMeta = "0 词 · 点击带入 SEO 词表补词";
+          tooltipMeta =
+            (cell.pendingCount ?? 0) > 0
+              ? `保留 0 词（待筛 ${pendingText}）· 点击带入 SEO 词表补词`
+              : "0 词 · 点击带入 SEO 词表补词";
         } else if (cell.hasCell) {
           const thinSuffix = cell.status === "thin" ? " · 样本不足" : "";
           tooltipMeta = `保留 ${retainedText} 词 · 监测 ${monitoredText} · 待筛 ${pendingText}${thinSuffix}`;
@@ -240,6 +242,12 @@ export function AnalyticsPanel({
           ),
           tooltipTitle: `${countryText} · ${productLineLabel}`,
           tooltipMeta,
+          cellPrimaryText: cell.hasCell
+            ? `${formatCount(cell.retainedCount ?? 0) ?? "0"} 词`
+            : "未测",
+          cellSecondaryText: cell.hasCell
+            ? `${formatCount(cell.monitoredCount ?? 0) ?? "0"} 监测`
+            : undefined,
         });
       });
     });
@@ -345,6 +353,21 @@ export function AnalyticsPanel({
 
   const networkLabel =
     analytics.network_mode === "live" ? "实时采集" : "系统示例";
+  const authoritativeGapCount =
+    analytics.topic_counts?.gap_cell_count ??
+    analytics.product_line_country_matrix?.gap_cells ??
+    heatmapData.gapCells.length;
+  const totalSummaryText =
+    formatCount(analytics.topic_counts?.active_total ?? analytics.total) ?? "未测";
+  const coveredCount = matrix
+    ? Math.max(
+        0,
+        matrix.rows.length * matrix.productLines.length - authoritativeGapCount,
+      )
+    : analytics.country_category_matrix?.covered_cells;
+  const coveredSummaryText = formatCount(coveredCount) ?? "未测";
+  const gapSummaryText = formatCount(authoritativeGapCount) ?? "0";
+  const topBannerSummary = `全量词条 ${totalSummaryText} 条 · 已覆盖 ${coveredSummaryText} 格 · 缺词 ${gapSummaryText} 格`;
   const matrixHeading = matrix
     ? `${matrix.rows.length} 个市场 × ${matrix.productLines.length} 大品线(P0/P1) 覆盖矩阵`
     : "市场与品线关键词覆盖矩阵";
@@ -358,9 +381,7 @@ export function AnalyticsPanel({
           >
             {networkLabel}
           </StatusBadge>
-          <span className="tabular-nums">
-            {summarizeAnalyticsBoundary(analytics)}
-          </span>
+          <span className="tabular-nums">{topBannerSummary}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link
@@ -405,20 +426,23 @@ export function AnalyticsPanel({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2 text-[12px] leading-[18px]">
-            <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span
+              data-testid="analytics-matrix-gap-badge"
+              className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]"
+            >
               <span
                 aria-hidden="true"
                 className="status-dot"
                 style={{
                   backgroundColor:
-                    heatmapData.gapCells.length > 0
+                    authoritativeGapCount > 0
                       ? "var(--dot-danger)"
                       : "var(--dot-healthy)",
                 }}
               />
               <span className="tabular-nums font-medium text-[var(--text-primary)]">
-                {heatmapData.gapCells.length > 0
-                  ? `${heatmapData.gapCells.length} 处缺口`
+                {authoritativeGapCount > 0
+                  ? `缺词 ${authoritativeGapCount} 格`
                   : "无空白缺口"}
               </span>
             </span>
@@ -433,7 +457,7 @@ export function AnalyticsPanel({
               cells={heatmapData.cells}
               legendLabels={["缺口 / 较少", "覆盖充足"]}
               ariaLabel="各市场与五大品线关键词覆盖离散矩阵"
-              summaryText={`共 ${matrix.rows.length} 个市场，${matrix.productLines.length} 条品线，当前 ${heatmapData.gapCells.length} 个空白缺口格。`}
+              summaryText={`共 ${matrix.rows.length} 个市场，${matrix.productLines.length} 条品线，当前缺词 ${authoritativeGapCount} 格。`}
               onCellClick={handleHeatmapCellClick}
             />
 

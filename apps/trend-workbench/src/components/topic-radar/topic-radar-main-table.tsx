@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { TopicRadarItem } from "@/lib/api/topic-radar";
 import {
   HASHTAG_COLUMNS,
@@ -9,18 +10,16 @@ import {
   formatAudienceList,
   formatCategoryList,
   formatChannelList,
-  formatDataOrigin,
   formatDataUpdatedAt,
   formatHashtag,
   formatMeaning,
   formatOwner,
-  formatPrimaryVolume,
   resolveCountry,
-  resolveDataOrigin,
   resolveHeatTrend,
   resolveRelevance,
   resolveStatCaliber,
   resolveTagType,
+  resolveThreeStateVolumeDisplay,
   resolveUsagePriority,
   toPlatformShortCode,
   trendBadgeVariant,
@@ -58,6 +57,7 @@ export type TopicRadarMainTableProps = Readonly<{
   totalPages: number;
   sortBy?: string;
   sortDir?: TableSortDir;
+  isFetching?: boolean;
   onToggleSort?: (sortKey: string) => void;
   volumeDeltas: Readonly<Record<string, VolumeDeltaEntry | undefined>>;
   refreshingItemId: string | null;
@@ -128,28 +128,6 @@ function trendTextClass(trend: string): string {
   if (variant === "info") return "text-[var(--info-fg)]";
   if (variant === "warning") return "text-[var(--warning-fg)]";
   return "text-[var(--text-secondary)]";
-}
-
-function volumePrimaryAndUnit(item: TopicRadarItem): {
-  primary: string;
-  secondary: string;
-} {
-  const caliber = resolveStatCaliber(item);
-  if (caliber === "不可获取") {
-    return { primary: "不可获取", secondary: "平台未开放" };
-  }
-  const base = formatPrimaryVolume(item);
-  if (base === "未测") {
-    return { primary: "待采集", secondary: caliber };
-  }
-  if (caliber === "帖子量") return { primary: base, secondary: "帖 · 帖子量" };
-  if (caliber === "浏览量") return { primary: base, secondary: "次 · 浏览量" };
-  if (caliber === "视频量") return { primary: base, secondary: "条 · 视频量" };
-  return { primary: base, secondary: caliber };
-}
-
-function isLiveItem(item: TopicRadarItem): boolean {
-  return (item.data_origin ?? "").trim().startsWith("live_");
 }
 
 function InlinePrioritySelect({
@@ -223,7 +201,8 @@ function renderFullCell(
   onChangePriority: (item: TopicRadarItem, nextPriority: string) => void,
 ): ReactNode {
   switch (key) {
-    case "hashtag":
+    case "hashtag": {
+      const volDisplay = resolveThreeStateVolumeDisplay(item);
       return (
         <div className="flex items-center gap-2">
           <span className="font-mono text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
@@ -231,11 +210,17 @@ function renderFullCell(
               formatHashtag(item.hashtag_display ?? item.keyword),
             )}
           </span>
-          <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
-            {formatDataOrigin(resolveDataOrigin(item))}
+          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] leading-[16px] font-medium text-[var(--text-secondary)]">
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{ backgroundColor: volDisplay.dotVar }}
+            />
+            {volDisplay.badgeLabel}
           </span>
         </div>
       );
+    }
     case "meaning_zh":
       return (
         <span className="text-[var(--text-secondary)]">
@@ -243,19 +228,19 @@ function renderFullCell(
         </span>
       );
     case "primary_volume": {
-      const vol = volumePrimaryAndUnit(item);
+      const volDisplay = resolveThreeStateVolumeDisplay(item);
       return (
         <div className="num-stacked-cell">
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
-            <span>{vol.primary}</span>
+          <span className="inline-flex items-center gap-1.5 text-[13px] leading-[17px] font-semibold text-[var(--text-primary)]">
+            <span>{volDisplay.primaryText}</span>
             <VolumeDeltaPulse
               itemId={item.id}
               delta={deltaEntry?.delta ?? null}
               pulseKey={deltaEntry?.pulseKey}
             />
           </span>
-          <span className="text-[11px] text-[var(--text-muted)]">
-            {vol.secondary}
+          <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
+            {volDisplay.secondaryText}
           </span>
         </div>
       );
@@ -351,6 +336,7 @@ export function TopicRadarMainTable({
   totalPages,
   sortBy = "default",
   sortDir,
+  isFetching = false,
   onToggleSort,
   volumeDeltas,
   refreshingItemId,
@@ -363,17 +349,48 @@ export function TopicRadarMainTable({
   onNextPage,
 }: TopicRadarMainTableProps) {
   const sortState = { sortBy, sortDir };
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px] text-[var(--text-muted)]">
-        <p className="tabular-nums">
-          共 {total} 条 · 第 {currentPage} / {totalPages} 页 · 每页 {limit} 条
-        </p>
-        <p>点击任意行打开右侧详情抽屉；点击优先级可直接原地修改。</p>
-      </div>
+    <div className="flex flex-col gap-2.5">
+      {viewMode === "full" ? (
+        <div className="flex h-[32px] items-center justify-between gap-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3 text-[12px] leading-[18px] text-[var(--text-muted)]">
+          <span>共 15 列 · 左右滑动查看完整底表</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="向左滚动表格"
+              onClick={() =>
+                scrollContainerRef.current?.scrollBy({
+                  left: -360,
+                  behavior: "smooth",
+                })
+              }
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <Icon icon={ChevronLeft} size={13} />
+            </button>
+            <button
+              type="button"
+              aria-label="向右滚动表格"
+              onClick={() =>
+                scrollContainerRef.current?.scrollBy({
+                  left: 360,
+                  behavior: "smooth",
+                })
+              }
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <Icon icon={ChevronRight} size={13} />
+            </button>
+          </div>
+        </div>
+      ) : null}
 
-      <div className="powertools-card max-h-[74vh] overflow-auto">
+      <div
+        ref={scrollContainerRef}
+        className="powertools-card max-h-[74vh] overflow-auto"
+      >
         {viewMode === "compact" ? (
           <table className="w-full min-w-[980px] border-collapse text-left text-[13px] leading-[20px]">
             <caption className="sr-only">Hashtag 词库精简 8 列视图</caption>
@@ -383,13 +400,17 @@ export function TopicRadarMainTable({
                   const ariaSort = column.sortKey
                     ? getColumnAriaSort(sortState, column.sortKey)
                     : undefined;
+                  const isSortFetching = Boolean(
+                    isFetching && ariaSort && ariaSort !== "none",
+                  );
                   return (
                     <th
                       key={column.key}
                       scope="col"
                       aria-sort={ariaSort}
+                      data-sort-fetching={isSortFetching ? "true" : undefined}
                       className={cn(
-                        "sticky top-0 z-10 whitespace-nowrap bg-[var(--bg-card)] px-4 py-3 font-medium",
+                        "sticky top-0 z-10 whitespace-nowrap bg-[var(--bg-card)] px-3.5 py-2 font-medium",
                         column.align === "right" ? "text-right" : "text-left",
                       )}
                     >
@@ -421,6 +442,13 @@ export function TopicRadarMainTable({
                                 : "text-[var(--brand-primary)]"
                             }
                           />
+                          {isSortFetching ? (
+                            <Icon
+                              icon={RefreshCw}
+                              size={11}
+                              className="animate-spin text-[var(--brand-primary)]"
+                            />
+                          ) : null}
                         </button>
                       ) : (
                         column.label
@@ -433,7 +461,7 @@ export function TopicRadarMainTable({
             <tbody className="divide-y divide-[var(--border-hairline)]">
               {items.map((item) => {
                 const status = statusMeta(item);
-                const vol = volumePrimaryAndUnit(item);
+                const volDisplay = resolveThreeStateVolumeDisplay(item);
                 const deltaEntry = volumeDeltas[item.id];
                 const isFacebook = item.platform === "facebook";
                 const isRefreshing = refreshingItemId === item.id;
@@ -457,34 +485,30 @@ export function TopicRadarMainTable({
                         onOpenDrawer(item);
                       }
                     }}
-                    className="h-[54px] cursor-pointer align-middle transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
+                    className="h-[46px] cursor-pointer align-middle transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
                   >
-                    <td className="px-4 py-2.5">
+                    <td className="px-3.5 py-1.5">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-[13px] leading-[18px] font-semibold whitespace-nowrap text-[var(--text-primary)]">
                             {hashtag}
                           </span>
-                          {isLiveItem(item) ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] leading-[16px] font-medium text-[var(--success-fg)]">
-                              <span
-                                aria-hidden="true"
-                                className="status-dot"
-                                style={{
-                                  backgroundColor: "var(--dot-healthy)",
-                                }}
-                              />
-                              实时
-                            </span>
-                          ) : null}
+                          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] leading-[16px] font-medium text-[var(--text-secondary)]">
+                            <span
+                              aria-hidden="true"
+                              className="status-dot"
+                              style={{ backgroundColor: volDisplay.dotVar }}
+                            />
+                            {volDisplay.badgeLabel}
+                          </span>
                         </div>
-                        <p className="mt-0.5 max-w-[220px] truncate text-[12px] leading-[16px] text-[var(--text-muted)]">
+                        <p className="max-w-[220px] truncate text-[11px] leading-[15px] text-[var(--text-muted)]">
                           {meaning}
                         </p>
                       </div>
                     </td>
 
-                    <td className="px-4 py-2.5 whitespace-nowrap">
+                    <td className="px-3.5 py-1.5 whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]">
                         <span
                           aria-hidden="true"
@@ -495,32 +519,32 @@ export function TopicRadarMainTable({
                       </span>
                     </td>
 
-                    <td className="px-4 py-2.5 whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-secondary)]">
+                    <td className="px-3.5 py-1.5 whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-secondary)]">
                       {countryDisplay(resolveCountry(item))} ·{" "}
                       {toPlatformShortCode(item.platform)}
                     </td>
 
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    <td className="px-3.5 py-1.5 text-right whitespace-nowrap">
                       <div className="num-stacked-cell">
-                        <span className="inline-flex items-center justify-end gap-1.5 text-[13px] font-semibold text-[var(--text-primary)]">
-                          <span>{vol.primary}</span>
+                        <span className="inline-flex items-center justify-end gap-1.5 text-[13px] leading-[17px] font-semibold text-[var(--text-primary)]">
+                          <span>{volDisplay.primaryText}</span>
                           <VolumeDeltaPulse
                             itemId={item.id}
                             delta={deltaEntry?.delta ?? null}
                             pulseKey={deltaEntry?.pulseKey}
                           />
                         </span>
-                        <span className="text-[11px] text-[var(--text-muted)]">
-                          {vol.secondary}
+                        <span className="text-[11px] leading-[15px] text-[var(--text-muted)]">
+                          {volDisplay.secondaryText}
                         </span>
                       </div>
                     </td>
 
-                    <td className="px-4 py-2.5 whitespace-nowrap text-[12px] font-medium">
+                    <td className="px-3.5 py-1.5 whitespace-nowrap text-[12px] font-medium">
                       <span className={trendTextClass(trend)}>{trend}</span>
                     </td>
 
-                    <td className="px-4 py-2.5 whitespace-nowrap">
+                    <td className="px-3.5 py-1.5 whitespace-nowrap">
                       <InlinePrioritySelect
                         item={item}
                         busy={savingPriorityItemId === item.id}
@@ -528,14 +552,14 @@ export function TopicRadarMainTable({
                       />
                     </td>
 
-                    <td className="max-w-[160px] truncate px-4 py-2.5 text-[12px] text-[var(--text-secondary)]">
+                    <td className="max-w-[160px] truncate px-3.5 py-1.5 text-[12px] text-[var(--text-secondary)]">
                       {sanitizeDisplayText(
                         formatChannelList(item.marketing_channels),
                       )}
                     </td>
 
                     <td
-                      className="px-4 py-2.5 text-right whitespace-nowrap"
+                      className="px-3.5 py-1.5 text-right whitespace-nowrap"
                       onClick={(event) => event.stopPropagation()}
                     >
                       <div className="inline-flex items-center justify-end gap-1">
@@ -594,14 +618,22 @@ export function TopicRadarMainTable({
                   const ariaSort = sortKey
                     ? getColumnAriaSort(sortState, sortKey)
                     : undefined;
+                  const isSortFetching = Boolean(
+                    isFetching && ariaSort && ariaSort !== "none",
+                  );
                   const isRight = column.key === "primary_volume";
+                  const isStickyFirst = column.key === "hashtag";
                   return (
                     <th
                       key={column.key}
                       scope="col"
                       aria-sort={ariaSort}
+                      data-sort-fetching={isSortFetching ? "true" : undefined}
                       className={cn(
-                        "sticky top-0 z-10 whitespace-nowrap bg-[var(--bg-card)] px-3 py-3 font-medium",
+                        "sticky top-0 whitespace-nowrap bg-[var(--bg-card)] px-3.5 py-2 font-medium",
+                        isStickyFirst
+                          ? "left-0 z-30 border-r border-[var(--border-hairline)]"
+                          : "z-10",
                         isRight ? "text-right" : "text-left",
                       )}
                     >
@@ -631,6 +663,13 @@ export function TopicRadarMainTable({
                                 : "text-[var(--brand-primary)]"
                             }
                           />
+                          {isSortFetching ? (
+                            <Icon
+                              icon={RefreshCw}
+                              size={11}
+                              className="animate-spin text-[var(--brand-primary)]"
+                            />
+                          ) : null}
                         </button>
                       ) : (
                         column.label
@@ -652,27 +691,33 @@ export function TopicRadarMainTable({
                       onOpenDrawer(item);
                     }
                   }}
-                  className="h-[54px] cursor-pointer align-middle transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
+                  className="group h-[46px] cursor-pointer align-middle transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
                 >
-                  {HASHTAG_COLUMNS.map((column) => (
-                    <td
-                      key={`${item.id}-${column.key}`}
-                      className={cn(
-                        "px-3 py-2.5 whitespace-nowrap",
-                        column.key === "primary_volume"
-                          ? "text-right"
-                          : "text-left",
-                      )}
-                    >
-                      {renderFullCell(
-                        item,
-                        column.key,
-                        volumeDeltas[item.id],
-                        savingPriorityItemId === item.id,
-                        onChangePriority,
-                      )}
-                    </td>
-                  ))}
+                  {HASHTAG_COLUMNS.map((column) => {
+                    const isStickyFirst = column.key === "hashtag";
+                    return (
+                      <td
+                        key={`${item.id}-${column.key}`}
+                        className={cn(
+                          "px-3.5 py-1.5 whitespace-nowrap",
+                          isStickyFirst
+                            ? "sticky left-0 z-10 border-r border-[var(--border-hairline)] bg-[var(--bg-card)] group-hover:bg-[var(--bg-subtle)]"
+                            : undefined,
+                          column.key === "primary_volume"
+                            ? "text-right"
+                            : "text-left",
+                        )}
+                      >
+                        {renderFullCell(
+                          item,
+                          column.key,
+                          volumeDeltas[item.id],
+                          savingPriorityItemId === item.id,
+                          onChangePriority,
+                        )}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

@@ -16,11 +16,10 @@ import {
   ClipboardList,
   Copy,
   Download,
-  FileText,
   Lock,
   RefreshCw,
   Save,
-  ShieldCheck,
+  X,
 } from "lucide-react";
 import {
   downloadDraftExport,
@@ -51,7 +50,6 @@ import {
   deriveDraftSignoffPrompt,
   reduceDraftSignoffMachine,
 } from "@/lib/machines/draftSignoffMachine";
-import { HeroKpiCard } from "@/components/powertools/HeroKpiCard";
 import {
   SpringSegmentedTabs,
   type SegmentedTabItem,
@@ -59,7 +57,6 @@ import {
 import { PageHeader } from "@/components/ui/page-header";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
-import { InputField } from "@/components/ui/input-field";
 import {
   StatusBadge,
   type StatusBadgeVariant,
@@ -86,6 +83,8 @@ type DraftDetailExtra = Readonly<{
 
 type ParagraphSpec = Readonly<{
   field: ScriptSegmentKey;
+  segmentTestKey: "hook" | "body" | "cta";
+  timecode: string;
   label: string;
   copyAriaLabel: string;
   copyKey: ParagraphCopyKey;
@@ -104,6 +103,8 @@ const DRAFT_VIEW_TABS: readonly SegmentedTabItem[] = [
 const KOC_PARAGRAPHS: readonly ParagraphSpec[] = [
   {
     field: "hook_00_03s",
+    segmentTestKey: "hook",
+    timecode: "00-03s",
     label: "0-3 秒开场",
     copyAriaLabel: "复制开场 0-3 秒",
     copyKey: "koc-hook",
@@ -111,6 +112,8 @@ const KOC_PARAGRAPHS: readonly ParagraphSpec[] = [
   },
   {
     field: "body_03_20s",
+    segmentTestKey: "body",
+    timecode: "03-20s",
     label: "3-20 秒痛点与体验",
     copyAriaLabel: "复制痛点与体验 3-20 秒",
     copyKey: "koc-body",
@@ -118,6 +121,8 @@ const KOC_PARAGRAPHS: readonly ParagraphSpec[] = [
   },
   {
     field: "cta_20_30s",
+    segmentTestKey: "cta",
+    timecode: "20-30s",
     label: "20-30 秒结尾引导",
     copyAriaLabel: "复制结尾引导 20-30 秒",
     copyKey: "koc-cta",
@@ -128,6 +133,8 @@ const KOC_PARAGRAPHS: readonly ParagraphSpec[] = [
 const OFFICIAL_PARAGRAPHS: readonly ParagraphSpec[] = [
   {
     field: "hook_00_03s",
+    segmentTestKey: "hook",
+    timecode: "00-03s",
     label: "0-3 秒开场",
     copyAriaLabel: "复制开场 0-3 秒",
     copyKey: "official-hook",
@@ -135,6 +142,8 @@ const OFFICIAL_PARAGRAPHS: readonly ParagraphSpec[] = [
   },
   {
     field: "body_03_20s",
+    segmentTestKey: "body",
+    timecode: "03-20s",
     label: "3-20 秒产品解答",
     copyAriaLabel: "复制产品解答 3-20 秒",
     copyKey: "official-body",
@@ -142,6 +151,8 @@ const OFFICIAL_PARAGRAPHS: readonly ParagraphSpec[] = [
   },
   {
     field: "cta_20_30s",
+    segmentTestKey: "cta",
+    timecode: "20-30s",
     label: "20-30 秒结尾引导",
     copyAriaLabel: "复制结尾引导 20-30 秒",
     copyKey: "official-cta",
@@ -187,6 +198,13 @@ function parseEmbeddedHashtagText(raw: string): string[] {
     result.push(`#${cleaned}`);
   }
   return result;
+}
+
+function mergeHashtagLists(
+  existing: readonly string[],
+  incoming: readonly string[],
+): string[] {
+  return parseEmbeddedHashtagText([...existing, ...incoming].join(" "));
 }
 
 function draftSyncKey(draft: DraftItem): string {
@@ -297,6 +315,7 @@ export function DraftsWorkbench() {
   const [officialScript, setOfficialScript] = useState<DraftIdentityScript>({});
   const [checklist, setChecklist] = useState<DraftApprovalChecklistItem[]>([]);
   const [embeddedHashtagText, setEmbeddedHashtagText] = useState("");
+  const [hashtagInputDraft, setHashtagInputDraft] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
@@ -325,21 +344,32 @@ export function DraftsWorkbench() {
     queryFn: () => fetchDrafts({ limit: 100 }),
   });
 
-  const draftQuery = useQuery({
-    queryKey: ["trend-workbench", "draft", selectedDraftId],
-    queryFn: async () => {
-      if (!selectedDraftId) {
-        throw new Error("未选择脚本");
-      }
-      return fetchDraft(selectedDraftId);
-    },
-    enabled: Boolean(selectedDraftId),
-  });
-
   const drafts = useMemo(
     () => draftsQuery.data?.items ?? draftsQuery.data?.drafts ?? [],
     [draftsQuery.data],
   );
+
+  const preferredAutoDraftId = useMemo(() => {
+    if (selectedDraftId || drafts.length === 0) return null;
+    const preferred = prefill.briefId
+      ? drafts.find((entry) => entry.brief_id === prefill.briefId)
+      : undefined;
+    return (preferred ?? drafts[0]).id;
+  }, [selectedDraftId, drafts, prefill.briefId]);
+
+  const effectiveDraftId = selectedDraftId ?? preferredAutoDraftId;
+
+  const draftQuery = useQuery({
+    queryKey: ["trend-workbench", "draft", effectiveDraftId],
+    queryFn: async () => {
+      if (!effectiveDraftId) {
+        throw new Error("未选择脚本");
+      }
+      return fetchDraft(effectiveDraftId);
+    },
+    enabled: Boolean(effectiveDraftId),
+  });
+
   const draft = draftQuery.data?.draft ?? null;
   const detailExtra = draftQuery.data as unknown as
     | DraftDetailExtra
@@ -380,6 +410,7 @@ export function DraftsWorkbench() {
     setOfficialScript({ ...(nextDraft.official_script ?? {}) });
     setChecklist(nextChecklist);
     setEmbeddedHashtagText((nextDraft.embedded_hashtags ?? []).join(" "));
+    setHashtagInputDraft("");
     setHashtagCopyState("idle");
     setParagraphCopyState({});
     setFullCopyState({});
@@ -646,6 +677,17 @@ export function DraftsWorkbench() {
     ) {
       return;
     }
+    const hashtagsToSave =
+      hashtagInputDraft.trim().length > 0
+        ? mergeHashtagLists(
+            activeHashtags,
+            parseEmbeddedHashtagText(hashtagInputDraft),
+          )
+        : activeHashtags;
+    if (hashtagInputDraft.trim().length > 0) {
+      setEmbeddedHashtagText(hashtagsToSave.join(" "));
+      setHashtagInputDraft("");
+    }
     setFeedback(null);
     setErrorText(null);
     dispatchSignoff({ type: "START_SAVE" });
@@ -662,7 +704,7 @@ export function DraftsWorkbench() {
           body_03_20s: officialScript.body_03_20s ?? "",
           cta_20_30s: officialScript.cta_20_30s ?? "",
         },
-        embedded_hashtags: activeHashtags,
+        embedded_hashtags: hashtagsToSave,
         approval_checklist: checklist.map(({ id, checked }) => ({
           id,
           checked,
@@ -746,16 +788,38 @@ export function DraftsWorkbench() {
     dispatchSignoff({ type: "EDIT_TEXT" });
   }
 
-  function handleHashtagTextChange(value: string): void {
+  function commitHashtagTokens(rawTokens: string): void {
     if (isLocked || !canTransitionDraftSignoff(signoffState, "EDIT_TEXT")) {
       return;
     }
-    setEmbeddedHashtagText(value);
+    const incoming = parseEmbeddedHashtagText(rawTokens);
+    setHashtagInputDraft("");
+    if (incoming.length === 0) return;
+    const merged = mergeHashtagLists(activeHashtags, incoming);
+    if (
+      merged.length === activeHashtags.length &&
+      merged.every((tag, idx) => tag === activeHashtags[idx])
+    ) {
+      return;
+    }
+    setEmbeddedHashtagText(merged.join(" "));
+    dispatchSignoff({ type: "EDIT_TEXT" });
+  }
+
+  function removeHashtagChip(tagToRemove: string): void {
+    if (isLocked || !canTransitionDraftSignoff(signoffState, "EDIT_TEXT")) {
+      return;
+    }
+    const target = tagToRemove.toLowerCase();
+    const nextTags = activeHashtags.filter(
+      (tag) => tag.toLowerCase() !== target,
+    );
+    setEmbeddedHashtagText(nextTags.join(" "));
     dispatchSignoff({ type: "EDIT_TEXT" });
   }
 
   function renderDraftRow(entry: DraftItem): ReactNode {
-    const selected = entry.id === selectedDraftId;
+    const selected = entry.id === effectiveDraftId;
     const rowStatus = draftStatusMeta(entry.status);
     const title = entry.brief_title ?? entry.brief?.title ?? "未命名脚本";
     return (
@@ -834,7 +898,39 @@ export function DraftsWorkbench() {
     );
   }
 
-  function renderDisclosureBar(kind: "koc" | "official"): ReactNode {
+  function renderBottomCopyBar(kind: "koc" | "official"): ReactNode {
+    const copyKey: FullCopyKey = kind === "koc" ? "koc-full" : "official-full";
+    const copyState = fullCopyState[copyKey] ?? "idle";
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+        <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+          {kind === "koc" ? "达人种草稿完整复制" : "品牌官方稿完整复制"}
+        </span>
+        <div className="flex items-center gap-2">
+          {copyState === "failed" ? (
+            <span className="text-[12px] leading-[18px] text-[var(--danger-fg)]">
+              复制失败
+            </span>
+          ) : null}
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => handleCopyFullColumn(kind)}
+            className={DISABLED_BUTTON_CLASS}
+          >
+            <Icon icon={copyState === "copied" ? Check : Copy} size={13} />
+            {copyState === "copied" ? "已复制" : "复制含合规标识全文"}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderDisclosureBar(
+    kind: "koc" | "official",
+    stretchHeight = false,
+  ): ReactNode {
     const isKoc = kind === "koc";
     const script = isKoc ? kocScript : officialScript;
     const disclosureLabel =
@@ -843,7 +939,12 @@ export function DraftsWorkbench() {
       officialScript.official_channel_marker?.trim() || "未测";
 
     return (
-      <div className="rounded-[10px] bg-[var(--warning-bg)] px-3.5 py-2.5">
+      <div
+        className={cn(
+          "rounded-[10px] bg-[var(--warning-bg)] px-3.5 py-2.5",
+          stretchHeight && "h-full",
+        )}
+      >
         <p className="text-[13px] leading-[20px] font-semibold text-[var(--text-primary)]">
           当地广告合作标识：{disclosureLabel || "未测"}
         </p>
@@ -859,6 +960,7 @@ export function DraftsWorkbench() {
   function renderSegmentCell(
     kind: "koc" | "official",
     paragraph: ParagraphSpec,
+    withTopDivider = false,
   ): ReactNode {
     const script = kind === "koc" ? kocScript : officialScript;
     const text = scriptFieldValue(script, paragraph.field);
@@ -867,13 +969,23 @@ export function DraftsWorkbench() {
     const copyDisabled = text.trim().length === 0;
 
     return (
-      <div key={paragraph.copyKey} className="flex min-w-0 flex-col gap-1.5">
+      <div
+        key={paragraph.copyKey}
+        data-testid={`draft-segment-${kind}-${paragraph.segmentTestKey}`}
+        className={cn(
+          "flex min-w-0 flex-col gap-1.5",
+          withTopDivider && "border-t border-[var(--border-subtle)] pt-3",
+        )}
+      >
         <div className="flex items-center justify-between gap-2">
           <label
             htmlFor={textareaId}
-            className="text-[13px] leading-[18px] font-medium tabular-nums text-[var(--text-secondary)]"
+            className="inline-flex items-center gap-1.5 text-[13px] leading-[18px] font-medium tabular-nums text-[var(--text-secondary)]"
           >
-            {paragraph.label}
+            <span className="font-mono text-[11px] font-semibold text-[var(--text-muted)]">
+              {paragraph.timecode}
+            </span>
+            <span>{paragraph.label}</span>
           </label>
           <div className="flex items-center gap-2">
             {copyState === "failed" ? (
@@ -914,32 +1026,37 @@ export function DraftsWorkbench() {
   function renderScriptCanvas(): ReactNode {
     if (viewMode === "split") {
       return (
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-8">
-            <div className="flex min-w-0 flex-col gap-2.5">
-              {renderColumnHeader("koc")}
-              {renderDisclosureBar("koc")}
-            </div>
-            <div className="flex min-w-0 flex-col gap-2.5">
-              {renderColumnHeader("official")}
-              {renderDisclosureBar("official")}
-            </div>
-          </div>
+        <div
+          data-testid="drafts-split-grid"
+          className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2"
+        >
+          <h3
+            id="draft-column-koc"
+            className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
+          >
+            达人种草稿（第一人称真实体验）
+          </h3>
+          <h3
+            id="draft-column-official"
+            className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]"
+          >
+            品牌官方稿（专业解答与安全说明）
+          </h3>
 
-          {KOC_PARAGRAPHS.map((kocParagraph, index) => {
-            const officialParagraph = OFFICIAL_PARAGRAPHS[index];
-            return (
-              <div
-                key={kocParagraph.field}
-                className="grid grid-cols-1 gap-5 border-t border-[var(--border-subtle)] pt-4 lg:grid-cols-2 lg:gap-8"
-              >
-                {renderSegmentCell("koc", kocParagraph)}
-                {officialParagraph
-                  ? renderSegmentCell("official", officialParagraph)
-                  : null}
-              </div>
-            );
-          })}
+          {renderDisclosureBar("koc", true)}
+          {renderDisclosureBar("official", true)}
+
+          {renderSegmentCell("koc", KOC_PARAGRAPHS[0], true)}
+          {renderSegmentCell("official", OFFICIAL_PARAGRAPHS[0], true)}
+
+          {renderSegmentCell("koc", KOC_PARAGRAPHS[1], true)}
+          {renderSegmentCell("official", OFFICIAL_PARAGRAPHS[1], true)}
+
+          {renderSegmentCell("koc", KOC_PARAGRAPHS[2], true)}
+          {renderSegmentCell("official", OFFICIAL_PARAGRAPHS[2], true)}
+
+          {renderBottomCopyBar("koc")}
+          {renderBottomCopyBar("official")}
         </div>
       );
     }
@@ -953,17 +1070,12 @@ export function DraftsWorkbench() {
       >
         <div className="flex flex-col gap-2.5">
           {renderColumnHeader(kind)}
-          {renderDisclosureBar(kind)}
+          {renderDisclosureBar(kind, false)}
         </div>
         <div className="flex flex-col gap-4">
-          {paragraphs.map((paragraph) => (
-            <div
-              key={paragraph.copyKey}
-              className="border-t border-[var(--border-subtle)] pt-4"
-            >
-              {renderSegmentCell(kind, paragraph)}
-            </div>
-          ))}
+          {paragraphs.map((paragraph) =>
+            renderSegmentCell(kind, paragraph, true),
+          )}
         </div>
       </article>
     );
@@ -982,7 +1094,10 @@ export function DraftsWorkbench() {
                   <h2 className="text-[18px] leading-[26px] font-semibold text-[var(--text-primary)]">
                     {briefTitle ?? "未关联选题单"}
                   </h2>
-                  <StatusBadge variant={studioStatus.variant}>
+                  <StatusBadge
+                    variant={studioStatus.variant}
+                    className="border-0 py-0.5"
+                  >
                     {studioStatus.label}
                   </StatusBadge>
                 </div>
@@ -993,6 +1108,15 @@ export function DraftsWorkbench() {
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>第 {currentDraft.version ?? 1} 版</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    关联产品档案：
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      {profileName}
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>共 {activeHashtags.length} 个 Hashtag</span>
                   {signoffState.hasUnsavedTextEdits && !isLocked ? (
                     <>
                       <span aria-hidden="true">·</span>
@@ -1067,29 +1191,6 @@ export function DraftsWorkbench() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <SpringSegmentedTabs
-                items={DRAFT_VIEW_TABS}
-                value={viewMode}
-                onValueChange={(id) => setViewMode(id as DraftViewMode)}
-                size="sm"
-                ariaLabel="脚本视图模式"
-              />
-              <p className="text-[12px] leading-[18px] tabular-nums text-[var(--text-secondary)]">
-                关联产品档案：
-                <span className="font-medium text-[var(--text-primary)]">
-                  {profileName}
-                </span>
-                <span
-                  className="mx-1.5 text-[var(--text-muted)]"
-                  aria-hidden="true"
-                >
-                  ·
-                </span>
-                共 {activeHashtags.length} 个 Hashtag
-              </p>
-            </div>
-
             {feedback ? (
               <p
                 role="status"
@@ -1124,66 +1225,109 @@ export function DraftsWorkbench() {
             ) : null}
           </div>
 
-          <div className="flex flex-col gap-2.5 border-b border-[var(--border-subtle)] pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeHashtags.length > 0 ? (
-                  activeHashtags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center rounded-[9999px] bg-[var(--bg-subtle)] px-2.5 py-1 font-mono text-[12px] leading-[18px] text-[var(--text-primary)]"
-                    >
-                      {tag}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
-                    暂无关联的 Hashtag
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={handleCopyHashtags}
-                  disabled={activeHashtags.length === 0}
-                  className={DISABLED_BUTTON_CLASS}
-                >
-                  <Icon
-                    icon={hashtagCopyState === "copied" ? Check : Copy}
-                    size={14}
-                  />
-                  {hashtagCopyState === "copied" ? "已复制" : "复制 Hashtag"}
-                </Button>
+          <div
+            data-testid="drafts-hashtag-editor"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-subtle)] px-3 py-2"
+          >
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              <label
+                htmlFor="draft-embedded-hashtags"
+                className="shrink-0 text-[12px] leading-[18px] font-medium text-[var(--text-secondary)]"
+              >
+                嵌入 Hashtag
+              </label>
+              {activeHashtags.map((tag) => (
                 <span
-                  aria-live="polite"
-                  className={cn(
-                    "text-[12px] leading-[18px]",
-                    hashtagCopyState === "failed"
-                      ? "text-[var(--danger-fg)]"
-                      : "text-[var(--text-muted)]",
-                  )}
+                  key={tag}
+                  className="inline-flex items-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-2.5 py-0.5 font-mono text-[12px] leading-[18px] text-[var(--text-primary)]"
                 >
-                  {hashtagCopyState === "copied"
-                    ? "已复制 Hashtag"
-                    : hashtagCopyState === "failed"
-                      ? "复制失败，请手动选择文本"
-                      : ""}
+                  <span>{tag}</span>
+                  {!isLocked ? (
+                    <button
+                      type="button"
+                      aria-label={`移除 ${tag}`}
+                      onClick={() => removeHashtagChip(tag)}
+                      className="inline-flex h-4 w-4 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                    >
+                      <Icon icon={X} size={12} />
+                    </button>
+                  ) : null}
                 </span>
-              </div>
+              ))}
+              <input
+                id="draft-embedded-hashtags"
+                type="text"
+                value={hashtagInputDraft}
+                readOnly={isLocked}
+                disabled={isLocked}
+                placeholder={
+                  activeHashtags.length === 0
+                    ? "输入标签按回车添加，例如 #Milchpumpe"
+                    : "添加标签..."
+                }
+                onChange={(event) => {
+                  const nextVal = event.target.value;
+                  if (/[\s,，;；]/.test(nextVal)) {
+                    commitHashtagTokens(nextVal);
+                  } else {
+                    setHashtagInputDraft(nextVal);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (isLocked) return;
+                  if (event.key === "Enter" || event.key === ",") {
+                    if (hashtagInputDraft.trim().length > 0) {
+                      event.preventDefault();
+                      commitHashtagTokens(hashtagInputDraft);
+                    }
+                  } else if (
+                    event.key === "Backspace" &&
+                    hashtagInputDraft.length === 0 &&
+                    activeHashtags.length > 0
+                  ) {
+                    event.preventDefault();
+                    removeHashtagChip(
+                      activeHashtags[activeHashtags.length - 1],
+                    );
+                  }
+                }}
+                onBlur={() => {
+                  if (hashtagInputDraft.trim().length > 0) {
+                    commitHashtagTokens(hashtagInputDraft);
+                  }
+                }}
+                className="min-w-[140px] flex-1 rounded-[6px] border border-transparent bg-transparent px-1.5 py-0.5 font-mono text-[12px] leading-[18px] text-[var(--text-primary)] placeholder:font-sans placeholder:text-[var(--text-muted)] focus:border-[var(--brand-primary)] focus:bg-[var(--bg-elevated)] focus:outline-none disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              />
             </div>
-            <InputField
-              label="嵌入 Hashtag"
-              value={embeddedHashtagText}
-              readOnly={isLocked}
-              disabled={isLocked}
-              placeholder="#Milchpumpe #StillenMama"
-              onChange={(event) => handleHashtagTextChange(event.target.value)}
-              containerClassName="max-w-md"
-              className="disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-            />
+            <div className="flex shrink-0 items-center gap-2">
+              <span
+                aria-live="polite"
+                className={cn(
+                  "text-[12px] leading-[18px]",
+                  hashtagCopyState === "failed"
+                    ? "text-[var(--danger-fg)]"
+                    : "text-[var(--text-muted)]",
+                )}
+              >
+                {hashtagCopyState === "failed"
+                  ? "复制失败，请手动选择文本"
+                  : ""}
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleCopyHashtags}
+                disabled={activeHashtags.length === 0}
+                className={DISABLED_BUTTON_CLASS}
+              >
+                <Icon
+                  icon={hashtagCopyState === "copied" ? Check : Copy}
+                  size={13}
+                />
+                {hashtagCopyState === "copied" ? "已复制" : "复制 Hashtag"}
+              </Button>
+            </div>
           </div>
 
           {renderScriptCanvas()}
@@ -1198,13 +1342,17 @@ export function DraftsWorkbench() {
                   定稿核对
                 </h3>
                 {isLocked ? (
-                  <StatusBadge variant="success" icon={Lock}>
+                  <StatusBadge
+                    variant="success"
+                    icon={Lock}
+                    className="border-0 py-0.5"
+                  >
                     已定稿锁定
                   </StatusBadge>
                 ) : (
                   <StatusBadge
                     variant={readiness.ready ? "success" : "warning"}
-                    className="tabular-nums"
+                    className="border-0 py-0.5 tabular-nums"
                   >
                     未勾选 {signoffState.uncheckedCount} 项
                   </StatusBadge>
@@ -1307,7 +1455,7 @@ export function DraftsWorkbench() {
           details={getErrorMessage(draftsQuery.error)}
           onRetry={() => void draftsQuery.refetch()}
         />
-      ) : !selectedDraftId && drafts.length === 0 ? (
+      ) : !effectiveDraftId && drafts.length === 0 ? (
         <D10StateBoundary
           state="empty"
           title="当前工作区暂无脚本草稿"
@@ -1317,44 +1465,69 @@ export function DraftsWorkbench() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <HeroKpiCard
-              label="脚本草稿总量"
-              value={drafts.length}
-              unit="份"
-              icon={FileText}
-              breakdown={[
-                {
-                  label: "已定稿",
-                  value: draftSummaryCounts.locked,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-                {
-                  label: "待确认",
-                  value: draftSummaryCounts.pending,
-                  dotColorVar: "var(--dot-warning)",
-                },
-              ]}
+          <section
+            data-testid="drafts-summary-strip"
+            aria-label="脚本草稿统计摘要"
+            className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-1 text-[12px] leading-[18px]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 tabular-nums text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-brand)]"
+                />
+                <span>
+                  脚本草稿总量{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {drafts.length}
+                  </strong>{" "}
+                  份（已定稿 {draftSummaryCounts.locked} / 待确认{" "}
+                  {draftSummaryCounts.pending}）
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-info)]"
+                />
+                <span>
+                  当前人工核对进度{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {draft
+                      ? `${checkedCount} / ${checklistTotal || 4} 项`
+                      : "未测"}
+                  </strong>
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="status-dot bg-[var(--dot-warning)]"
+                />
+                <span>
+                  当地广告合规标识{" "}
+                  <strong className="font-semibold text-[var(--text-primary)]">
+                    {draft
+                      ? `${fallbackDisclosure.countryCode} · ${activeDisclosureLabel}`
+                      : "未测"}
+                  </strong>
+                </span>
+              </span>
+            </div>
+            <SpringSegmentedTabs
+              items={DRAFT_VIEW_TABS}
+              value={viewMode}
+              onValueChange={(id) => setViewMode(id as DraftViewMode)}
+              size="sm"
+              ariaLabel="脚本视图模式"
             />
-            <HeroKpiCard
-              label="当前人工核对进度"
-              value={draft ? `${checkedCount} / ${checklistTotal || 4}` : "未测"}
-              unit={draft ? "项" : undefined}
-              subtitle={draft ? signoffPrompt : "选择脚本后查看人工核对进度"}
-              icon={Check}
-            />
-            <HeroKpiCard
-              label="当地广告合规标识"
-              value={draft ? fallbackDisclosure.countryCode : "未测"}
-              unit={draft ? activeDisclosureLabel : undefined}
-              subtitle={
-                draft
-                  ? `${fallbackDisclosure.countryCode} · ${activeDisclosureLabel}`
-                  : "选择脚本后查看当地法规标识"
-              }
-              icon={ShieldCheck}
-            />
-          </div>
+          </section>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]">
             <aside
@@ -1370,12 +1543,11 @@ export function DraftsWorkbench() {
                 </p>
               </div>
               {drafts.length > 0 ? (
-                <ul className="flex max-h-[70vh] flex-col overflow-y-auto pr-0.5">
-                  {drafts.map(renderDraftRow)}
-                </ul>
+                <ul className="flex flex-col">{drafts.map(renderDraftRow)}</ul>
               ) : (
                 <D10StateBoundary
                   state="empty"
+                  className="border-0 bg-[var(--bg-subtle)]"
                   title="草稿列表暂无其他条目"
                   description="可通过链接直接查看当前脚本，或前往选题单重新生成。"
                 />
@@ -1383,7 +1555,7 @@ export function DraftsWorkbench() {
             </aside>
 
             <section className="flex min-w-0 flex-col gap-4">
-              {!selectedDraftId ? (
+              {!effectiveDraftId ? (
                 <D10StateBoundary
                   state="empty"
                   title="尚未选择脚本"

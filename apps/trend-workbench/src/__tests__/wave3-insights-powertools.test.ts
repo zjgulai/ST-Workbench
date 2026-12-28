@@ -567,7 +567,11 @@ test("Powertools v4.0 static craft, wiring and anti-jargon checks on briefs-work
       false,
       `${name} must not render inline <h1>`,
     );
-    assert.match(code, /HeroKpiCard/);
+    assert.equal(
+      /\bHeroKpiCard\b/.test(code),
+      false,
+      `${name} must not import or render HeroKpiCard`,
+    );
     assert.match(code, /status-dot/);
     assert.match(code, /disabled:bg-\[var\(--bg-disabled\)\]/);
     assert.match(code, /disabled:text-\[var\(--ink-disabled\)\]/);
@@ -579,7 +583,8 @@ test("Powertools v4.0 static craft, wiring and anti-jargon checks on briefs-work
     );
   }
 
-  // Briefs v4.0 specifics.
+  // Briefs v4.2 specifics.
+  assert.match(briefsCode, /data-testid=["']briefs-summary-strip["']/);
   assert.match(briefsCode, /选题单总数/);
   assert.match(briefsCode, /待确认与草稿队列/);
   assert.match(briefsCode, /当前选题素材齐备度/);
@@ -592,7 +597,10 @@ test("Powertools v4.0 static craft, wiring and anti-jargon checks on briefs-work
   assert.match(briefsCode, /clearBriefLocalDraft/);
   assert.match(briefsCode, /mergeBriefPrefillAnchors/);
 
-  // Drafts v4.0 specifics.
+  // Drafts v4.2 specifics.
+  assert.match(draftsCode, /data-testid=["']drafts-summary-strip["']/);
+  assert.match(draftsCode, /data-testid=["']drafts-split-grid["']/);
+  assert.match(draftsCode, /data-testid=["']drafts-hashtag-editor["']/);
   assert.match(draftsCode, /脚本草稿总量/);
   assert.match(draftsCode, /当前人工核对进度/);
   assert.match(draftsCode, /当地广告合规标识/);

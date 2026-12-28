@@ -10,9 +10,6 @@ import {
   ClipboardList,
   Copy,
   Info,
-  Layers,
-  MessageSquareQuote,
-  Quote,
   RefreshCw,
   Search,
 } from "lucide-react";
@@ -30,15 +27,12 @@ import { OverlayPanel } from "@/components/ui/overlay-panel";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { HeroKpiCard } from "@/components/powertools";
 import {
   VOC_ANGLE_OPTIONS,
   VOC_PRODUCT_LINE_OPTIONS,
-  filterVocRecordsByTaxonomy,
   getVocAngleMeta,
-  getVocProductLineLabel,
+  getVocRecordCategoryLabel,
   inferVocAngle,
-  inferVocProductLine,
   summarizeVocAngles,
   type VocAngleKey,
   type VocProductLineKey,
@@ -107,7 +101,7 @@ function VocRecordCard({ record, onUseForBrief }: VocRecordCardProps) {
   const platformDotVar = resolvePlatformDotVar(platformLabel);
   const angleKey = inferVocAngle(record);
   const angleMeta = getVocAngleMeta(angleKey);
-  const productLineLabel = getVocProductLineLabel(inferVocProductLine(record));
+  const categoryLabel = getVocRecordCategoryLabel(record);
   const canToggleQuote =
     quoteText.length > QUOTE_EXPAND_THRESHOLD ||
     quoteText.split(/\r?\n/).length > 3;
@@ -126,107 +120,123 @@ function VocRecordCard({ record, onUseForBrief }: VocRecordCardProps) {
 
   return (
     <article
-      className="flex flex-col gap-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-5"
+      className="grid grid-cols-1 gap-2.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2 lg:grid-cols-[minmax(0,48fr)_minmax(0,52fr)] lg:items-start lg:gap-3"
       style={{ overflowAnchor: "auto" }}
     >
-      <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
-          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
+      <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 items-center gap-x-1.5 overflow-hidden whitespace-nowrap text-[11px] leading-[16px] text-[var(--text-muted)]">
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--text-secondary)]">
             <span
               aria-hidden="true"
-              className="status-dot"
+              className="status-dot shrink-0"
               style={{ backgroundColor: angleMeta.dotColorVar }}
             />
-            {productLineLabel}
+            <span className="truncate">{categoryLabel}</span>
           </span>
-          <span aria-hidden="true">·</span>
-          <span>{angleMeta.label}</span>
-          <span aria-hidden="true">·</span>
-          <span>痛点提炼</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span className="shrink-0">{angleMeta.label}</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span className="shrink-0">痛点提炼</span>
+          <span aria-hidden="true" className="shrink-0">
+            ·
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--text-secondary)]">
+            <span
+              aria-hidden="true"
+              className="status-dot shrink-0"
+              style={{ backgroundColor: platformDotVar }}
+            />
+            {platformLabel}
+          </span>
         </div>
-        <p className="break-words text-[15px] leading-[24px] font-semibold text-[var(--text-primary)]">
+
+        <p
+          title={painText.length > 0 ? painText : undefined}
+          className="line-clamp-1 text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]"
+        >
           {painText.length > 0 ? painText : "暂无痛点提炼"}
         </p>
+
+        <div className="flex min-w-0 items-center justify-between gap-2 rounded-[8px] bg-[var(--bg-subtle)] px-2.5 py-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="shrink-0 text-[11px] leading-[16px] font-medium text-[var(--brand-primary)]">
+              前 3 秒开场白
+            </span>
+            <p
+              title={hookText.length > 0 ? hookText : undefined}
+              className="min-w-0 flex-1 truncate text-[12px] leading-[18px] font-medium text-[var(--text-primary)]"
+            >
+              {hookText.length > 0 ? hookText : "暂无开场白"}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="复制开场白"
+              onClick={handleCopyHook}
+              disabled={hookText.length === 0}
+              className="inline-flex h-[22px] items-center justify-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-2 text-[11px] leading-[16px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-card)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+            >
+              <Icon icon={copyState === "copied" ? Check : Copy} size={12} />
+              {copyState === "copied" ? "已复制" : "复制开场白"}
+            </button>
+            <span
+              aria-live="polite"
+              className={cn(
+                "text-[11px] leading-[16px]",
+                copyState === "failed"
+                  ? "text-[var(--danger-fg)]"
+                  : "sr-only",
+              )}
+            >
+              {copyState === "copied"
+                ? "已复制"
+                : copyState === "failed"
+                  ? "复制失败，请手动选择"
+                  : ""}
+            </span>
+          </div>
+        </div>
       </div>
 
-      <div className="flex flex-col gap-2.5 rounded-[12px] bg-[var(--bg-card)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <p className="text-[12px] leading-[18px] font-medium text-[var(--brand-primary)]">
-            前 3 秒开场白
-          </p>
-          <p className="mt-1 break-words text-[15px] leading-[24px] font-semibold text-[var(--text-primary)]">
-            {hookText.length > 0 ? hookText : "暂无开场白"}
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            aria-label="复制开场白"
-            onClick={handleCopyHook}
-            disabled={hookText.length === 0}
-            className="inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-[9999px] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-          >
-            <Icon icon={copyState === "copied" ? Check : Copy} size={14} />
-            {copyState === "copied" ? "已复制" : "复制开场白"}
-          </button>
-          <span
-            aria-live="polite"
-            className={cn(
-              "text-[12px] leading-[18px]",
-              copyState === "failed"
-                ? "text-[var(--danger-fg)]"
-                : "sr-only",
-            )}
-          >
-            {copyState === "copied"
-              ? "已复制"
-              : copyState === "failed"
-                ? "复制失败，请手动选择"
-                : ""}
-          </span>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-2.5 border-l-2 border-[var(--quote-bar)] pl-3.5">
+      <div className="flex min-w-0 flex-col justify-between gap-1 border-l-2 border-[var(--quote-bar)] pl-3">
         <blockquote
           className={cn(
-            "min-w-0 whitespace-pre-line break-words text-[14px] leading-[22px] text-[var(--text-secondary)]",
+            "min-w-0 whitespace-pre-line break-words text-[12px] leading-[16px] text-[var(--text-secondary)]",
             !expanded && "line-clamp-3",
           )}
         >
           {quoteText.length > 0 ? quoteText : "暂无评论原文"}
         </blockquote>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] leading-[18px]">
-            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-secondary)]">
-              <span
-                aria-hidden="true"
-                className="status-dot"
-                style={{ backgroundColor: platformDotVar }}
-              />
-              {platformLabel}
-            </span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-[11px] leading-[16px]">
             {canToggleQuote ? (
               <button
                 type="button"
                 aria-expanded={expanded}
                 onClick={() => setExpanded((previous) => !previous)}
-                className="inline-flex items-center rounded-[9999px] px-2 py-1 text-[12px] leading-[18px] font-medium text-[var(--brand-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
+                className="inline-flex h-[22px] items-center rounded-[9999px] px-1.5 text-[11px] leading-[16px] font-medium text-[var(--brand-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)]"
               >
                 {expanded ? "收起" : "展开全文"}
               </button>
-            ) : null}
+            ) : (
+              <span className="text-[var(--text-muted)]">原文摘录</span>
+            )}
           </div>
 
           <Button
             type="button"
             variant="primary"
             size="sm"
-            className="rounded-[9999px] px-3.5 py-1"
+            className="h-[24px] min-h-[24px] rounded-[9999px] border-0 px-2.5 py-0 text-[11px] leading-[16px]"
             onClick={onUseForBrief}
           >
-            <Icon icon={ClipboardList} size={14} />
+            <Icon icon={ClipboardList} size={12} />
             用此痛点建选题单
           </Button>
         </div>
@@ -271,11 +281,13 @@ export function VocWorkbench() {
   const recordsParams = useMemo(
     () => ({
       platform: platform === "all" ? undefined : platform,
+      angle: angleFilter === "all" ? undefined : angleFilter,
+      product_line: productLineFilter === "all" ? undefined : productLineFilter,
       q: q.length > 0 ? q : undefined,
       limit: PAGE_LIMIT,
       offset,
     }),
-    [platform, q, offset],
+    [platform, angleFilter, productLineFilter, q, offset],
   );
 
   const recordsQuery = useQuery({
@@ -284,12 +296,14 @@ export function VocWorkbench() {
       "voc",
       "records",
       recordsParams.platform ?? "all",
+      recordsParams.angle ?? "all",
+      recordsParams.product_line ?? "all",
       recordsParams.q ?? "",
       recordsParams.offset,
       recordsParams.limit,
     ],
     queryFn: () => fetchVocRecords(recordsParams),
-    enabled: summaryQuery.isSuccess && !summaryUnconfigured,
+    enabled: !summaryUnconfigured,
   });
 
   const canonicalCount = finiteNumber(summary?.counts?.canonical_records);
@@ -311,20 +325,19 @@ export function VocWorkbench() {
     () => recordsQuery.data?.records ?? [],
     [recordsQuery.data?.records],
   );
-  const visibleRecords = useMemo(
-    () =>
-      filterVocRecordsByTaxonomy(records, {
-        angle: angleFilter,
-        productLine: productLineFilter,
-      }),
-    [records, angleFilter, productLineFilter],
+  const visibleRecords = records;
+  const angleSummary = useMemo(
+    () => summarizeVocAngles(records, summary),
+    [records, summary],
   );
-  const angleSummary = useMemo(() => summarizeVocAngles(records), [records]);
 
   const total = recordsQuery.data?.total ?? null;
   const currentPage = Math.floor(offset / PAGE_LIMIT) + 1;
   const totalPages =
     total === null ? null : Math.max(1, Math.ceil(total / PAGE_LIMIT));
+  const startItem = total === null || total === 0 ? 0 : offset + 1;
+  const endItem =
+    total === null || total === 0 ? 0 : Math.min(offset + records.length, total);
   const isRefreshing = summaryQuery.isFetching || recordsQuery.isFetching;
   const hasFilters =
     platform !== "all" ||
@@ -344,44 +357,32 @@ export function VocWorkbench() {
 
   function handleRefresh(): void {
     void summaryQuery.refetch();
-    if (summaryQuery.isSuccess && !summaryUnconfigured) {
+    if (!summaryUnconfigured) {
       void recordsQuery.refetch();
     }
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-3">
       <PageHeader
         title="用户痛点原声"
         subtitle={`共 ${sampleTotalDisplay} 条母婴真实用户评论，供提炼拍摄痛点与开场白参考`}
         actions={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="rounded-[9999px] px-3 py-1"
-              onClick={() => setSampleOpen(true)}
-            >
-              <Icon icon={Info} size={14} />
-              样本说明
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="rounded-[9999px] px-3 py-1"
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-            >
-              <Icon
-                icon={RefreshCw}
-                size={14}
-                className={isRefreshing ? "animate-spin" : undefined}
-              />
-              {isRefreshing ? "读取中" : "刷新原声"}
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="rounded-[9999px] px-3 py-1"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+          >
+            <Icon
+              icon={RefreshCw}
+              size={14}
+              className={isRefreshing ? "animate-spin" : undefined}
+            />
+            {isRefreshing ? "读取中" : "刷新原声"}
+          </Button>
         }
       />
 
@@ -459,7 +460,7 @@ export function VocWorkbench() {
         </div>
       </OverlayPanel>
 
-      {summaryQuery.isLoading ? (
+      {summaryQuery.isLoading && !recordsQuery.data ? (
         <D10StateBoundary
           state="loading"
           title="正在读取用户痛点原声"
@@ -487,70 +488,104 @@ export function VocWorkbench() {
         />
       ) : null}
 
-      {summary && !summaryUnconfigured ? (
+      {!summaryUnconfigured && !summaryQuery.isError ? (
         <>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <HeroKpiCard
-              label="收录母婴真实原声"
-              value={sampleTotalDisplay}
-              unit="条"
-              icon={MessageSquareQuote}
-              breakdown={[
-                {
-                  label: "Reddit 社区",
-                  value: `${sampleRedditDisplay} 条`,
-                  dotColorVar: "var(--dot-brand)",
-                },
-                {
-                  label: "TikTok Shop 评价",
-                  value: `${sampleTiktokShopDisplay} 条`,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="高频痛点与使用场景"
-              value={formatCount(angleSummary.activeAngleCount)}
-              unit="类"
-              icon={Layers}
-              breakdown={[
-                {
-                  label: "夜间静音",
-                  value: `${formatCount(angleSummary.counts.night)} 条`,
-                  dotColorVar: "var(--dot-brand)",
-                },
-                {
-                  label: "穿戴防漏",
-                  value: `${formatCount(angleSummary.counts.fit)} 条`,
-                  dotColorVar: "var(--dot-healthy)",
-                },
-                {
-                  label: "清洗效率",
-                  value: `${formatCount(angleSummary.counts.clean)} 条`,
-                  dotColorVar: "var(--dot-info)",
-                },
-              ]}
-            />
-            <HeroKpiCard
-              label="可复用前 3 秒开场白"
-              value={sampleTotalDisplay}
-              unit="条"
-              subtitle="支持一键复制口播开场或直建选题单"
-              icon={Quote}
-            />
-          </div>
+          <section
+            data-testid="voc-summary-strip"
+            aria-label="用户原声统计摘要"
+            aria-busy={summaryQuery.isLoading ? "true" : undefined}
+            className="flex min-h-[36px] flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-1 text-[12px] leading-[18px]"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[var(--text-secondary)]">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {sampleTotalDisplay}
+                </strong>
+                <span>条母婴原声</span>
+                <span className="text-[var(--text-muted)] tabular-nums">
+                  (Reddit {sampleRedditDisplay} / TikTok Shop{" "}
+                  {sampleTiktokShopDisplay})
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-danger)" }}
+                />
+                <span>痛点吐槽</span>
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(angleSummary.counts.pain_complaint)}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-brand)" }}
+                />
+                <span>使用场景</span>
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(angleSummary.counts.usage_scenario)}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-info)" }}
+                />
+                <span>竞品对比</span>
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(angleSummary.counts.competitor_comparison)}
+                </strong>
+              </span>
+              <span aria-hidden="true" className="text-[var(--text-muted)]">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                <span
+                  aria-hidden="true"
+                  className="status-dot"
+                  style={{ backgroundColor: "var(--dot-healthy)" }}
+                />
+                <span>下单顾虑</span>
+                <strong className="font-semibold tabular-nums text-[var(--text-primary)]">
+                  {formatCount(angleSummary.counts.purchase_concern)}
+                </strong>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSampleOpen(true)}
+              className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-2.5 text-[11px] leading-[16px] font-medium text-[var(--text-secondary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+            >
+              <Icon icon={Info} size={12} />
+              样本来源说明
+            </button>
+          </section>
 
           <section
             aria-label="用户痛点原声卡片流"
-            className="flex min-w-0 flex-col gap-4"
+            className="flex min-w-0 flex-col gap-3"
             style={{ overflowAnchor: "auto" }}
           >
-            <div className="flex flex-col gap-3 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-4">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-search-pill)] px-3.5 py-1.5">
+            <div className="flex flex-col gap-2 rounded-[12px] bg-[var(--bg-subtle)] px-3.5 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-[9999px] bg-[var(--bg-search-pill)] px-3 py-1">
                   <Icon
                     icon={Search}
-                    size={15}
+                    size={14}
                     className="shrink-0 text-[var(--text-muted)]"
                   />
                   <input
@@ -559,22 +594,22 @@ export function VocWorkbench() {
                     value={qInput}
                     onChange={(event) => setQInput(event.target.value)}
                     placeholder="搜索原声关键词"
-                    className="w-full min-w-0 bg-transparent text-[13px] leading-[20px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                    className="w-full min-w-0 bg-transparent text-[12px] leading-[18px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={resetFilters}
                   disabled={!hasFilters}
-                  className="inline-flex min-h-[34px] shrink-0 items-center justify-center rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                  className="inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-[9999px] bg-[var(--bg-elevated)] px-3 py-0.5 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-card)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                 >
                   清空筛选
                 </button>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+                  <span className="mr-0.5 text-[11px] leading-[16px] font-medium text-[var(--text-muted)]">
                     切入角度
                   </span>
                   {VOC_ANGLE_OPTIONS.map((option) => {
@@ -584,12 +619,15 @@ export function VocWorkbench() {
                         key={option.value}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setAngleFilter(option.value)}
+                        onClick={() => {
+                          setAngleFilter(option.value);
+                          setOffset(0);
+                        }}
                         className={cn(
-                          "inline-flex items-center gap-1.5 rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                          "inline-flex min-h-[28px] items-center gap-1.5 rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                           active
-                            ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                            ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                         )}
                       >
                         {option.value !== "all" ? (
@@ -606,7 +644,7 @@ export function VocWorkbench() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+                  <span className="mr-0.5 text-[11px] leading-[16px] font-medium text-[var(--text-muted)]">
                     所属品线
                   </span>
                   {VOC_PRODUCT_LINE_OPTIONS.map((option) => {
@@ -616,12 +654,15 @@ export function VocWorkbench() {
                         key={option.value}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => setProductLineFilter(option.value)}
+                        onClick={() => {
+                          setProductLineFilter(option.value);
+                          setOffset(0);
+                        }}
                         className={cn(
-                          "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                          "inline-flex min-h-[28px] items-center rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                           active
-                            ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                            ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                         )}
                       >
                         {option.label}
@@ -631,7 +672,7 @@ export function VocWorkbench() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[12px] leading-[18px] font-medium text-[var(--text-muted)]">
+                  <span className="mr-0.5 text-[11px] leading-[16px] font-medium text-[var(--text-muted)]">
                     来源渠道
                   </span>
                   {PLATFORM_OPTIONS.map((option) => {
@@ -646,10 +687,10 @@ export function VocWorkbench() {
                           setOffset(0);
                         }}
                         className={cn(
-                          "inline-flex items-center rounded-[9999px] border px-3 py-1 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
+                          "inline-flex min-h-[28px] items-center rounded-[9999px] px-2.5 py-0.5 text-[12px] leading-[18px] font-medium transition-colors duration-[120ms]",
                           active
-                            ? "border-[var(--brand-primary)] bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]",
+                            ? "bg-[var(--brand-soft)] text-[var(--brand-soft-fg)]"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]",
                         )}
                       >
                         {option.label}
@@ -692,7 +733,7 @@ export function VocWorkbench() {
 
             {visibleRecords.length > 0 ? (
               <>
-                <div className="flex flex-col gap-3.5">
+                <div className="flex flex-col gap-2">
                   {visibleRecords.map((record: VocRecord) => (
                     <VocRecordCard
                       key={record.canonical_id}
@@ -707,38 +748,52 @@ export function VocWorkbench() {
                 </div>
 
                 <nav
+                  data-testid="voc-pagination"
                   aria-label="原声列表分页"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-4 py-2.5 text-[12px] leading-[18px] text-[var(--text-secondary)]"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-2 text-[12px] leading-[18px] text-[var(--text-secondary)]"
                 >
-                  <button
-                    type="button"
-                    disabled={offset <= 0}
-                    onClick={() =>
-                      setOffset((previous) =>
-                        Math.max(0, previous - PAGE_LIMIT),
-                      )
-                    }
-                    className="inline-flex min-h-[32px] items-center justify-center gap-1 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                  >
-                    <Icon icon={ChevronLeft} size={14} />
-                    上一页
-                  </button>
                   <span className="tabular-nums">
                     {totalPages === null
                       ? "分页统计未测"
-                      : `第 ${currentPage} / ${totalPages} 页 · 共 ${formatCount(total)} 条`}
+                      : `第 ${startItem}-${endItem} 条 · 第 ${currentPage} / ${totalPages} 页 · 共 ${formatCount(total)} 条`}
                   </span>
-                  <button
-                    type="button"
-                    disabled={total === null || offset + PAGE_LIMIT >= total}
-                    onClick={() =>
-                      setOffset((previous) => previous + PAGE_LIMIT)
-                    }
-                    className="inline-flex min-h-[32px] items-center justify-center gap-1 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
-                  >
-                    下一页
-                    <Icon icon={ChevronRight} size={14} />
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex h-[28px] items-center rounded-[9999px] bg-[var(--brand-soft)] px-2.5 text-[12px] leading-[16px] font-semibold tabular-nums text-[var(--brand-soft-fg)]">
+                      {PAGE_LIMIT} 条/页
+                    </span>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={offset <= 0}
+                        onClick={() =>
+                          setOffset((previous) =>
+                            Math.max(0, previous - PAGE_LIMIT),
+                          )
+                        }
+                        className="inline-flex h-[28px] items-center justify-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                      >
+                        <Icon icon={ChevronLeft} size={13} />
+                        上一页
+                      </button>
+                      <span className="min-w-[44px] text-center tabular-nums text-[12px] font-medium text-[var(--text-primary)]">
+                        {totalPages === null
+                          ? `${currentPage}`
+                          : `${currentPage} / ${totalPages}`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={total === null || offset + PAGE_LIMIT >= total}
+                        onClick={() =>
+                          setOffset((previous) => previous + PAGE_LIMIT)
+                        }
+                        className="inline-flex h-[28px] items-center justify-center gap-1 rounded-[9999px] bg-[var(--bg-elevated)] px-2.5 text-[12px] leading-[16px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-subtle)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                      >
+                        下一页
+                        <Icon icon={ChevronRight} size={13} />
+                      </button>
+                    </div>
+                  </div>
                 </nav>
               </>
             ) : null}

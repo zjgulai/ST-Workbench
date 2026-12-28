@@ -33,6 +33,7 @@ export type ResizableDrawerProps = Readonly<{
   minWidth?: number;
   maxWidth?: number;
   headerActions?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
   ariaLabel?: string;
   className?: string;
@@ -84,6 +85,7 @@ export function ResizableDrawer({
   minWidth = DRAWER_MIN_WIDTH,
   maxWidth = DRAWER_MAX_WIDTH,
   headerActions,
+  footer,
   children,
   ariaLabel,
   className,
@@ -336,35 +338,52 @@ export function ResizableDrawer({
           />
         </div>
 
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-4">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
-              {title}
-            </h2>
-            {subtitle ? (
-              <p className="mt-0.5 truncate text-[12px] leading-[18px] text-[var(--text-muted)]">
-                {subtitle}
-              </p>
-            ) : null}
+        <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            data-testid="resizable-drawer-header"
+            className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-3.5"
+          >
+            <div className="min-w-0 flex-1">
+              <h2 className="truncate text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
+                {title}
+              </h2>
+              {subtitle ? (
+                <p className="mt-0.5 line-clamp-2 break-words text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  {subtitle}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {headerActions}
+              <Button
+                ref={closeButtonRef}
+                type="button"
+                variant="icon"
+                aria-label="关闭抽屉"
+                className="rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--border-subtle)] hover:text-[var(--text-primary)]"
+                onClick={onClose}
+              >
+                <Icon icon={X} size={16} />
+              </Button>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {headerActions}
-            <Button
-              ref={closeButtonRef}
-              type="button"
-              variant="icon"
-              aria-label="关闭抽屉"
-              className="rounded-full border-0 bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--border-subtle)] hover:text-[var(--text-primary)]"
-              onClick={onClose}
+          <div
+            data-testid="resizable-drawer-body"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+          >
+            {children}
+          </div>
+
+          {footer ? (
+            <div
+              data-testid="resizable-drawer-footer"
+              className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-5 py-3"
             >
-              <Icon icon={X} size={16} />
-            </Button>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
-          {children}
+              {footer}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

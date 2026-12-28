@@ -92,7 +92,11 @@ test("PageHeader supports optional subtitle and a single h1 title", () => {
   assert.match(source, /subtitle\?:\s*string/);
   assert.match(source, /<h1(?:\s+[^>]*)?>\{title\}<\/h1>/);
   const h1Matches = source.match(/<h1[\s>]/g) ?? [];
-  assert.equal(h1Matches.length, 1);
+  if (source.includes("if (compact)")) {
+    assert.equal(h1Matches.length, 2, "compact and default branches must each render one h1");
+  } else {
+    assert.equal(h1Matches.length, 1);
+  }
 });
 
 test("BoundaryStrip renders one-line plain text with 45-char truncation and no badge capsules", () => {

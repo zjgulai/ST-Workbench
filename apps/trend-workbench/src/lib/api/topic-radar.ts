@@ -48,6 +48,7 @@ export type TopicRadarMeta = Readonly<{
   metric_specs: Record<string, PlatformMetricSpec>;
   default_top_n: number;
   auto_update_interval_hours: number;
+  scheduler_enabled?: boolean;
   country_codes?: TopicMetaOption[];
   country_locale_map?: Record<string, string>;
   platform_short_codes?: Record<string, string>;
@@ -85,6 +86,24 @@ export type TopicRadarSamplePost = Readonly<{
   view_count?: number | null;
   published_at?: string | null;
   co_hashtags?: string[] | null;
+}>;
+
+export type LiveVerificationState =
+  | "live_with_volume"
+  | "live_sample_only"
+  | "pending_live";
+
+export type WorkspaceTopicCounts = Readonly<{
+  active_total: number;
+  retained_count: number;
+  pending_candidate_count: number;
+  monitored_count: number;
+  archived_rejected_count: number;
+  live_with_volume_count: number;
+  live_sample_only_count: number;
+  pending_live_count: number;
+  gap_cell_count: number;
+  workspace_raw_total?: number;
 }>;
 
 export type TopicRadarItem = Readonly<{
@@ -134,6 +153,7 @@ export type TopicRadarItem = Readonly<{
   stale_hours?: number | null;
   manual_maintenance?: boolean;
   data_origin?: string | null;
+  live_verification_state?: LiveVerificationState | string | null;
   volume_caliber_note?: string | null;
   sample_posts?: TopicRadarSamplePost[];
   product_line?: string | null;
@@ -149,6 +169,7 @@ export type TopicRadarItemList = Readonly<{
   total: number;
   limit: number;
   offset: number;
+  topic_counts?: WorkspaceTopicCounts | null;
 }>;
 
 export type TopicRadarItemFilters = Readonly<{
@@ -178,6 +199,8 @@ export type TopicRadarItemFilters = Readonly<{
   include_rejected?: boolean;
   limit?: number;
   offset?: number;
+  page?: number;
+  page_size?: number;
   product_line?: string;
   include_seo_cols?: boolean;
 }>;
@@ -587,6 +610,7 @@ export type ProductLineCountryMatrix = Readonly<{
   product_lines: ProductLineCountryMatrixLine[];
   countries: string[];
   rows: ProductLineCountryMatrixRow[];
+  gap_cells?: number;
 }>;
 
 export type McTriageProgressLine = Readonly<{
@@ -611,6 +635,7 @@ export type AnalyticsSummary = Readonly<{
   total: number;
   min_n: number;
   network_mode: string;
+  topic_counts?: WorkspaceTopicCounts | null;
   country_category_matrix: CountryCategoryMatrix;
   product_line_country_matrix?: ProductLineCountryMatrix | null;
   mc_triage_progress?: McTriageProgress | null;
@@ -664,6 +689,10 @@ export function buildTopicRadarItemQuery(
   }
   if (filters.limit !== undefined) params.set("limit", String(filters.limit));
   if (filters.offset !== undefined) params.set("offset", String(filters.offset));
+  if (filters.page !== undefined) params.set("page", String(filters.page));
+  if (filters.page_size !== undefined) {
+    params.set("page_size", String(filters.page_size));
+  }
   return params;
 }
 

@@ -84,8 +84,10 @@ export type TelemetryEventRow = Readonly<{
   provider: string;
   platform: string | null;
   operation: string;
+  operation_label?: string | null;
   succeeded: boolean;
   http_status: number | null;
+  status_detail?: string | null;
   latency_ms: number | null;
   cost_usd: number;
   error_code: string | null;

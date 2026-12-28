@@ -641,6 +641,32 @@ test("Profile, watchlist and analytics helper matrices enforce sample boundaries
 
   const boundarySummary = {
     total: 4,
+    topic_counts: {
+      active_total: 4,
+      retained_count: 2,
+      pending_candidate_count: 2,
+      monitored_count: 1,
+      archived_rejected_count: 0,
+      live_with_volume_count: 1,
+      live_sample_only_count: 0,
+      pending_live_count: 3,
+      gap_cell_count: 10,
+    },
+    product_line_country_matrix: {
+      product_lines: [
+        { value: "吸奶器(P0)", priority: "P0", sub_categories: [] },
+        { value: "喂养(P0)", priority: "P0", sub_categories: [] },
+        { value: "婴幼儿(P0)", priority: "P0", sub_categories: [] },
+        { value: "服纺(P1)", priority: "P1", sub_categories: [] },
+        { value: "家纺与出行(P1)", priority: "P1", sub_categories: [] },
+      ],
+      countries: ["UK", "FR", "DE", "IT", "ES", "PL", "Global"],
+      rows: Array.from({ length: 7 }, (_, i) => ({
+        country_code: ["UK", "FR", "DE", "IT", "ES", "PL", "Global"][i]!,
+        cells: [],
+      })),
+      gap_cells: 10,
+    },
     country_category_matrix: {
       covered_cells: 12,
       gap_cells: 36,
@@ -648,7 +674,7 @@ test("Profile, watchlist and analytics helper matrices enforce sample boundaries
   } as unknown as AnalyticsSummary;
   assert.equal(
     summarizeAnalyticsBoundary(boundarySummary),
-    "全量词条 4 条 · 已覆盖 12 格 · 缺词 36 格",
+    "全量词条 4 条 · 已覆盖 25 格 · 缺词 10 格",
   );
   assert.equal(summarizeAnalyticsBoundary(null), "尚待读取分析数据");
   const boundaryText = summarizeAnalyticsBoundary(boundarySummary);

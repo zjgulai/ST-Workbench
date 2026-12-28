@@ -270,10 +270,23 @@ export function summarizeAnalyticsBoundary(
   summary: AnalyticsSummary | null | undefined,
 ): string {
   if (!summary) return "尚待读取分析数据";
-  const total = formatCount(summary.total) ?? "未测";
-  const matrix = summary.country_category_matrix;
-  const covered = formatCount(matrix?.covered_cells) ?? "未测";
-  const gaps = formatCount(matrix?.gap_cells) ?? "未测";
+  const total =
+    formatCount(summary.topic_counts?.active_total ?? summary.total) ?? "未测";
+  const gapCount =
+    summary.topic_counts?.gap_cell_count ??
+    summary.product_line_country_matrix?.gap_cells ??
+    0;
+  const matrixRows = summary.product_line_country_matrix?.rows;
+  const productLines = summary.product_line_country_matrix?.product_lines;
+  const coveredCount =
+    Array.isArray(matrixRows) &&
+    matrixRows.length > 0 &&
+    Array.isArray(productLines) &&
+    productLines.length > 0
+      ? Math.max(0, matrixRows.length * productLines.length - gapCount)
+      : summary.country_category_matrix?.covered_cells;
+  const covered = formatCount(coveredCount) ?? "未测";
+  const gaps = formatCount(gapCount) ?? "0";
   return `全量词条 ${total} 条 · 已覆盖 ${covered} 格 · 缺词 ${gaps} 格`;
 }
 
@@ -338,6 +351,12 @@ export type ProductLineMatrixView = Readonly<{
   countries: readonly string[];
   rows: readonly ProductLineMatrixRowView[];
 }>;
+
+export function normalizeProductLineCountryMatrix(
+  summary: AnalyticsSummary | null | undefined,
+): ProductLineMatrixView | null {
+  return buildProductLineMatrixView(summary);
+}
 
 export function buildProductLineMatrixView(
   summary: AnalyticsSummary | null | undefined,
@@ -412,12 +431,14 @@ export function buildProductLineMatrixView(
         const retainedCount = finiteOrNull(matched.retained_count);
         const monitoredCount = finiteOrNull(matched.monitored_count);
         const pendingCount = finiteOrNull(matched.pending_count);
-        const status = cleanText(matched.status);
+        const rawStatus = cleanText(matched.status);
         const isGap =
-          status === "gap" ||
-          (retainedCount !== null &&
+          rawStatus === "gap" ||
+          retainedCount === 0 ||
+          (retainedCount === null &&
             pendingCount !== null &&
-            retainedCount + pendingCount === 0);
+            pendingCount === 0);
+        const status = retainedCount === 0 ? "gap" : rawStatus;
         return {
           productLine: cleanText(matched.product_line) || line.value,
           productLineBase: line.base,
@@ -583,11 +604,17 @@ export function buildPlatformNativeSummaryRows(
       boundaryNote: cleanText(matched.boundary_note) || spec.boundaryNote,
       count: finiteOrNull(matched.count),
       measuredCount: finiteOrNull(matched.measured_count),
-      median: finiteOrNull(matched.median),
+      median:
+        finiteOrNull(matched.median) !== null
+          ? Math.round(finiteOrNull(matched.median)!)
+          : null,
       risingTrendCount: finiteOrNull(matched.rising_trend_count),
       p0p1Count: finiteOrNull(matched.p0_p1_count),
       manualCount: finiteOrNull(matched.manual_count),
-      sampleViewsMedian: finiteOrNull(matched.sample_views_median),
+      sampleViewsMedian:
+        finiteOrNull(matched.sample_views_median) !== null
+          ? Math.round(finiteOrNull(matched.sample_views_median)!)
+          : null,
       hasData: true,
     };
   });

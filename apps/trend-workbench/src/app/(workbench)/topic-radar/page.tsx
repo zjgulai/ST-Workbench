@@ -15,10 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
-  Download,
-  Plus,
   RefreshCw,
-  Upload,
 } from "lucide-react";
 import {
   buildTopicRadarItemQuery,
@@ -55,7 +52,6 @@ import {
   applyPresetViewFilter,
   buildHashtagClipboardText,
   buildHashtagGuideClipboardText,
-  buildTopicRadarMetricTiles,
   buildTopicRadarViewSearch,
   countryDisplay,
   extractInitialFiltersFromSearch,
@@ -86,7 +82,6 @@ import {
 } from "@/lib/topic-radar";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import { PageHeader } from "@/components/ui/page-header";
-import { InlineMetricSummary } from "@/components/ui/inline-metric-summary";
 import { SpringSegmentedTabs } from "@/components/ui/SpringSegmentedTabs";
 import { D10StateBoundary } from "@/components/ui/d10-state-boundary";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -116,8 +111,6 @@ import {
 import { nextTableSortState } from "@/lib/interaction/table-sort";
 
 const DEFAULT_FILTERS: TopicRadarItemFilters = {
-  sort: "default",
-  sort_by: "default",
   limit: 50,
   offset: 0,
 };
@@ -383,6 +376,7 @@ function TopicRadarPageContent() {
   const searchKey = searchParams ? searchParams.toString() : "";
   const queryClient = useQueryClient();
   const chooserRef = useRef<HTMLDivElement | null>(null);
+  const ioMenuRef = useRef<HTMLDivElement | null>(null);
   const pulseCounterRef = useRef(0);
 
   const [initialState] = useState(() => {
@@ -407,7 +401,12 @@ function TopicRadarPageContent() {
   const [qInput, setQInput] = useState(initialState.qInput);
   const [viewMode, setViewMode] = useState<TableViewMode>("compact");
   const [chooserOpen, setChooserOpen] = useState(false);
+  const [ioMenuOpen, setIoMenuOpen] = useState(false);
   const [activePreset, setActivePreset] = useState<string>(initialState.preset);
+  const [candidateLimit, setCandidateLimit] = useState<25 | 50>(25);
+  const [candidateOffset, setCandidateOffset] = useState(0);
+  const [candidateQ, setCandidateQ] = useState("");
+  const [debouncedCandidateQ, setDebouncedCandidateQ] = useState("");
   const appliedSearchKeyRef = useRef<string>(searchKey);
   const appliedFilterKeyRef = useRef<string>(
     stripViewAndActionSearchParams(searchKey),
@@ -536,15 +535,21 @@ function TopicRadarPageContent() {
   }, [searchKey]);
 
   useEffect(() => {
-    if (!chooserOpen) return;
+    if (!chooserOpen && !ioMenuOpen) return;
     function handlePointerDown(event: MouseEvent): void {
-      if (!chooserRef.current) return;
-      if (!chooserRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (chooserOpen && chooserRef.current && !chooserRef.current.contains(target)) {
         setChooserOpen(false);
+      }
+      if (ioMenuOpen && ioMenuRef.current && !ioMenuRef.current.contains(target)) {
+        setIoMenuOpen(false);
       }
     }
     function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === "Escape") setChooserOpen(false);
+      if (event.key === "Escape") {
+        setChooserOpen(false);
+        setIoMenuOpen(false);
+      }
     }
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
@@ -552,7 +557,25 @@ function TopicRadarPageContent() {
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [chooserOpen]);
+  }, [chooserOpen, ioMenuOpen]);
+
+  useEffect(() => {
+    const trimmed = candidateQ.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedCandidateQ(trimmed);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [candidateQ]);
+
+  const handleCandidateSearchChange = useCallback((value: string) => {
+    setCandidateQ(value);
+    setCandidateOffset(0);
+  }, []);
+
+  const handleCandidateLimitChange = useCallback((nextLimit: number) => {
+    setCandidateLimit(nextLimit === 50 ? 50 : 25);
+    setCandidateOffset(0);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -594,6 +617,7 @@ function TopicRadarPageContent() {
   const itemsQuery = useQuery({
     queryKey: ["topic-radar", "items", itemQueryString],
     queryFn: () => fetchTopicRadarItems(itemParams),
+    placeholderData: (previousData) => previousData,
   });
 
   const workspaceItemsQuery = useQuery({
@@ -617,40 +641,64 @@ function TopicRadarPageContent() {
   });
 
   const candidatesQuery = useQuery({
-    queryKey: ["topic-radar", "candidates"],
+    queryKey: [
+      "topic-radar",
+      "candidates",
+      candidateLimit,
+      candidateOffset,
+      debouncedCandidateQ,
+    ],
     queryFn: () =>
       fetchTopicRadarItems({
         status: "candidate",
-        limit: 200,
+        limit: candidateLimit,
+        offset: candidateOffset,
+        q: debouncedCandidateQ || undefined,
         sort: "updated_desc",
       }),
+    placeholderData: (previousData) => previousData,
   });
 
-  const meta = metaQuery.data;
-  const networkMode =
-    meta?.network_mode ?? analyticsQuery.data?.network_mode ?? "offline";
+  useEffect(() => {
+    if (candidatesQuery.isFetching || candidatesQuery.isError) return;
+    const data = candidatesQuery.data;
+    if (!data) return;
+    if (data.items.length === 0 && data.total > 0 && candidateOffset > 0) {
+      const maxOffset = Math.max(
+        0,
+        Math.floor((data.total - 1) / candidateLimit) * candidateLimit,
+      );
+      if (maxOffset !== candidateOffset) {
+        setCandidateOffset(maxOffset);
+      }
+    }
+  }, [
+    candidateLimit,
+    candidateOffset,
+    candidatesQuery.data,
+    candidatesQuery.isError,
+    candidatesQuery.isFetching,
+  ]);
 
-  const metricTiles = useMemo(
-    () =>
-      buildTopicRadarMetricTiles({
-        workspaceItems: workspaceItemsQuery.data?.items ?? [],
-        totalItems:
-          workspaceItemsQuery.data?.total ?? analyticsQuery.data?.total,
-        analytics: analyticsQuery.data,
-        networkMode,
-        candidateCount: candidatesQuery.data?.total ?? null,
-      }),
-    [
-      workspaceItemsQuery.data,
-      analyticsQuery.data,
-      candidatesQuery.data?.total,
-      networkMode,
-    ],
-  );
+  const meta = metaQuery.data;
+
+  const activeTotal =
+    analyticsQuery.data?.topic_counts?.active_total ??
+    workspaceItemsQuery.data?.topic_counts?.active_total ??
+    analyticsQuery.data?.total ??
+    workspaceItemsQuery.data?.total;
+  const isStatsLoading =
+    workspaceItemsQuery.isLoading || analyticsQuery.isLoading;
 
   const presetCounts = useMemo(() => {
+    if (workspaceItemsQuery.isLoading) {
+      return {} as Record<string, number | undefined>;
+    }
     const source = workspaceItemsQuery.data?.items ?? [];
-    const totalCount = workspaceItemsQuery.data?.total ?? source.length;
+    const totalCount =
+      workspaceItemsQuery.data?.topic_counts?.active_total ??
+      workspaceItemsQuery.data?.total ??
+      source.length;
     const counts: Record<string, number | undefined> = {
       all: totalCount,
       must_use: applyPresetViewFilter(source, "must_use").length,
@@ -662,7 +710,7 @@ function TopicRadarPageContent() {
       counts[code] = applyPresetViewFilter(source, code).length;
     }
     return counts;
-  }, [workspaceItemsQuery.data]);
+  }, [workspaceItemsQuery.data, workspaceItemsQuery.isLoading]);
 
   const countryOptions = useMemo(() => metaCountryOptions(meta), [meta]);
   const platformOptions = useMemo(
@@ -886,8 +934,8 @@ function TopicRadarPageContent() {
       if (key === "sort") {
         return {
           ...previous,
-          sort: value,
-          sort_by: value === "default" ? "default" : undefined,
+          sort: value === "default" ? undefined : value,
+          sort_by: undefined,
           sort_dir: undefined,
           offset: 0,
         };
@@ -905,8 +953,8 @@ function TopicRadarPageContent() {
       );
       return {
         ...previous,
-        sort: next.sortDir ? undefined : "default",
-        sort_by: next.sortBy,
+        sort: undefined,
+        sort_by: next.sortBy === "default" ? undefined : next.sortBy,
         sort_dir: next.sortDir,
         offset: 0,
       };
@@ -1191,7 +1239,10 @@ function TopicRadarPageContent() {
   const offset = filters.offset ?? 0;
   const currentPage = Math.floor(offset / limit) + 1;
   const totalPages = Math.max(1, Math.ceil(total / limit));
-  const workspaceTotal = workspaceItemsQuery.data?.total ?? 0;
+  const workspaceTotal =
+    workspaceItemsQuery.data?.topic_counts?.active_total ??
+    workspaceItemsQuery.data?.total ??
+    0;
   const hiddenByFiltersBanner =
     recentlyAddedNotice ??
     (!itemsQuery.isLoading &&
@@ -1202,17 +1253,38 @@ function TopicRadarPageContent() {
       ? `当前筛选条件下未命中词条（词库共 ${workspaceTotal} 条）。`
       : null);
 
+  const candidateTotalCount =
+    analyticsQuery.data?.topic_counts?.pending_candidate_count ??
+    candidatesQuery.data?.total;
+  const tableBadgeLoading =
+    activeTotal === undefined && (isStatsLoading || itemsQuery.isLoading);
+  const candidateBadgeLoading =
+    candidateTotalCount === undefined &&
+    (analyticsQuery.isLoading || candidatesQuery.isLoading);
+
   const tabs = useMemo(
     () => [
-      { id: "table", label: "词库地图", badge: itemsQuery.data?.total },
+      {
+        id: "table",
+        label: "词库地图",
+        badge: tableBadgeLoading ? null : (activeTotal ?? itemsQuery.data?.total),
+        badgeLoading: tableBadgeLoading,
+      },
       {
         id: "candidates",
         label: "待 MC 筛选",
-        badge: candidatesQuery.data?.total,
+        badge: candidateBadgeLoading ? null : candidateTotalCount,
+        badgeLoading: candidateBadgeLoading,
       },
       { id: "analytics", label: "品线全景统计" },
     ],
-    [itemsQuery.data?.total, candidatesQuery.data?.total],
+    [
+      tableBadgeLoading,
+      activeTotal,
+      itemsQuery.data?.total,
+      candidateBadgeLoading,
+      candidateTotalCount,
+    ],
   );
 
   const anyModalOpen =
@@ -1224,36 +1296,80 @@ function TopicRadarPageContent() {
     showSeoImport;
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-2.5">
       <PageHeader
+        compact
         title="Hashtag 词库"
+        inlineTabs={
+          <SpringSegmentedTabs
+            items={tabs}
+            value={activeTab}
+            onValueChange={handleTabChange}
+            size="sm"
+            ariaLabel="Hashtag 词库视图切换"
+          />
+        }
         actions={
           <>
+            <div ref={ioMenuRef} className="relative">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                aria-haspopup="menu"
+                aria-expanded={ioMenuOpen}
+                aria-controls="excel-io-menu"
+                onClick={() => {
+                  setChooserOpen(false);
+                  setIoMenuOpen((previous) => !previous);
+                }}
+              >
+                导入/导出 Excel
+                <Icon icon={ChevronDown} size={13} />
+              </Button>
+              {ioMenuOpen ? (
+                <div
+                  id="excel-io-menu"
+                  role="menu"
+                  aria-label="导入或导出 Excel"
+                  className="absolute right-0 top-full z-30 mt-1.5 flex w-44 flex-col gap-0.5 rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-1.5 shadow-[var(--shadow-popover)]"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    onClick={() => {
+                      setIoMenuOpen(false);
+                      setImportResult(null);
+                      setImportError(null);
+                      setShowImport(true);
+                    }}
+                  >
+                    导入 Excel
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="flex w-full items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    onClick={() => {
+                      setIoMenuOpen(false);
+                      setExportFeedback(null);
+                      setExportError(null);
+                      setShowExport(true);
+                    }}
+                  >
+                    导出标准 Excel
+                  </button>
+                </div>
+              ) : null}
+            </div>
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              onClick={() => {
-                setImportResult(null);
-                setImportError(null);
-                setShowImport(true);
-              }}
+              onClick={openSeoImportModal}
             >
-              <Icon icon={Upload} size={14} />
-              导入 Excel
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setExportFeedback(null);
-                setExportError(null);
-                setShowExport(true);
-              }}
-            >
-              <Icon icon={Download} size={14} />
-              导出标准 Excel
+              从 SEO 词表生成
             </Button>
             <div ref={chooserRef} className="relative">
               <Button
@@ -1263,10 +1379,13 @@ function TopicRadarPageContent() {
                 aria-haspopup="menu"
                 aria-expanded={chooserOpen}
                 aria-controls="add-tag-menu"
-                onClick={() => setChooserOpen((previous) => !previous)}
+                onClick={() => {
+                  setIoMenuOpen(false);
+                  setChooserOpen((previous) => !previous);
+                }}
               >
-                <Icon icon={Plus} size={14} />
-                添加 / 挖掘标签
+                + 新增标签
+                <Icon icon={ChevronDown} size={13} />
               </Button>
               {chooserOpen ? (
                 <div
@@ -1306,10 +1425,6 @@ function TopicRadarPageContent() {
         }
       />
 
-      <section aria-label="Hashtag 词库核心指标">
-        <InlineMetricSummary items={metricTiles} />
-      </section>
-
       {metaQuery.isError ? (
         <D10StateBoundary
           state={mapApiErrorToD10State(metaQuery.error)}
@@ -1320,21 +1435,11 @@ function TopicRadarPageContent() {
         />
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SpringSegmentedTabs
-          items={tabs}
-          value={activeTab}
-          onValueChange={handleTabChange}
-          size="md"
-          ariaLabel="Hashtag 词库视图切换"
-        />
-      </div>
-
       {activeTab === "table" ? (
         <section
           role="tabpanel"
           aria-label="词库地图"
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-2.5"
         >
           <TopicRadarFilters
             qInput={qInput}
@@ -1345,6 +1450,14 @@ function TopicRadarPageContent() {
             activePreset={activePreset}
             onPresetChange={handlePresetChange}
             presetCounts={presetCounts}
+            summaryCounts={{
+              total: activeTotal ?? total,
+              live:
+                analyticsQuery.data?.topic_counts?.live_with_volume_count ?? 0,
+              loading:
+                isStatsLoading &&
+                analyticsQuery.data?.topic_counts === undefined,
+            }}
             viewMode={viewMode}
             onViewModeChange={setViewMode}
             exportIncludeSeoCols={exportIncludeSeoCols}
@@ -1531,6 +1644,7 @@ function TopicRadarPageContent() {
               totalPages={totalPages}
               sortBy={filters.sort_by}
               sortDir={filters.sort_dir}
+              isFetching={itemsQuery.isFetching}
               onToggleSort={handleToggleSort}
               volumeDeltas={volumeDeltas}
               refreshingItemId={refreshingItemId}
@@ -1593,12 +1707,19 @@ function TopicRadarPageContent() {
             meta={meta}
             candidates={candidatesQuery.data?.items ?? []}
             total={candidatesQuery.data?.total ?? 0}
+            limit={candidateLimit}
+            offset={candidateOffset}
+            searchQuery={candidateQ}
             loading={candidatesQuery.isLoading}
+            fetching={candidatesQuery.isFetching}
             error={candidatesQuery.error}
             keyboardActive={!anyModalOpen}
             onRetry={() => void candidatesQuery.refetch()}
             onClassified={invalidateAll}
             onOpenDrawer={openDrawer}
+            onLimitChange={handleCandidateLimitChange}
+            onOffsetChange={setCandidateOffset}
+            onSearchChange={handleCandidateSearchChange}
           />
         </section>
       ) : null}

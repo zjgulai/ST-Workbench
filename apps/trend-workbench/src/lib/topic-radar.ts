@@ -1,5 +1,6 @@
 import type {
   AnalyticsSummary,
+  LiveVerificationState,
   TopicRadarItem,
   TopicRadarItemFilters,
   TopicRadarMeta,
@@ -670,6 +671,254 @@ export function dataOriginBadgeVariant(
   return "info";
 }
 
+export const LIVE_SAMPLE_ONLY_LABEL = "已采样本(待核总量)";
+
+export function isLiveOriginItem(
+  item: Pick<TopicRadarItem, "data_origin" | "raw_metrics">,
+): boolean {
+  const origin = (item.data_origin ?? "").trim();
+  if (origin.startsWith("live_")) return true;
+  const rawOrigin = item.raw_metrics?.data_origin;
+  return typeof rawOrigin === "string" && rawOrigin.trim().startsWith("live");
+}
+
+export function resolveLiveVerificationState(
+  item: Pick<
+    TopicRadarItem,
+    "live_verification_state" | "data_origin" | "primary_volume" | "raw_metrics"
+  >,
+): LiveVerificationState {
+  const primaryVolume = Number(item.primary_volume ?? 0);
+  const hasVolume = Number.isFinite(primaryVolume) && primaryVolume > 0;
+  const explicit = (item.live_verification_state ?? "").trim();
+  if (explicit === "live_sample_only") return "live_sample_only";
+  if (explicit === "live_with_volume") {
+    return hasVolume ? "live_with_volume" : "live_sample_only";
+  }
+  if (explicit === "pending_live") return "pending_live";
+  if (isLiveOriginItem(item)) {
+    return hasVolume ? "live_with_volume" : "live_sample_only";
+  }
+  return "pending_live";
+}
+
+export function formatItemDataOrigin(
+  item: Pick<
+    TopicRadarItem,
+    "live_verification_state" | "data_origin" | "primary_volume" | "raw_metrics"
+  >,
+): string {
+  const liveState = resolveLiveVerificationState(item);
+  if (liveState === "live_sample_only") return LIVE_SAMPLE_ONLY_LABEL;
+  if (liveState === "live_with_volume") return "实时采集";
+  return formatDataOrigin(resolveDataOrigin(item));
+}
+
+export function itemDataOriginBadgeVariant(
+  item: Pick<
+    TopicRadarItem,
+    "live_verification_state" | "data_origin" | "primary_volume" | "raw_metrics"
+  >,
+): "success" | "info" | "neutral" {
+  const liveState = resolveLiveVerificationState(item);
+  if (liveState === "live_sample_only") return "info";
+  if (liveState === "live_with_volume") return "success";
+  return dataOriginBadgeVariant(resolveDataOrigin(item));
+}
+
+export function itemDataOriginDotVar(
+  item: Pick<
+    TopicRadarItem,
+    "live_verification_state" | "data_origin" | "primary_volume" | "raw_metrics"
+  >,
+): string {
+  const variant = itemDataOriginBadgeVariant(item);
+  if (variant === "success") return "var(--dot-healthy)";
+  if (variant === "neutral") return "var(--dot-neutral)";
+  return "var(--dot-info)";
+}
+
+const INTERNAL_PROVIDER_TEST_REGEX =
+  /(?:tikhub|apify|monid|mrscraper|hashtag_detail|hashtag_posts|[a-z0-9]+_[a-z0-9_]+)/i;
+
+function resolvePlatformCaliberFallback(
+  text: string,
+  normalizedPlatform: string,
+): string {
+  if (/monid|mrscraper/i.test(text)) {
+    return "多平台官方话题总量口径";
+  }
+  if (normalizedPlatform === "tiktok") {
+    return "TikTok 官方话题总量口径";
+  }
+  if (normalizedPlatform === "instagram") {
+    return "Instagram 官方话题总量口径";
+  }
+  if (normalizedPlatform === "youtube") {
+    return "YouTube 官方话题总量口径";
+  }
+  if (/hashtag_detail/i.test(text)) {
+    return "TikTok 官方话题总量口径";
+  }
+  return "多平台官方话题总量口径";
+}
+
+export function scrubInternalProviderTokens(
+  value: string | null | undefined,
+): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return "";
+  return trimmed
+    .replace(/hashtag_detail|hashtag_posts/gi, "话题数据")
+    .replace(/tikhub|apify|monid|mrscraper/gi, "采集通道")
+    .replace(/[a-z0-9]+_[a-z0-9_]+/gi, "")
+    .replace(/[·/]+(?=\s*[·/]|$)/g, "")
+    .replace(/^[,，;；·\s]+|[,，;；·\s]+$/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function sanitizeVolumeCaliberNote(
+  note: string | null | undefined,
+  platform?: string | null,
+): string {
+  if (typeof note !== "string") return "";
+  const trimmed = note.trim();
+  if (trimmed.length === 0) return "";
+  const normalizedPlatform = normalizePlatformValue(platform);
+  if (INTERNAL_PROVIDER_TEST_REGEX.test(trimmed)) {
+    return resolvePlatformCaliberFallback(trimmed, normalizedPlatform);
+  }
+  return trimmed.replace(/^[,，;；·\s]+|[,，;；·\s]+$/g, "").trim();
+}
+
+export type ThreeStateVolumeDisplay = Readonly<{
+  state: LiveVerificationState;
+  dotVar: string;
+  badgeLabel: string;
+  primaryText: string;
+  secondaryText: string;
+}>;
+
+export function resolveThreeStateVolumeDisplay(
+  item: TopicRadarItem,
+): ThreeStateVolumeDisplay {
+  const rawPrimary = Number(item.primary_volume);
+  const primaryVolume = Number.isFinite(rawPrimary) ? rawPrimary : 0;
+  const rawSecondary = Number(item.secondary_volume);
+  const secondaryVolume = Number.isFinite(rawSecondary) ? rawSecondary : 0;
+  const samplePosts = Array.isArray(item.sample_posts) ? item.sample_posts : [];
+  const engagementSums: number[] = [];
+  for (const post of samplePosts) {
+    const likes =
+      typeof post?.like_count === "number" && Number.isFinite(post.like_count)
+        ? post.like_count
+        : 0;
+    const comments =
+      typeof post?.comment_count === "number" &&
+      Number.isFinite(post.comment_count)
+        ? post.comment_count
+        : 0;
+    const sum = likes + comments;
+    if (sum > 0) engagementSums.push(sum);
+  }
+  const sampleAvgEngagement =
+    engagementSums.length > 0
+      ? Math.round(
+          engagementSums.reduce((acc, value) => acc + value, 0) /
+            engagementSums.length,
+        )
+      : 0;
+  const eng =
+    sampleAvgEngagement > 0
+      ? sampleAvgEngagement
+      : secondaryVolume > 0
+        ? secondaryVolume
+        : 0;
+
+  const caliber = resolveStatCaliber(item);
+  const shortUnit =
+    caliber === "帖子量"
+      ? "帖"
+      : caliber === "浏览量"
+        ? "次播放"
+        : caliber === "视频量"
+          ? "条视频"
+          : "";
+  const isLive = isLiveOriginItem(item);
+  const explicitState = (item.live_verification_state ?? "").trim();
+
+  if (isLive && primaryVolume > 0) {
+    const primaryText =
+      caliber === "不可获取"
+        ? "不可获取"
+        : `${formatPrimaryVolume(item)}${shortUnit ? ` ${shortUnit}` : ""}`;
+    let secondaryText = "官方话题总量";
+    if (caliber === "帖子量" && eng > 0) {
+      secondaryText = `均互动 ${formatCount(eng) ?? eng}`;
+    } else if (caliber === "浏览量" && secondaryVolume > 0) {
+      secondaryText = `视频 ${formatCount(secondaryVolume) ?? secondaryVolume} 条`;
+    } else if (caliber === "浏览量" && sampleAvgEngagement > 0) {
+      secondaryText = `均互动 ${formatCount(sampleAvgEngagement) ?? sampleAvgEngagement}`;
+    } else if (caliber === "视频量" && secondaryVolume > 0) {
+      secondaryText = `播放 ${formatCount(secondaryVolume) ?? secondaryVolume}`;
+    } else if (sampleAvgEngagement > 0) {
+      secondaryText = `均互动 ${formatCount(sampleAvgEngagement) ?? sampleAvgEngagement}`;
+    }
+    return {
+      state: "live_with_volume",
+      dotVar: "var(--dot-healthy)",
+      badgeLabel: "实时验量",
+      primaryText,
+      secondaryText,
+    };
+  }
+
+  if (
+    isLive &&
+    primaryVolume <= 0 &&
+    (samplePosts.length > 0 ||
+      secondaryVolume > 0 ||
+      explicitState === "live_sample_only")
+  ) {
+    return {
+      state: "live_sample_only",
+      dotVar: "var(--dot-info)",
+      badgeLabel: "样本窗口",
+      primaryText: eng > 0 ? `均互动 ${formatCount(eng) ?? eng}` : "样本已采集",
+      secondaryText: "平台未公开总帖数",
+    };
+  }
+
+  const isManual =
+    normalizePlatformValue(item.platform) === "facebook" ||
+    item.manual_maintenance === true ||
+    (item.data_origin ?? "").trim() === "manual_import";
+  const badgeLabel = isManual ? "手工维护" : "待首次核查";
+  const formattedPrimary = formatPrimaryVolume(item);
+  const primaryText =
+    caliber === "不可获取"
+      ? "不可获取"
+      : primaryVolume > 0 && formattedPrimary !== "未测"
+        ? `${formattedPrimary}${shortUnit ? ` ${shortUnit}` : ""}`
+        : badgeLabel;
+  const secondaryText =
+    caliber === "不可获取"
+      ? "平台未开放"
+      : caliber === "帖子量" && secondaryVolume > 0
+        ? `均互动 ${formatCount(secondaryVolume) ?? secondaryVolume}`
+        : badgeLabel;
+
+  return {
+    state: "pending_live",
+    dotVar: "var(--dot-neutral)",
+    badgeLabel,
+    primaryText,
+    secondaryText,
+  };
+}
+
 export function resolveFreshnessStatus(
   item: TopicRadarItem,
 ): "fresh" | "stale" | "unevaluated" {
@@ -839,9 +1088,15 @@ export function buildTopicRadarMetricTiles(
     networkMode = "offline",
     candidateCount = null,
   } = input;
-  const total = analytics?.total ?? totalItems ?? workspaceItems.length;
+  const total =
+    analytics?.topic_counts?.active_total ??
+    analytics?.total ??
+    totalItems ??
+    workspaceItems.length;
   const samplingLayer = networkMode === "live" ? "live" : "offline_fixture";
-  const liveCount = workspaceItems.filter(isLiveDataOrigin).length;
+  const liveCount =
+    analytics?.topic_counts?.live_with_volume_count ??
+    workspaceItems.filter(isLiveDataOrigin).length;
 
   const priorityTotals = analytics?.tag_type_priority_matrix.column_totals;
   const p0p1Count = priorityTotals
@@ -1119,7 +1374,21 @@ export function extractInitialFiltersFromSearch(search: string): {
   const validFreshness = new Set(
     FRESHNESS_FILTER_OPTIONS.map((item) => item.value),
   );
-  const validSorts = new Set(SORT_OPTIONS.map((item) => item.value));
+  const validSorts = new Set([
+    ...SORT_OPTIONS.map((item) => item.value),
+    "trend_desc",
+    "trend_asc",
+    "trend",
+  ]);
+  const validSortBys = new Set([
+    "default",
+    "trend",
+    "priority",
+    "primary_volume",
+    "updated_at",
+    "heat",
+  ]);
+  const validSortDirs = new Set(["asc", "desc"]);
   const validCalibers = new Set<string>(STAT_CALIBERS);
   const validTagTypes = new Set<string>(TAG_TYPES);
   const validRelevance = new Set<string>(RELEVANCE_LEVELS);
@@ -1145,6 +1414,8 @@ export function extractInitialFiltersFromSearch(search: string): {
     freshness_status: (value) => validFreshness.has(value),
     product_line: (value) => normalizeProductLine(value).length > 0,
     sort: (value) => validSorts.has(value),
+    sort_by: (value) => validSortBys.has(value),
+    sort_dir: (value) => validSortDirs.has(value),
   };
   const allowedFilterKeys = [
     "locale",
@@ -1168,6 +1439,8 @@ export function extractInitialFiltersFromSearch(search: string): {
     "data_origin",
     "product_line",
     "sort",
+    "sort_by",
+    "sort_dir",
   ];
   for (const key of allowedFilterKeys) {
     const value = params.get(key);

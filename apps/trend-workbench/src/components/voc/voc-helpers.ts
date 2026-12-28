@@ -1,6 +1,11 @@
-import type { VocRecord } from "@/lib/api/trend-workbench";
+import type { VocRecord, VocSummary } from "@/lib/api/trend-workbench";
 
-export type VocAngleKey = "all" | "night" | "fit" | "clean" | "soothe";
+export type VocAngleKey =
+  | "all"
+  | "pain_complaint"
+  | "usage_scenario"
+  | "competitor_comparison"
+  | "purchase_concern";
 
 export type VocProductLineKey =
   | "all"
@@ -30,60 +35,89 @@ export const VOC_ANGLE_OPTIONS: readonly VocAngleOption[] = [
     dotColorVar: "var(--dot-neutral)",
   },
   {
-    value: "night",
-    label: "夜间与静音",
-    shortLabel: "夜间静音",
+    value: "pain_complaint",
+    label: "痛点吐槽",
+    shortLabel: "痛点吐槽",
+    dotColorVar: "var(--dot-danger)",
+  },
+  {
+    value: "usage_scenario",
+    label: "使用场景",
+    shortLabel: "使用场景",
     dotColorVar: "var(--dot-brand)",
   },
   {
-    value: "fit",
-    label: "贴合与防漏",
-    shortLabel: "穿戴防漏",
-    dotColorVar: "var(--dot-healthy)",
-  },
-  {
-    value: "clean",
-    label: "清洗与省时",
-    shortLabel: "清洗效率",
+    value: "competitor_comparison",
+    label: "竞品对比",
+    shortLabel: "竞品对比",
     dotColorVar: "var(--dot-info)",
   },
   {
-    value: "soothe",
-    label: "安抚与便携",
-    shortLabel: "安抚便携",
-    dotColorVar: "var(--dot-warning)",
+    value: "purchase_concern",
+    label: "下单顾虑",
+    shortLabel: "下单顾虑",
+    dotColorVar: "var(--dot-healthy)",
   },
 ] as const;
 
 export const VOC_PRODUCT_LINE_OPTIONS: readonly VocProductLineOption[] = [
   { value: "all", label: "全部品线" },
+  { value: "apparel", label: "服纺" },
   { value: "pump", label: "吸奶器" },
   { value: "feeding", label: "喂养" },
-  { value: "infant", label: "婴幼儿" },
-  { value: "apparel", label: "服纺" },
   { value: "travel", label: "家纺与出行" },
+  { value: "infant", label: "婴幼儿" },
 ] as const;
 
-const ANGLE_META_MAP: Readonly<Record<Exclude<VocAngleKey, "all">, VocAngleOption>> =
-  {
-    night: VOC_ANGLE_OPTIONS[1],
-    fit: VOC_ANGLE_OPTIONS[2],
-    clean: VOC_ANGLE_OPTIONS[3],
-    soothe: VOC_ANGLE_OPTIONS[4],
-  };
+const ANGLE_META_MAP: Readonly<
+  Record<Exclude<VocAngleKey, "all">, VocAngleOption>
+> = {
+  pain_complaint: VOC_ANGLE_OPTIONS[1],
+  usage_scenario: VOC_ANGLE_OPTIONS[2],
+  competitor_comparison: VOC_ANGLE_OPTIONS[3],
+  purchase_concern: VOC_ANGLE_OPTIONS[4],
+};
+
+const VALID_ANGLE_KEYS = new Set<Exclude<VocAngleKey, "all">>([
+  "pain_complaint",
+  "usage_scenario",
+  "competitor_comparison",
+  "purchase_concern",
+]);
+
+const VALID_PRODUCT_LINE_KEYS = new Set<Exclude<VocProductLineKey, "all">>([
+  "pump",
+  "feeding",
+  "infant",
+  "apparel",
+  "travel",
+]);
 
 const PRODUCT_LINE_LABEL_MAP: Readonly<
   Record<Exclude<VocProductLineKey, "all">, string>
 > = {
-  pump: "吸奶器",
-  feeding: "喂养",
-  infant: "婴幼儿",
-  apparel: "服纺",
-  travel: "家纺与出行",
+  pump: "吸奶器(P0)",
+  feeding: "喂养(P0)",
+  infant: "婴幼儿(P0)",
+  apparel: "服纺(P1)",
+  travel: "家纺与出行(P1)",
 };
+
+const BELLY_BAND_REGEX =
+  /托腹带|托腹|护腰带|belly band|pregnancy belt|maternity belt|support band|support belt|belly support|pelvic belt|si belt|band style that allows for belly|slipping|rolling down|digging into/i;
+const NURSING_APPAREL_REGEX =
+  /哺乳内衣|孕妇装|月子服|连体衣|睡袋|nursing bra|maternity bra|maternity wear|maternity leggings|maternity pants|onesie|pajama|still-bh|soutien-gorge/i;
+const FEEDING_REGEX =
+  /奶瓶清洗|消毒机|暖奶器|温奶器|bottle washer|sterilizer|steriliser|bottle warmer|warm bottle|warm milk|formula maker|flaschenw|biberon/i;
+const PUMP_REGEX =
+  /吸奶器|挤奶器|母乳泵|喇叭罩|breast pump|breastpump|wearable pump|pumping|flange|milk supply|milchpumpe|tire-lait|exclusivelypumping/i;
+const TRAVEL_REGEX =
+  /孕妇枕|哺乳枕|婴儿推车|婴儿背带|安全座椅|妈咪包|pregnancy pillow|nursing pillow|stroller|carrier|diaper bag|car seat|crib|bassinet|travel|kinderwagen|poussette/i;
 
 function buildRecordSearchHaystack(record: VocRecord): string {
   return [
+    record.category_label ?? "",
+    record.sub_category ?? "",
     record.pain_mechanism_criterion ?? "",
     record.reusable_hook_3s ?? "",
     record.quote ?? "",
@@ -98,36 +132,36 @@ function buildRecordSearchHaystack(record: VocRecord): string {
 export function inferVocAngle(
   record: VocRecord,
 ): Exclude<VocAngleKey, "all"> {
+  const explicit = (record.angle_key ?? "").trim() as Exclude<
+    VocAngleKey,
+    "all"
+  >;
+  if (VALID_ANGLE_KEYS.has(explicit)) {
+    return explicit;
+  }
   const haystack = buildRecordSearchHaystack(record);
   if (
-    /夜|凌晨|半夜|静音|噪音|吵|声音|睡|night|quiet|silent|noise|loud|sleep|motor|leise|nachts|bruit|silenc/.test(
+    /\bvs\.?\b|versus|compare|compared|better than|worse than|alternative|switch(?:ed)? to|instead of|竞品|对比|替代|不如|frida|keababies|boppy|elvie|willow|medela|spectra|lansinoh/.test(
       haystack,
     )
   ) {
-    return "night";
+    return "competitor_comparison";
   }
   if (
-    /洗|消毒|配件|组装|省时|麻烦|耗时|清洁|刷|clean|wash|part|parts|steril|dishwasher|reinig|nettoy|assemble/.test(
+    /worth|price|expensive|cheap|cost|budget|refund|return|size|sizing|chart|too small|too big|order|shipping|guarantee|delivery|尺码|码数|偏大|偏小|价格|值不值|退货|下单|顾虑|值得买/.test(
       haystack,
     )
   ) {
-    return "clean";
+    return "purchase_concern";
   }
   if (
-    /漏|移位|贴合|痛|疼|尺寸|喇叭|罩|吸力|拉扯|穿戴|承托|紧绷|leak|spill|fit|flange|suction|pain|sore|hurt|seal|wearable|auslauf|fuite|passform/.test(
+    /night|work|office|commute|walk(?:ing)?|stand(?:ing)?|trimester|postpartum|gym|exercise|sleep(?:ing)?|travel|driving|shopping|care package|gift|夜间|上班|通勤|走路|站立|孕期|产后|睡觉|出门|场景|送礼/.test(
       haystack,
     )
   ) {
-    return "fit";
+    return "usage_scenario";
   }
-  if (
-    /安抚|便携|外出|出门|通勤|包|推车|背带|旅行|重量|续航|电池|soothe|calm|portable|travel|commute|battery|charge|lightweight|carrier|stroller|unterwegs|voyage/.test(
-      haystack,
-    )
-  ) {
-    return "soothe";
-  }
-  return "fit";
+  return "pain_complaint";
 }
 
 export function getVocAngleMeta(
@@ -139,33 +173,27 @@ export function getVocAngleMeta(
 export function inferVocProductLine(
   record: VocRecord,
 ): Exclude<VocProductLineKey, "all"> {
+  const explicit = (record.product_line_key ?? "").trim() as Exclude<
+    VocProductLineKey,
+    "all"
+  >;
+  if (VALID_PRODUCT_LINE_KEYS.has(explicit)) {
+    return explicit;
+  }
   const haystack = buildRecordSearchHaystack(record);
-  if (
-    /吸奶|挤奶|母乳泵|喇叭罩|免手扶|pump|pumping|breastpump|flange|elvie|willow|momcozy|medela|spectra|milchpumpe|tire-lait|exclusivelypumping/.test(
-      haystack,
-    )
-  ) {
-    return "pump";
-  }
-  if (
-    /奶瓶|温奶|喂奶|喂养|辅食|吸管杯|餐椅|bottle|warm|feed|formula|nipple|steril|bib|flasche|biberon/.test(
-      haystack,
-    )
-  ) {
-    return "feeding";
-  }
-  if (
-    /哺乳内衣|托腹|月子服|连体衣|睡袋|衣物|棉|面料|腰带|穿戴|bra|belly|maternity|nursing wear|onesie|pajama|fabric|cotton|still-bh|soutien-gorge/.test(
-      haystack,
-    )
-  ) {
+  if (BELLY_BAND_REGEX.test(haystack)) {
     return "apparel";
   }
-  if (
-    /推车|背带|妈咪包|安全座椅|出行|床垫|睡篮|蚊帐|被子|毯|stroller|carrier|diaper bag|car seat|crib|bassinet|blanket|kinderwagen|poussette/.test(
-      haystack,
-    )
-  ) {
+  if (NURSING_APPAREL_REGEX.test(haystack)) {
+    return "apparel";
+  }
+  if (FEEDING_REGEX.test(haystack)) {
+    return "feeding";
+  }
+  if (PUMP_REGEX.test(haystack)) {
+    return "pump";
+  }
+  if (TRAVEL_REGEX.test(haystack)) {
     return "travel";
   }
   return "infant";
@@ -175,6 +203,22 @@ export function getVocProductLineLabel(
   line: Exclude<VocProductLineKey, "all">,
 ): string {
   return PRODUCT_LINE_LABEL_MAP[line];
+}
+
+export function getVocRecordCategoryLabel(record: VocRecord): string {
+  const explicit = record.category_label?.trim();
+  if (explicit) return explicit;
+  const line = inferVocProductLine(record);
+  const haystack = buildRecordSearchHaystack(record);
+  if (line === "apparel") {
+    if (BELLY_BAND_REGEX.test(haystack)) return "服纺(P1) · 托腹带";
+    if (NURSING_APPAREL_REGEX.test(haystack)) return "服纺(P1) · 哺乳内衣";
+    return "服纺(P1) · 托腹带";
+  }
+  if (line === "feeding") return "喂养(P0) · 奶瓶清洗与温奶";
+  if (line === "pump") return "吸奶器(P0) · 穿戴吸奶器";
+  if (line === "travel") return "家纺与出行(P1) · 孕产睡眠与出行";
+  return "婴幼儿(P0) · 婴幼儿看护";
 }
 
 export function filterVocRecordsByTaxonomy(
@@ -203,26 +247,52 @@ export function filterVocRecordsByTaxonomy(
 
 export type VocAngleSummary = Readonly<{
   activeAngleCount: number;
+  total: number;
   counts: Readonly<Record<Exclude<VocAngleKey, "all">, number>>;
 }>;
 
 export function summarizeVocAngles(
   records: readonly VocRecord[],
+  summary?: VocSummary | null,
 ): VocAngleSummary {
   const counts: Record<Exclude<VocAngleKey, "all">, number> = {
-    night: 0,
-    fit: 0,
-    clean: 0,
-    soothe: 0,
+    pain_complaint: 0,
+    usage_scenario: 0,
+    competitor_comparison: 0,
+    purchase_concern: 0,
   };
-  for (const record of records) {
-    counts[inferVocAngle(record)] += 1;
+
+  if (
+    Array.isArray(summary?.angle_breakdown) &&
+    summary.angle_breakdown.length > 0
+  ) {
+    for (const entry of summary.angle_breakdown) {
+      const key = (entry.key ?? "").trim() as Exclude<VocAngleKey, "all">;
+      if (VALID_ANGLE_KEYS.has(key) && Number.isFinite(entry.count)) {
+        counts[key] = entry.count;
+      }
+    }
+  } else if (summary?.counts?.angle_counts) {
+    for (const [rawKey, rawCount] of Object.entries(
+      summary.counts.angle_counts,
+    )) {
+      const key = rawKey.trim() as Exclude<VocAngleKey, "all">;
+      if (VALID_ANGLE_KEYS.has(key) && typeof rawCount === "number" && Number.isFinite(rawCount)) {
+        counts[key] = rawCount;
+      }
+    }
+  } else {
+    for (const record of records) {
+      counts[inferVocAngle(record)] += 1;
+    }
   }
-  const presentAngles = (
-    Object.values(counts) as number[]
-  ).filter((count) => count > 0).length;
+
+  const values = Object.values(counts) as number[];
+  const total = values.reduce((sum, count) => sum + count, 0);
+  const presentAngles = values.filter((count) => count > 0).length;
   return {
-    activeAngleCount: records.length > 0 ? presentAngles : 4,
+    activeAngleCount: total > 0 ? presentAngles : 4,
+    total,
     counts,
   };
 }

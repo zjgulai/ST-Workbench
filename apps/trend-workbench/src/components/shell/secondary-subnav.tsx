@@ -36,7 +36,7 @@ export function SecondarySubnav({ pathname }: SecondarySubnavProps) {
     "";
 
   return (
-    <div className="mx-auto flex w-full max-w-[1360px] items-center justify-between gap-3 px-4 pt-4 sm:px-6 lg:px-8">
+    <div className="mx-auto flex w-full max-w-[1360px] items-center justify-between gap-3 px-4 pt-2 pb-0 sm:px-6 lg:px-8">
       <SpringSegmentedTabs
         items={items}
         value={activeId}

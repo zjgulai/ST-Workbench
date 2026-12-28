@@ -294,11 +294,11 @@ test("v4.1 column sort transitions (none -> descending -> ascending -> none) and
   );
   assert.equal(
     formatted.modalProgress,
-    "本次已优先刷新 7 个超期核心词（剩余 14 个待补采，可继续点击分批执行）",
+    "本次刷新 7 条，剩余 14 条待补采",
   );
   assert.equal(
     formatted.banner,
-    "批量刷新完成：处理 8 条，成功 7 条，失败 1 条 · 本次已优先刷新 7 个超期核心词（剩余 14 个待补采，可继续点击分批执行）",
+    "批量刷新完成：处理 8 条，成功 7 条，失败 1 条 · 本次刷新 7 条，剩余 14 条待补采",
   );
 
   // Fallback when refreshed_count / remaining_due_count omitted
@@ -311,7 +311,7 @@ test("v4.1 column sort transitions (none -> descending -> ascending -> none) and
   const fallbackFormatted = formatWatchlistBatchFeedback(minimalOutcome);
   assert.equal(fallbackFormatted.refreshed, 3);
   assert.equal(fallbackFormatted.remaining, 0);
-  assert.match(fallbackFormatted.banner, /本次已优先刷新 3 个超期核心词（剩余 0 个待补采/);
+  assert.match(fallbackFormatted.banner, /本次刷新 3 条，剩余 0 条待补采/);
 });
 
 test("v4.1 static wiring contracts: CommandPalette, TopBar refresh linkage, sticky headers and aria-sort", () => {

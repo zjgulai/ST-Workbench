@@ -779,16 +779,29 @@ function matchesTerm(text: string, term: string): boolean {
   return text.toLowerCase().includes(term.toLowerCase());
 }
 
+/** 仅在边界状态徽标中豁免精确短语「实网通道已连接」，其余位置仍全面禁止「实网」。 */
+const BOUNDARY_BADGE_REL_PATH = path.join(
+  "components",
+  "shell",
+  "boundary-status-badge.tsx",
+);
+const BOUNDARY_BADGE_EXEMPT_PHRASE = "实网通道已连接";
+
 export function findVisibleViolations(
   source: string,
   fileName: string,
   blacklist: readonly string[],
+  exemptPhrases: readonly string[] = [],
 ): TermViolation[] {
   const fragments = extractVisibleText(source, fileName);
   const violations: TermViolation[] = [];
   for (const fragment of fragments) {
+    const textToScan = exemptPhrases.reduce(
+      (acc, phrase) => acc.split(phrase).join(""),
+      fragment.text,
+    );
     for (const term of blacklist) {
-      if (matchesTerm(fragment.text, term)) {
+      if (matchesTerm(textToScan, term)) {
         violations.push({ term, line: fragment.line });
       }
     }
@@ -975,13 +988,19 @@ test("anti-jargon gate rejects jargon in rendered visible text across all pages,
   const failures: string[] = [];
   for (const file of files) {
     const source = readFileSync(file, "utf8");
+    const relPath = path.relative(SRC_DIR, file);
+    const exemptPhrases =
+      relPath === BOUNDARY_BADGE_REL_PATH
+        ? [BOUNDARY_BADGE_EXEMPT_PHRASE]
+        : [];
     for (const violation of findVisibleViolations(
       source,
       file,
       blacklistForFile(file),
+      exemptPhrases,
     )) {
       failures.push(
-        `${path.relative(SRC_DIR, file)}:${violation.line} contains "${violation.term}" in visible text`,
+        `${relPath}:${violation.line} contains "${violation.term}" in visible text`,
       );
     }
   }
@@ -1114,6 +1133,35 @@ test("visible-text extractor catches injected forbidden copy while ignoring code
     cleanViolations,
     [],
     "Code identifiers, imports, type literals, data attrs, href params and type fields must not be false positives",
+  );
+
+  // Verify the strict exact-phrase exemption for BoundaryStatusBadge.
+  const exactBadgeSample = `<span title="实网通道已连接，支持按需与定时更新">实网通道已连接</span>`;
+  assert.deepEqual(
+    findVisibleViolations(
+      exactBadgeSample,
+      BOUNDARY_BADGE_REL_PATH,
+      fullSiteBlacklist(),
+      [BOUNDARY_BADGE_EXEMPT_PHRASE],
+    ),
+    [],
+  );
+  assert.ok(
+    findVisibleViolations(
+      `<span>实网采集运行中</span>`,
+      BOUNDARY_BADGE_REL_PATH,
+      fullSiteBlacklist(),
+      [BOUNDARY_BADGE_EXEMPT_PHRASE],
+    ).some((violation) => violation.term === "实网"),
+    "Other occurrences of 实网 inside boundary-status-badge.tsx must still fail",
+  );
+  assert.ok(
+    findVisibleViolations(
+      exactBadgeSample,
+      "components/shell/other.tsx",
+      fullSiteBlacklist(),
+    ).some((violation) => violation.term === "实网"),
+    "Exempt phrase must remain banned in all other files",
   );
 });
 

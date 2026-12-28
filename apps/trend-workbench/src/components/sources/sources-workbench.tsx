@@ -27,6 +27,7 @@ import { AdvancedDiagnostics } from "./advanced-diagnostics";
 import { SourcesEventsTable } from "./sources-events-table";
 import {
   HEATMAP_MODE_OPTIONS,
+  HEATMAP_SPAN_OPTIONS,
   TELEMETRY_WINDOW_OPTIONS,
   buildHealthTimelineRows,
   buildProviderDonutModel,
@@ -38,6 +39,7 @@ import {
   formatUsdFixed,
   type TelemetryWindowDays,
   type UsageHeatmapMode,
+  type UsageHeatmapSpan,
 } from "./sources-telemetry-helpers";
 
 const DEFAULT_WINDOW_DAYS: TelemetryWindowDays = 7;
@@ -46,6 +48,8 @@ export function SourcesWorkbench() {
   const [windowDays, setWindowDays] =
     useState<TelemetryWindowDays>(DEFAULT_WINDOW_DAYS);
   const [heatmapMode, setHeatmapMode] = useState<UsageHeatmapMode>("calls");
+  const [heatmapSpan, setHeatmapSpan] = useState<UsageHeatmapSpan>("24h");
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [probeSnapshot, setProbeSnapshot] =
     useState<Phase2LiveEngines | null>(null);
 
@@ -80,8 +84,13 @@ export function SourcesWorkbench() {
   );
 
   const heatmapModel = useMemo(
-    () => buildUsageHeatmapModel(telemetry?.usage_heatmap ?? [], heatmapMode),
-    [telemetry?.usage_heatmap, heatmapMode],
+    () =>
+      buildUsageHeatmapModel(
+        telemetry?.usage_heatmap ?? [],
+        heatmapMode,
+        heatmapSpan,
+      ),
+    [telemetry?.usage_heatmap, heatmapMode, heatmapSpan],
   );
 
   const timelineRows = useMemo(
@@ -125,6 +134,10 @@ export function SourcesWorkbench() {
 
   const handleHeatmapModeChange = (id: string) => {
     if (id === "calls" || id === "cost") setHeatmapMode(id);
+  };
+
+  const handleHeatmapSpanChange = (id: string) => {
+    if (id === "24h" || id === "7d") setHeatmapSpan(id);
   };
 
   return (
@@ -287,6 +300,25 @@ export function SourcesWorkbench() {
           subtitle={balanceSummary.subtitle}
           icon={Wallet}
           infoText="仅汇总当前接口已返回数值的外部通道余额；Exa 未支持余额查询，未配置密钥通道如实标明。"
+          auxiliaryContent={
+            !balanceSummary.hasNumericTotal && balanceSummary.needsRefresh ? (
+              <button
+                type="button"
+                onClick={() => probeMutation.mutate()}
+                disabled={probeMutation.isPending}
+                className="inline-flex h-[32px] items-center gap-1.5 rounded-[9999px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-[13px] leading-[18px] font-medium text-[var(--text-primary)] transition-colors duration-[120ms] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] disabled:cursor-not-allowed disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+              >
+                <Icon
+                  icon={RefreshCw}
+                  size={13}
+                  className={probeMutation.isPending ? "animate-spin" : undefined}
+                />
+                <span>
+                  {probeMutation.isPending ? "正在核查余额" : "点击核查余额"}
+                </span>
+              </button>
+            ) : undefined
+          }
           footer={
             balanceSummary.breakdown.length > 0 ? (
               <ul className="flex flex-col gap-1.5">
@@ -334,19 +366,33 @@ export function SourcesWorkbench() {
               分时采集用量热力图
             </h2>
             <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
-              近 {windowDays} 天按日期与小时聚合（UTC），悬停或聚焦查看单格明细
+              {heatmapSpan === "24h"
+                ? "默认聚焦最新活跃日按小时聚合（UTC），悬停或聚焦查看单格明细"
+                : `近 ${windowDays} 天按日期与小时聚合（UTC），悬停或聚焦查看单格明细`}
             </p>
           </div>
-          <SpringSegmentedTabs
-            size="sm"
-            ariaLabel="热力图统计维度"
-            value={heatmapMode}
-            onValueChange={handleHeatmapModeChange}
-            items={HEATMAP_MODE_OPTIONS.map((opt) => ({
-              id: opt.id,
-              label: opt.label,
-            }))}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SpringSegmentedTabs
+              size="sm"
+              ariaLabel="热力图时间范围"
+              value={heatmapSpan}
+              onValueChange={handleHeatmapSpanChange}
+              items={HEATMAP_SPAN_OPTIONS.map((opt) => ({
+                id: opt.id,
+                label: opt.label,
+              }))}
+            />
+            <SpringSegmentedTabs
+              size="sm"
+              ariaLabel="热力图统计维度"
+              value={heatmapMode}
+              onValueChange={handleHeatmapModeChange}
+              items={HEATMAP_MODE_OPTIONS.map((opt) => ({
+                id: opt.id,
+                label: opt.label,
+              }))}
+            />
+          </div>
         </div>
 
         <DiscreteMatrixHeatmap
@@ -415,22 +461,27 @@ export function SourcesWorkbench() {
         windowDays={windowDays}
       />
 
-      <details className="powertools-card px-[var(--density-card-pad)] py-3">
+      <details
+        className="powertools-card px-[var(--density-card-pad)] py-3"
+        onToggle={(e) => setDiagnosticsOpen(e.currentTarget.open)}
+      >
         <summary className="cursor-pointer text-[13px] leading-[20px] font-medium text-[var(--text-secondary)]">
           系统底层连接诊断
         </summary>
-        <div className="mt-4">
-          <AdvancedDiagnostics
-            registry={registry}
-            isLoading={registryQuery.isLoading}
-            isError={registryQuery.isError}
-            error={registryQuery.error}
-            isFetching={registryQuery.isFetching}
-            onRefresh={() => {
-              void registryQuery.refetch();
-            }}
-          />
-        </div>
+        {diagnosticsOpen ? (
+          <div className="mt-4">
+            <AdvancedDiagnostics
+              registry={registry}
+              isLoading={registryQuery.isLoading}
+              isError={registryQuery.isError}
+              error={registryQuery.error}
+              isFetching={registryQuery.isFetching}
+              onRefresh={() => {
+                void registryQuery.refetch();
+              }}
+            />
+          </div>
+        ) : null}
       </details>
     </div>
   );

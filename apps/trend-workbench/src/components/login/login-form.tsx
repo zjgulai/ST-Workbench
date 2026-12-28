@@ -67,7 +67,7 @@ export function LoginForm({ nextParam }: LoginFormProps) {
       data-hydrated={hydrated ? "true" : "false"}
       onSubmit={handleSubmit}
       noValidate
-      className="rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] p-6 shadow-[var(--shadow-panel)]"
+      className="flex flex-col"
     >
       <div className="flex flex-col gap-4">
         <InputField

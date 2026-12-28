@@ -14,6 +14,11 @@ import { cn } from "@/lib/utils";
 
 export type { MetricTileProps };
 
+export type MetricTileComponentProps = MetricTileProps &
+  Readonly<{
+    loading?: boolean;
+  }>;
+
 /**
  * 三层极简指标卡（#129）：
  * 1. 顶部：业务指标名称 + 右侧「说明」触发器；
@@ -21,7 +26,11 @@ export type { MetricTileProps };
  * 3. 底部：单行提示或入口链接。
  * 统计细节仅在用户点击或聚焦「说明」后展开，不展示图表或画布。
  */
-export function MetricTile({ className, ...props }: MetricTileProps) {
+export function MetricTile({
+  className,
+  loading = false,
+  ...props
+}: MetricTileComponentProps) {
   const [isOpen, setIsOpen] = useState(false);
   const popoverId = useId();
   const display = resolveMetricTileDisplay(props);
@@ -36,6 +45,7 @@ export function MetricTile({ className, ...props }: MetricTileProps) {
 
   return (
     <div
+      aria-busy={loading ? "true" : undefined}
       className={cn(
         "relative flex min-w-0 flex-1 flex-col gap-0.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--canvas)] px-4 py-2.5",
         className,
@@ -78,17 +88,34 @@ export function MetricTile({ className, ...props }: MetricTileProps) {
       </div>
 
       <div className="flex min-w-0 items-baseline gap-1.5">
-        <span className="kpi-value tabular-nums min-w-0 truncate text-[26px] leading-[30px] font-bold text-[var(--text-primary)]">
-          {display.mainValue}
-        </span>
-        {display.unit ? (
-          <span className="shrink-0 text-[12px] leading-[16px] text-[var(--text-muted)]">
-            {display.unit}
-          </span>
-        ) : null}
+        {loading ? (
+          <>
+            <span
+              aria-hidden="true"
+              className="skeleton-metric h-[28px] w-20"
+            />
+            <span className="sr-only">指标读取中</span>
+          </>
+        ) : (
+          <>
+            <span className="kpi-value tabular-nums min-w-0 truncate text-[26px] leading-[30px] font-bold text-[var(--text-primary)]">
+              {display.mainValue}
+            </span>
+            {display.unit ? (
+              <span className="shrink-0 text-[12px] leading-[16px] text-[var(--text-muted)]">
+                {display.unit}
+              </span>
+            ) : null}
+          </>
+        )}
       </div>
 
-      {props.hintHref ? (
+      {loading ? (
+        <span
+          aria-hidden="true"
+          className="skeleton-metric mt-0.5 h-[14px] w-28"
+        />
+      ) : props.hintHref ? (
         <Link
           href={props.hintHref}
           className="block truncate text-[12px] leading-[16px] text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--brand-primary)]"
@@ -121,7 +148,8 @@ export function MetricTile({ className, ...props }: MetricTileProps) {
 
 export type InlineMetricSummaryProps =
   | Readonly<{
-      items: readonly MetricTileProps[];
+      items: readonly MetricTileComponentProps[];
+      loading?: boolean;
       className?: string;
       "aria-label"?: string;
     }>
@@ -129,12 +157,12 @@ export type InlineMetricSummaryProps =
       {
         items?: undefined;
         className?: string;
-      } & MetricTileProps
+      } & MetricTileComponentProps
     >;
 
 export function InlineMetricSummary(props: InlineMetricSummaryProps) {
   if ("items" in props && Array.isArray(props.items)) {
-    const { items, className } = props;
+    const { items, className, loading = false } = props;
     const ariaLabel =
       "aria-label" in props && props["aria-label"]
         ? props["aria-label"]
@@ -142,19 +170,24 @@ export function InlineMetricSummary(props: InlineMetricSummaryProps) {
     return (
       <section
         aria-label={ariaLabel}
+        aria-busy={loading ? "true" : undefined}
         className={cn(
           "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4",
           className,
         )}
       >
         {items.map((item, index) => (
-          <MetricTile key={`${item.label}-${index}`} {...item} />
+          <MetricTile
+            key={`${item.label}-${index}`}
+            {...item}
+            loading={item.loading ?? loading}
+          />
         ))}
       </section>
     );
   }
 
-  const { className, ...tileProps } = props as MetricTileProps & {
+  const { className, ...tileProps } = props as MetricTileComponentProps & {
     className?: string;
   };
   return <MetricTile {...tileProps} className={className} />;

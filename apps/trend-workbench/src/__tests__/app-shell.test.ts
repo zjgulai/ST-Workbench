@@ -362,13 +362,18 @@ test("top bar wires 64px capsule nav, theme/density toggles, refresh, workspace 
   assert.match(switcherSource, /fetchWorkspaces/);
   assert.match(switcherSource, /activateWorkspace/);
   assert.match(switcherSource, /invalidateQueries/);
+  assert.match(switcherSource, /formatWorkspaceDisplayName/);
+  assert.match(switcherSource, /Momcozy 欧洲母婴/);
+  assert.equal(/<select[\s>]/.test(switcherSource), false);
+  assert.equal(switcherSource.includes("max-w-[170px]"), false);
 
   const badgeSource = readFileSync(
     path.join(SRC_DIR, "components", "shell", "boundary-status-badge.tsx"),
     "utf8",
   );
   assert.match(badgeSource, /fetchTopicRadarMeta/);
-  assert.match(badgeSource, /实时采集中/);
+  assert.match(badgeSource, /实网通道已连接/);
+  assert.equal(badgeSource.includes("实时采集中"), false);
   assert.match(badgeSource, /示例数据模式/);
   assert.equal(badgeSource.includes("离线夹具"), false);
   assert.equal(badgeSource.includes("provider=offline"), false);
@@ -423,7 +428,13 @@ test("login page uses light analytics sys and seed hint without hardcoded creden
   assert.equal(loginPageSource.includes("登录后默认进入今日待办"), false);
   assert.match(loginPageSource, /searchParams:\s*Promise/);
   assert.match(loginPageSource, /await searchParams/);
+  assert.match(loginPageSource, /process\.env\.NODE_ENV\s*===\s*"development"/);
+  assert.match(
+    loginPageSource,
+    /process\.env\.NEXT_PUBLIC_SHOW_DEV_HINTS\s*===\s*"true"/,
+  );
   assert.match(loginPageSource, /\.\/scripts\/seed-topic-radar\.sh/);
+  assert.match(loginPageSource, /已启用会话安全保护 · 如需开通账号请联系管理员/);
   assert.equal(loginPageSource.includes("topic-radar-demo@example.com"), false);
 
   const loginFormSource = readFileSync(

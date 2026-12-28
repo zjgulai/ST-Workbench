@@ -55,7 +55,7 @@ export function formatWatchlistBatchFeedback(
       ? outcome.remaining_due_count
       : 0;
   const modalSummary = `刷新完成：共处理 ${outcome.processed} 条，成功 ${outcome.succeeded} 条，失败 ${outcome.failed} 条`;
-  const modalProgress = `本次已优先刷新 ${refreshed} 个超期核心词（剩余 ${remaining} 个待补采，可继续点击分批执行）`;
+  const modalProgress = `本次刷新 ${refreshed} 条，剩余 ${remaining} 条待补采`;
   const banner = `批量刷新完成：处理 ${outcome.processed} 条，成功 ${outcome.succeeded} 条，失败 ${outcome.failed} 条 · ${modalProgress}`;
   return {
     refreshed,

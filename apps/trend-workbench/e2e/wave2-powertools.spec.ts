@@ -101,10 +101,7 @@ test("Wave 2 check 1: /overview -> /topic-radar?action=seo-import 自动开窗�
   // 重新打开弹窗应恢复未提交草稿并支持清空。
   await page
     .locator("#main")
-    .getByRole("button", { name: "添加 / 挖掘标签", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: "从 SEO 词表生成标签", exact: true })
+    .getByRole("button", { name: "从 SEO 词表生成", exact: true })
     .click();
   const reopened = page.getByRole("dialog");
   await expect(reopened).toBeVisible();

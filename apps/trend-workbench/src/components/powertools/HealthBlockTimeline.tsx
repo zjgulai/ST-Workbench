@@ -1,6 +1,13 @@
 "use client";
 
-import { useMemo } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 import { useHoverIntentGroup } from "@/lib/interaction/useHoverIntentGroup";
 import { cn } from "@/lib/utils";
 
@@ -42,8 +49,14 @@ const SLOT_STATUS_LABELS: Readonly<
   error: "异常",
 };
 
+function extractSlotId(target: EventTarget | null): string | null {
+  if (!(target instanceof Element)) return null;
+  const el = target.closest("[data-slot-id]");
+  return el?.getAttribute("data-slot-id") ?? null;
+}
+
 /**
- * 采集通道 28 格分时健康时间线：无边框底色行、纯 CSS 状态块与右对齐等宽成功率。
+ * 采集通道 28 格分时健康时间线：无边框底色行、纯 CSS 状态块、roving focus 与右对齐等宽成功率。
  */
 export function HealthBlockTimeline({
   rows,
@@ -51,6 +64,22 @@ export function HealthBlockTimeline({
   className,
 }: HealthBlockTimelineProps) {
   const hover = useHoverIntentGroup();
+  const rowsRef = useRef<HTMLDivElement | null>(null);
+  const [focusedSlotId, setFocusedSlotId] = useState<string | null>(null);
+
+  const orderedSlotIds = useMemo(
+    () => rows.flatMap((row) => row.slots.map((slot) => slot.id)),
+    [rows],
+  );
+
+  const slotIdSet = useMemo(() => new Set(orderedSlotIds), [orderedSlotIds]);
+
+  const rovingSlotId = useMemo(() => {
+    if (focusedSlotId && slotIdSet.has(focusedSlotId)) {
+      return focusedSlotId;
+    }
+    return orderedSlotIds[0] ?? null;
+  }, [focusedSlotId, orderedSlotIds, slotIdSet]);
 
   const activeInfo = useMemo(() => {
     if (!hover.activeId) return null;
@@ -60,6 +89,50 @@ export function HealthBlockTimeline({
     }
     return null;
   }, [hover.activeId, rows]);
+
+  const handleRowsFocus = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const slotId = extractSlotId(event.target);
+    if (slotId) {
+      setFocusedSlotId(slotId);
+    }
+  }, []);
+
+  const handleRowsKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        hover.closeImmediately();
+        return;
+      }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+      const currentId = extractSlotId(event.target);
+      if (!currentId) return;
+      const idx = orderedSlotIds.indexOf(currentId);
+      if (idx < 0) return;
+      const nextIdx =
+        event.key === "ArrowRight"
+          ? Math.min(orderedSlotIds.length - 1, idx + 1)
+          : Math.max(0, idx - 1);
+      if (nextIdx === idx) return;
+      const nextId = orderedSlotIds[nextIdx];
+      if (!nextId) return;
+      event.preventDefault();
+      setFocusedSlotId(nextId);
+      hover.dispatch({ type: "focus", id: nextId });
+      const container = rowsRef.current;
+      if (container) {
+        const target = [...container.querySelectorAll("[data-slot-id]")].find(
+          (node) => node.getAttribute("data-slot-id") === nextId,
+        );
+        if (target instanceof HTMLElement) {
+          target.focus();
+        }
+      }
+    },
+    [hover, orderedSlotIds],
+  );
 
   if (rows.length === 0) {
     return (
@@ -82,7 +155,12 @@ export function HealthBlockTimeline({
       aria-label={ariaLabel}
       className={cn("flex min-w-0 flex-col gap-2", className)}
     >
-      <div className="flex flex-col gap-2 overflow-x-auto">
+      <div
+        ref={rowsRef}
+        onFocus={handleRowsFocus}
+        onKeyDown={handleRowsKeyDown}
+        className="flex flex-col gap-2 overflow-x-auto"
+      >
         {rows.map((row) => {
           const rateText =
             row.successRatePct === null
@@ -105,17 +183,23 @@ export function HealthBlockTimeline({
                 ) : null}
               </div>
 
-              <div className="flex items-center gap-[3px]">
+              <div
+                role="list"
+                aria-label={`${row.label} 时段健康度`}
+                className="flex items-center gap-[3px]"
+              >
                 {row.slots.map((slot) => {
                   const isActive = hover.activeId === slot.id;
                   const intentProps = hover.getItemProps(slot.id);
                   return (
-                    <button
+                    <div
                       key={slot.id}
-                      type="button"
+                      role="listitem"
+                      tabIndex={slot.id === rovingSlotId ? 0 : -1}
+                      data-slot-id={slot.id}
                       aria-label={`${row.label} ${slot.label} ${SLOT_STATUS_LABELS[slot.status]} ${slot.detail}`}
                       className={cn(
-                        "h-[var(--density-slot-height)] min-w-0 flex-1 rounded-[4px] border-0 p-0 transition-transform duration-[120ms] focus-visible:z-10",
+                        "h-[var(--density-slot-height)] min-w-0 flex-1 cursor-pointer rounded-[4px] border-0 p-0 transition-transform duration-[120ms] focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-subtle)]",
                         isActive
                           ? "scale-y-[1.16] ring-2 ring-[var(--brand-primary)] ring-offset-1 ring-offset-[var(--bg-subtle)]"
                           : undefined,

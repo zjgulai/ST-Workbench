@@ -165,8 +165,9 @@ export function DonutDistributionCard({
             segments.map((seg) => (
               <div
                 key={seg.id}
-                className="flex min-w-0 flex-col gap-1.5 rounded-[10px] bg-[var(--bg-subtle)] px-3 py-2"
+                className="flex min-w-0 flex-col gap-2 rounded-[10px] bg-[var(--bg-overview-row,var(--bg-subtle))] px-3 py-2.5"
               >
+                {/* Row 1: dot + label + pct on left; tabular-nums meta/value + ArrowUpRight on right */}
                 <div className="flex min-w-0 items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -177,53 +178,42 @@ export function DonutDistributionCard({
                     <span className="truncate text-[13px] leading-[18px] font-medium text-[var(--text-primary)]">
                       {seg.label}
                     </span>
-                  </div>
-
-                  <div className="flex shrink-0 items-baseline gap-2 tabular-nums">
-                    <span className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
-                      {seg.displayValue}
-                    </span>
-                    <span className="text-[12px] leading-[18px] text-[var(--text-muted)]">
+                    <span className="shrink-0 tabular-nums text-[12px] leading-[18px] text-[var(--text-muted)]">
                       {seg.pct.toFixed(1)}%
                     </span>
                   </div>
-                </div>
 
-                {seg.meta ||
-                (seg.miniBlocks && seg.miniBlocks.length > 0) ||
-                seg.href ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      {seg.meta ? (
-                        <span className="truncate text-[11px] leading-[16px] text-[var(--text-muted)]">
-                          {seg.meta}
-                        </span>
-                      ) : null}
-                      {seg.miniBlocks && seg.miniBlocks.length > 0 ? (
-                        <span
-                          aria-hidden="true"
-                          className="inline-flex items-center gap-[2px]"
-                        >
-                          {seg.miniBlocks.map((level, idx) => (
-                            <span
-                              key={idx}
-                              className="inline-block h-[8px] w-[6px] rounded-[2px]"
-                              style={{ backgroundColor: MINI_BLOCK_VARS[level] }}
-                            />
-                          ))}
-                        </span>
-                      ) : null}
-                    </div>
-
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="tabular-nums text-[12px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                      {seg.meta ?? seg.displayValue}
+                    </span>
                     {seg.href ? (
                       <Link
                         href={seg.href}
-                        className="inline-flex shrink-0 items-center gap-0.5 text-[12px] leading-[16px] font-medium text-[var(--brand-primary)] transition-colors duration-[120ms] hover:text-[var(--brand-hover)]"
+                        aria-label={seg.hrefLabel ?? `查看${seg.label}明细`}
+                        title={seg.hrefLabel ?? "查看明细"}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-[var(--brand-primary)] transition-colors duration-[120ms] hover:bg-[var(--bg-icon-soft)] hover:text-[var(--brand-hover)]"
                       >
-                        <span>{seg.hrefLabel ?? "查看明细"}</span>
-                        <Icon icon={ArrowUpRight} size={13} />
+                        <Icon icon={ArrowUpRight} size={14} />
                       </Link>
                     ) : null}
+                  </div>
+                </div>
+
+                {/* Row 2: Dedicated full-width left-aligned 15-block strip with zero preceding text */}
+                {seg.miniBlocks && seg.miniBlocks.length > 0 ? (
+                  <div
+                    data-testid="product-line-mini-blocks"
+                    aria-hidden="true"
+                    className="flex w-full items-center gap-[3px]"
+                  >
+                    {seg.miniBlocks.map((level, idx) => (
+                      <span
+                        key={idx}
+                        className="inline-block h-[8px] max-w-[14px] flex-1 rounded-[2px]"
+                        style={{ backgroundColor: MINI_BLOCK_VARS[level] }}
+                      />
+                    ))}
                   </div>
                 ) : null}
               </div>

@@ -40,12 +40,14 @@ function formatNativePrimaryMetric(row: OverviewPlatformRow): {
     };
   }
   const medianText =
-    row.median === null ? "待采集" : `${formatMetricNumber(row.median)} ${row.nativeUnit}`;
+    row.median === null
+      ? "待采集"
+      : `${formatMetricNumber(Math.round(row.median))} ${row.nativeUnit}`;
   if (row.platformCode === "YT") {
     const viewsText =
       row.sampleViewsMedian === null
         ? "播放中位待采集"
-        : `播放中位 ${formatMetricNumber(row.sampleViewsMedian)}`;
+        : `播放中位 ${formatMetricNumber(Math.round(row.sampleViewsMedian))}`;
     return { top: medianText, bottom: viewsText };
   }
   return {
@@ -239,8 +241,11 @@ export function OverviewPlatformTable({
                     </StatusBadge>
                   </div>
                   <p className="mt-1 truncate text-[12px] leading-[18px] tabular-nums text-[var(--text-muted)]">
-                    {countryDisplay(entry.countryCode)} · {entry.platformCode} ·{" "}
-                    {entry.primaryVolumeText}
+                    {countryDisplay(entry.countryCode)} ·{" "}
+                    {entry.platformCount > 1
+                      ? `跨 ${entry.platformCount} 平台`
+                      : entry.platformCode}{" "}
+                    · {entry.primaryVolumeText}
                     {entry.meaning ? ` · ${entry.meaning}` : ""}
                   </p>
                 </div>

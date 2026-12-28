@@ -89,7 +89,7 @@ async function setTheme(page: Page, desired: "light" | "dark"): Promise<void> {
 
 test.describe.configure({ mode: "serial" });
 
-test("Wave 3 check 1: /voc 3 HeroKpiCards、即时复制确认、原文展开收起与跳建选题单", async ({
+test("Wave 3 check 1: /voc compact summary strip、即时复制确认、原文展开收起与跳建选题单", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -101,7 +101,8 @@ test("Wave 3 check 1: /voc 3 HeroKpiCards、即时复制确认、原文展开收
   await stubClipboard(page);
 
   const main = page.locator("#main");
-  await expect(main.locator(".num-hero")).toHaveCount(3);
+  await expect(main.locator('[data-testid="voc-summary-strip"]')).toBeVisible();
+  await expect(main.locator(".num-hero")).toHaveCount(0);
 
   const cardStream = main.locator('[aria-label="用户痛点原声卡片流"]');
   const firstCard = cardStream.locator("article").first();
@@ -185,7 +186,10 @@ test("Wave 3 check 2: /briefs 本地草稿自动保存 -> /virals J/K 切行带�
   await waitForSettled(page);
 
   const briefsMain = page.locator("#main");
-  await expect(briefsMain.locator(".num-hero")).toHaveCount(3);
+  await expect(
+    briefsMain.locator('[data-testid="briefs-summary-strip"]'),
+  ).toBeVisible();
+  await expect(briefsMain.locator(".num-hero")).toHaveCount(0);
 
   const customTitle = "Wave3 E2E 德国夜间静音吸奶器跨页保留验证";
   const customPain = "凌晨两三点吸奶噪音吵醒宝宝，且单手穿戴容易漏奶";
@@ -205,13 +209,16 @@ test("Wave 3 check 2: /briefs 本地草稿自动保存 -> /virals J/K 切行带�
       .first(),
   ).toBeVisible({ timeout: 10_000 });
 
-  // 跳转到 /virals，验证 3 HeroKpiCards、J/K 键盘切行，并带入选题单。
+  // 跳转到 /virals，验证 compact summary strip、J/K 键盘切行，并带入选题单。
   await page.goto("/virals", { waitUntil: "domcontentloaded" });
   await expect(page.locator("#main h1")).toHaveText("热门视频拍法参考");
   await waitForSettled(page);
 
   const viralsMain = page.locator("#main");
-  await expect(viralsMain.locator(".num-hero")).toHaveCount(3);
+  await expect(
+    viralsMain.locator('[data-testid="virals-summary-strip"]'),
+  ).toBeVisible();
+  await expect(viralsMain.locator(".num-hero")).toHaveCount(0);
 
   const mechanismList = viralsMain.locator('[aria-label="拍法类型列表"]');
   const rowButtons = mechanismList.locator("tbody tr button[aria-pressed]");
@@ -274,7 +281,7 @@ test("Wave 3 check 2: /briefs 本地草稿自动保存 -> /virals J/K 切行带�
     .click();
 });
 
-test("Wave 3 check 3: /drafts 3 HeroKpiCards、视图切换、非透明禁用态、4 步核对定稿锁定与全文复制", async ({
+test("Wave 3 check 3: /drafts compact summary strip、视图切换、非透明禁用态、4 步核对定稿锁定与全文复制", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -301,7 +308,7 @@ test("Wave 3 check 3: /drafts 3 HeroKpiCards、视图切换、非透明禁用态
     await waitForSettled(page);
     await page
       .locator("#main")
-      .getByRole("button", { name: "新建选题单", exact: true })
+      .getByRole("button", { name: "+ 新建选题单", exact: true })
       .click();
     await page
       .locator("#main")
@@ -319,7 +326,10 @@ test("Wave 3 check 3: /drafts 3 HeroKpiCards、视图切换、非透明禁用态
     await waitForSettled(page);
   }
 
-  await expect(draftsMain.locator(".num-hero")).toHaveCount(3);
+  await expect(
+    draftsMain.locator('[data-testid="drafts-summary-strip"]'),
+  ).toBeVisible();
+  await expect(draftsMain.locator(".num-hero")).toHaveCount(0);
 
   // SpringSegmentedTabs 视图切换：双栏并排对照 / 达人种草稿单栏 / 品牌官方稿单栏。
   const viewTabs = draftsMain.getByRole("tablist", { name: "脚本视图模式" });
