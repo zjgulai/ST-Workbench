@@ -889,6 +889,23 @@ async function main() {
     return "HTTP 404";
   });
 
+  await check("Unauth GET /login -> 200 cleanroom (zero dev seed hint)", async () => {
+    const res = await fetch(`${BASE_URL}/login`, {
+      redirect: "manual",
+      headers: { Accept: "text/html" },
+    });
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+    const html = await res.text();
+    for (const forbidden of [
+      "seed-topic-radar.sh",
+      "本地开发种子",
+      "NEXT_PUBLIC_SHOW_DEV_HINTS",
+    ]) {
+      assert(!html.includes(forbidden), `/login leaked dev hint: ${forbidden}`);
+    }
+    return `HTTP 200, cleanroom HTML (${html.length} bytes, zero dev hints)`;
+  });
+
   await check("Unauth GET /topic-radar -> 307 /login?next=%2Ftopic-radar", async () => {
     const res = await fetch(`${BASE_URL}/topic-radar`, {
       redirect: "manual",
@@ -1124,6 +1141,85 @@ async function main() {
     return `total=${data.total}, countries=${countries.join("/")}, pl_matrix=${plCellCount} cells (${plRows.length}x${EXPECTED_PRODUCT_LINES.length}), mc_triage=${mcLines.length} lines`;
   });
 
+  await check(
+    "Four-endpoint workspace topic truth parity (active_total == retained + pending)",
+    async () => {
+      const fetchJson = async (path) => {
+        const res = await fetch(`${BASE_URL}${path}`, {
+          headers: { Cookie: cookieHeader },
+        });
+        assert(res.status === 200, `${path} expected 200, got ${res.status}`);
+        return res.json();
+      };
+      const [overview, analytics, allItems, candidates] = await Promise.all([
+        fetchJson("/api/trend-workbench/overview"),
+        fetchJson("/api/topic-radar/analytics/summary"),
+        fetchJson("/api/topic-radar/items?limit=1"),
+        fetchJson("/api/topic-radar/items?status=candidate&limit=1"),
+      ]);
+      const countsByEndpoint = {
+        overview: overview?.metrics?.topic_counts,
+        analytics: analytics?.topic_counts,
+        items: allItems?.topic_counts,
+        candidates: candidates?.topic_counts,
+      };
+      for (const [label, counts] of Object.entries(countsByEndpoint)) {
+        assert(
+          counts && typeof counts === "object",
+          `${label} missing topic_counts object`,
+        );
+      }
+      const refCounts = countsByEndpoint.analytics;
+      const parityKeys = [
+        "active_total",
+        "retained_count",
+        "pending_candidate_count",
+        "monitored_count",
+        "archived_rejected_count",
+        "live_with_volume_count",
+        "live_sample_only_count",
+        "pending_live_count",
+        "gap_cell_count",
+      ];
+      for (const key of parityKeys) {
+        assert(
+          typeof refCounts[key] === "number" && Number.isFinite(refCounts[key]),
+          `analytics.topic_counts.${key} invalid: ${JSON.stringify(refCounts[key])}`,
+        );
+        for (const [label, counts] of Object.entries(countsByEndpoint)) {
+          assert(
+            counts[key] === refCounts[key],
+            `topic_counts.${key} mismatch: ${label}=${counts[key]} vs analytics=${refCounts[key]}`,
+          );
+        }
+      }
+      assert(
+        refCounts.active_total ===
+          refCounts.retained_count + refCounts.pending_candidate_count,
+        `active_total (${refCounts.active_total}) != retained (${refCounts.retained_count}) + pending (${refCounts.pending_candidate_count})`,
+      );
+      assert(
+        overview?.metrics?.active_total === refCounts.active_total &&
+          overview?.metrics?.retained_count === refCounts.retained_count &&
+          overview?.metrics?.pending_candidate_count === refCounts.pending_candidate_count,
+        `overview.metrics scalar counts disagree with topic_counts`,
+      );
+      assert(
+        analytics?.total === refCounts.active_total,
+        `analytics.total (${analytics?.total}) != active_total (${refCounts.active_total})`,
+      );
+      assert(
+        allItems?.total === refCounts.active_total,
+        `items?limit=1 total (${allItems?.total}) != active_total (${refCounts.active_total})`,
+      );
+      assert(
+        candidates?.total === refCounts.pending_candidate_count,
+        `items?status=candidate&limit=1 total (${candidates?.total}) != pending_candidate_count (${refCounts.pending_candidate_count})`,
+      );
+      return `active_total=${refCounts.active_total} (retained=${refCounts.retained_count} + pending=${refCounts.pending_candidate_count}), candidates.total=${candidates.total}, 4-endpoint parity ok`;
+    },
+  );
+
   await check("POST /api/topic-radar/seo-keywords/parse -> 200 飞书 TSV + quota_estimate + compact hashtags + 零配额消耗", async () => {
     const readEngineUsage = async () => {
       const res = await fetch(`${BASE_URL}/api/trend-workbench/sources/registry`, {
@@ -1297,7 +1393,22 @@ async function main() {
       fcCount === EXPECTED_VOC_FORBIDDEN_CONCLUSIONS,
       `expected ${EXPECTED_VOC_FORBIDDEN_CONCLUSIONS} forbidden_conclusions, got ${fcCount}`,
     );
-    return `canonical_records=${canonical}, g7_status=${data.g7_status}, FC=${fcCount}`;
+    const plBreakdown = Array.isArray(data.product_line_breakdown)
+      ? data.product_line_breakdown
+      : [];
+    assert(plBreakdown.length > 0, "voc/summary product_line_breakdown empty");
+    const plLabels = plBreakdown.map((item) => String(item?.label || ""));
+    assert(
+      !plLabels.includes("婴幼儿护理(P1)"),
+      "voc/summary product_line_breakdown still contains deprecated 婴幼儿护理(P1)",
+    );
+    const sortedActualLines = [...new Set(plLabels)].sort();
+    const sortedExpectedLines = [...EXPECTED_PRODUCT_LINES].sort();
+    assert(
+      JSON.stringify(sortedActualLines) === JSON.stringify(sortedExpectedLines),
+      `voc/summary product_line_breakdown labels mismatch: ${sortedActualLines.join("/")} vs expected ${sortedExpectedLines.join("/")}`,
+    );
+    return `canonical_records=${canonical}, g7_status=${data.g7_status}, FC=${fcCount}, product_lines=${sortedActualLines.length} exact (婴幼儿(P0))`;
   });
 
   await check("GET /api/trend-workbench/virals/summary -> 288 videos", async () => {
@@ -1696,8 +1807,32 @@ async function main() {
       `expected 3 provider_distribution rows, got ${Array.isArray(data.provider_distribution) ? data.provider_distribution.length : "non-array"}`,
     );
     assert(Array.isArray(data.recent_events), "telemetry recent_events must be array");
+    const snakeCaseLabelRe = /\b[a-z]+_[a-z0-9_]+\b/;
+    for (const [idx, event] of data.recent_events.entries()) {
+      const opLabel =
+        typeof event?.operation_label === "string" ? event.operation_label.trim() : "";
+      assert(
+        opLabel.length > 0,
+        `telemetry recent_events[${idx}].operation_label empty`,
+      );
+      assert(
+        !snakeCaseLabelRe.test(opLabel),
+        `telemetry recent_events[${idx}].operation_label contains snake_case: ${JSON.stringify(opLabel)}`,
+      );
+      const statusDetail =
+        typeof event?.status_detail === "string" ? event.status_detail.trim() : "";
+      assert(
+        statusDetail.length > 0,
+        `telemetry recent_events[${idx}].status_detail empty`,
+      );
+      assert(
+        !/http_402/i.test(statusDetail) &&
+          !statusDetail.includes("HTTP 402 · http_402"),
+        `telemetry recent_events[${idx}].status_detail contains raw http_402: ${JSON.stringify(statusDetail)}`,
+      );
+    }
     verifyTelemetryZeroSecrets(data);
-    return `window_days=${data.window_days}, today_calls=${kpis.today_total_calls}/${kpis.daily_call_cap}, heatmap=168, timeline=5x28, providers=3, recent_events=${data.recent_events.length}, zero secrets`;
+    return `window_days=${data.window_days}, today_calls=${kpis.today_total_calls}/${kpis.daily_call_cap}, heatmap=168, timeline=5x28, providers=3, recent_events=${data.recent_events.length}, events_hygiene=ok, zero secrets`;
   });
 
   await check("GET /api/topic-radar/items -> restricted 实网母婴词条含非空 sample_posts", async () => {

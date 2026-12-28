@@ -1,6 +1,6 @@
 ---
 name: data-intelligence-hub-readme
-description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒工作台 apps/trend-workbench :3002 / geo.luteos.com，v4.0 Powertools Craft 64px 五项顶栏胶囊壳层 + Crisp Light/Slate Dark 双主题 + 双密度；工程采集控制台 apps/scraper-console :3001 + FastAPI 后端 apps/api :8000），覆盖社媒 SEO 选词、欧洲 6 国 + Global × 5 大品线 15 细分品类、紧凑 #Hashtag 与飞书《欧洲SEO关键词》FSM 三档自主导入、MC 键盘极速分拣与可调宽抽屉、/sources 分时遥测仪表盘、TikHub + Monid + Exa 三引擎实网采集与配额熔断账本、内容洞察四页 v4.0 升级，以及本地启动、PostgreSQL 迁移、质量检查命令与文档导航。"
+description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒工作台 apps/trend-workbench :3002 / geo.luteos.com，v4.2 Powertools Craft 64px 五项顶栏胶囊壳层 + 双原型布局纪律 + Crisp Light/Slate Dark 单调蓝阶双主题 + 双密度；工程采集控制台 apps/scraper-console :3001 + FastAPI 后端 apps/api :8000），覆盖社媒 SEO 选词、欧洲 6 国 + Global × 5 大品线 15 细分品类、紧凑 #Hashtag 与飞书《欧洲SEO关键词》FSM 三档自主导入、MC 键盘极速分拣与外置底栏可调宽抽屉、/sources 分时遥测仪表盘、TikHub + Monid + Exa 三引擎实网采集与配额熔断账本、内容洞察四页 Wave R2/R3 精修，以及本地启动、PostgreSQL 迁移、质量检查命令与文档导航。"
 ---
 
 # ST-Workbench（Social Trend Workbench）
@@ -11,7 +11,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 
 | 工作台 | 目录 | 默认本地端口 | 使用对象与职责 |
 |---|---|---|---|
-| **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.0 Powertools Craft 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
+| **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.2 Powertools Craft (Surgical Polish) 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；采用双原型布局纪律（概览/分析页 3 `HeroKpiCard` vs 高频工作台/内容洞察页 `36px` 单行摘要条），支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
 | **工程采集控制台** | `apps/scraper-console` | `:3001` | 研发 / 运维 / 采集治理：平台目录、任务与运行记录、Provider 状态与通道运维 |
 | **统一后端 API** | `apps/api` | `:8000` | FastAPI、collector 抽象层、话题雷达服务、三引擎 Provider 与配额熔断账本 |
 | **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612240076` |
@@ -40,11 +40,12 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 
 - **紧凑 `#Hashtag` 零空格展示与导出（不改写原语与 `seo_seed_keyword`）**：`Hashtag` 展示与 15/19 列 Excel 首列统一去除内部空格与连字符（保留全部欧洲原生变音字符，如 `#mouchebébé`、`#KarmieniePiersią`），Instagram 检索使用紧凑词干对接 Monid/TikHub/Apify，同时在 `来源SEO关键词` 列原样保留原始带空格的 `seo_seed_keyword`；并提供幂等库内紧缩工具 `compact_spaced_topic_items`。
 
-### v4.0 Powertools Craft 界面与交互架构
+### v4.2 Powertools Craft 界面与交互架构
 
 - **64px 顶栏 5 项分段胶囊 + 二级胶囊子导航**（取代旧版 240px 常驻左侧栏）：一级入口严格锁定 5 项（`总览` / `词库` / `词根与监测` / `内容洞察` / `额度`），二级路由由 `SpringSegmentedTabs` 临界阻尼弹簧胶囊无缝切换，完整覆盖全部 9 个业务路由；全站使用 `/icon.svg` 纯实色矢量图标。
-- **双主题与双密度**：内置 Powertools Crisp Light 与 Slate Dark 双主题（`data-theme`）及 Comfortable / Compact 双密度（`data-density`），通过首帧前注入脚本实现零 FOUC 持久化；全站严守零 CSS/SVG 渐变、零 `<canvas>`、显式非透明度禁用令牌（`opacity: 1`）、`6px` 纯 CSS 状态圆点与 `tabular-nums` 光学数字对齐。
-- **5 个精密数据可视化与卡片原语**：`HeroKpiCard`、`SparklinePrimitive`、`DiscreteMatrixHeatmap`、`HealthBlockTimeline`、`DonutDistributionCard`，统一支撑 `/overview`、`/sources`、`/topic-radar` 与内容洞察四页。
+- **双原型布局纪律**：概览/治理类路由（`/overview`、`/profiles`、`/watchlist`、`/sources`）保留顶部 3 张 `HeroKpiCard`；高频工作台与内容洞察四页（`/voc`、`/virals`、`/briefs`、`/drafts`）统一收敛为 `36px` 单行紧凑摘要条（0 `.num-hero`），首屏内容行 `Y <= 270px`。
+- **双主题单调蓝阶与双密度**：内置 Powertools Crisp Light 与 Slate Dark 双主题（`data-theme`，暗色 `--heat-0..4` 严格单调纯色蓝阶递进）及 Comfortable / Compact 双密度（`data-density`），通过首帧前注入脚本实现零 FOUC 持久化；全站严守零 CSS/SVG 渐变、零 `<canvas>`、显式非透明度禁用令牌（`opacity: 1`）、`6px` 纯 CSS 状态圆点与 `tabular-nums` 光学数字对齐。
+- **5 个精密数据可视化与卡片原语**：`HeroKpiCard`、`SparklinePrimitive`、`DiscreteMatrixHeatmap`、`HealthBlockTimeline`、`DonutDistributionCard`，统一支撑 `/overview`、`/sources` 与 `/topic-radar`。
 
 ### 核心业务闭环
 
@@ -56,7 +57,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
    - 在默认「欧洲总地图」全量视图之外，提供 4 个主题快捷视图（必带与重点推荐、高热与上升趋势、按国家分组、按品类分组）+ 7 个市场快捷视图（`UK / FR / DE / IT / ES / PL / Global`），一键切换筛选与分组视角；主表采用零竖向边框 + 水平发丝线排版，单条刷新提供 `VolumeDeltaPulse` 体量增量脉动与 `X-Idempotency-Key` + 8 秒进程内并发合并去重锁。
 3. **各品线 MC 键盘极速分拣与可调宽语境抽屉**
    - 在《各品线 MC 待筛候选池》支持鼠标与键盘极速分拣（`J/K` 切行、`1` 保留+监测、`2` 仅保留、`3` 剔除、`Z` 撤销），搭配 FIFO 异步命令队列与 **5 秒 `UndoToastBar`** 精确幂等还原分拣前状态，并支持批量指派 `品线 MC 负责人`。
-   - 点击候选行滑出 **`ResizableDrawer` 可调宽语境核对抽屉**（默认 `460px`，支持 `380–680px` 指针拖拽、`4px` 启动迟滞、`440px / 580px` 磁吸停靠与拖拽中 `Escape` 回滚），顶部优先展示核心话题量与净化后的 **热门原帖参考**（标题、作者、互动数据、共现标签、原帖链接），帮助 MC 快速核对母语语境。
+   - 点击候选行滑出 **`ResizableDrawer` 可调宽语境核对抽屉**（默认 `460px`，支持 `380–680px` 指针拖拽、`4px` 启动迟滞、`440px / 580px` 磁吸停靠、拖拽中 `Escape` 回滚及滚动容器外置底栏操作区），候选池支持服务端分页，顶部优先展示核心话题量与净化后的 **热门原帖参考**（标题、作者、互动数据、共现标签、原帖链接），帮助 MC 快速核对母语语境。
 4. **词库统计总览（`/overview`）与全景热力仪表盘**
    - `/overview` 展示 3 张 `HeroKpiCard`、欧洲 7 市场 × 15 细分品类 `DiscreteMatrixHeatmap`（`保留词量` / `实时热度` / `重点监测` 切换与单元格钻取）、五大品线 `DonutDistributionCard` 及原生口径平台对比表；上升趋势榜经真实性校准（`live_*` 实网已验词条优先，剔除负增量离线种子）。
    - `/topic-radar?view=analytics` 保留《欧洲 7 市场 × 5 大品线(P0/P1)》离散热力缺口矩阵（0 词空白格一键预填直达 SEO 导入）、MC 分拣进度环图与平台原生口径统计。
@@ -73,12 +74,16 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
    - 所有外呼统一记入 PostgreSQL 账本表 `trend_provider_usage_ledger`，并由只读遥测接口 `GET /api/trend-workbench/sources/telemetry` 驱动 `/sources` 分时仪表盘（3 张 `HeroKpiCard` 含 12 桶迷你趋势线、7×24 分时用量热力图、5 通道 × 28 槽健康时间线、TikHub/Monid/Exa 双联调用与费用分布环图、近期请求事件表及默认折叠的底层诊断区，零密钥泄漏）。
    - 外呼前按 `TIKHUB_DAILY_CALL_LIMIT`、`EXA_DAILY_CALL_LIMIT`、`MONID_DAILY_CALL_LIMIT`、`MONID_DAILY_BUDGET_USD`、`MONID_MAX_COST_PER_CALL_USD` 硬熔断，触发时返回 HTTP `429 daily_quota_reached`。
    - **幂等种子保护**：`seed_topic_radar` 重跑时绝不覆盖 `live_hybrid` / `live_*` 实网词条的声量、原帖样本、来源与人工决策字段，仅回填缺失的 SEO 扩展元数据。
-8. **内容洞察四页 v4.0 升级（`/voc`、`/virals`、`/briefs`、`/drafts`）**
-   - 四页均配置 3 张 `HeroKpiCard` 与零嵌套边框卡片；`/voc` 提供无边框口播开场白条与 `<16ms` 即时复制；`/virals` 提供 `42% / 58%` 无竖线拍法表（`J/K` 键盘切行）与三段基线对齐时间轴；`/briefs` 支持 `localStorage` 本地草稿自动保存与跨页 `?item_id` / `?voc_id` / `?viral_cluster` 素材锚点无损合并；`/drafts` 引入 7 态 `draftSignoffMachine` 显式人工核对定稿锁、`SpringSegmentedTabs` 双栏/单栏切换与各国当地广告合规披露隔离条。
+8. **内容洞察四页 v4.2 精修（Wave R2 / R3：`/voc`、`/virals`、`/briefs`、`/drafts`）**
+   - 四页统一采用 `36px` 单行紧凑摘要条（0 `.num-hero`）与扁平单层边框（`maxBorderDepth <= 1`）：
+   - **`/voc`**：服务端 `20` 条/页分页 + 双列高密度卡片（`scrollHeight <= 2800px`）+ 前后端统一 `婴幼儿(P0)` 品线口径 + 无边框口播开场白条 `<16ms` 即时复制；
+   - **`/virals`**：`virals/summary` 内置内存缓存 `default_mechanism_detail` 实现首屏零等待三段基线时间轴直出，去除嵌套四边边框；
+   - **`/briefs`**：裸访问默认自动选中首条真实选题单（消除空白占位与空态 `4/4` 误报），全页仅保留页头右上角唯一蓝色主按钮 `+ 新建选题单`，保留本地草稿自动保存与跨页素材锚点合并；
+   - **`/drafts`**：解除内部固定高度滚动锁，采用 `2 列 x 6 行` 同步 CSS Grid（`0px` 横向对齐）与单一可编辑 Hashtag 栏（支持 Lucide `X` 删除芯片与回车追加），保留 `SpringSegmentedTabs` 双栏/单栏切换、各国广告合规披露条与 7 态 `draftSignoffMachine` 定稿锁。
 9. **选词规则 SOP 沉淀机制**
    - 支持各品线 MC 通过“录屏 + 语音讲解”口述选词判断与“语境变味”案例，由业务/产品协作沉淀为词根与规则/提示文档，再迭代回产品档案与词库。
 
-### 工作台导航（v4.0 64px 顶栏 5 项一级胶囊 + 二级胶囊子导航）
+### 工作台导航（v4.2 64px 顶栏 5 项一级胶囊 + 二级胶囊子导航）
 
 | 顶栏一级胶囊（5 项） | 二级胶囊子导航 | 页面标题（`<h1>`） | 路由 |
 |---|---|---|---|
@@ -181,7 +186,7 @@ python3 scripts/check_migration_numbers.py --expect-head 202612240076
 ### 生产部署与验收
 
 - 独立生产栈编排：`configs/deploy/trend-workbench/docker-compose.prod.yml`（`st_trend_workbench`，Postgres 16 独立数据卷 + `api` + `trend-workbench`）。
-- 公网验收脚本：`scripts/verify-prod-geo.mjs`，凭据仅从临时环境变量注入，不硬编码任何账号或密钥；覆盖 TLS、`/icon.svg` 零渐变矢量图标、9 路由 SSR 零工程黑话、`GET /api/trend-workbench/sources/telemetry?window_days=7` 遥测契约与零密钥泄漏、`POST /api/topic-radar/seo-keywords/parse` `quota_estimate` 与紧凑 Hashtag、15/19 列 `.xlsx` 下拉校验与首列紧凑 Hashtag 零空格、以及离线/受限实网自适应验收。
+- 公网验收脚本：`scripts/verify-prod-geo.mjs`，凭据仅从临时环境变量注入，不硬编码任何账号或密钥；覆盖 TLS、`/icon.svg` 零渐变矢量图标、未登录 `/login` 净室检查（零 `seed-topic-radar.sh` 开发提示泄漏）、四端点词库真值口径一致性（`active_total == retained + pending`）、9 路由 SSR 零工程黑话、`GET /api/trend-workbench/sources/telemetry?window_days=7` 遥测契约与事件文案卫生/零密钥泄漏、`GET /api/trend-workbench/voc/summary` 品线枚举一致性（不含 `婴幼儿护理(P1)`，含 `婴幼儿(P0)`）、`POST /api/topic-radar/seo-keywords/parse` `quota_estimate` 与紧凑 Hashtag、15/19 列 `.xlsx` 下拉校验与首列紧凑 Hashtag 零空格、以及离线/受限实网自适应验收。
 - 生产地址、容器状态、schema 与分支等易变事实统一以 [生产环境基线](docs/【运维手册】生产环境基线.md) 与现场 `/api/health` 返回为准。
 
 ## 文档导航
@@ -189,8 +194,8 @@ python3 scripts/check_migration_numbers.py --expect-head 202612240076
 | 文档 | 用途 |
 |---|---|
 | [欧洲社媒 Hashtag 自动采集 PRD v2.0](docs/workflows/prd-eu-sns-hashtag-auto-collection.md) | 2026-12-02 研讨会决策、5 大品线 × 15 细分品类、统计口径、15 列底表字典、SEO 导入 SOP、MC 三键筛选与全景仪表盘、三阶段里程碑 |
-| [欧洲母婴社媒工作台设计系统 v4.0](docs/design/DESIGN-social-trend-workbench.md) | Powertools Craft v4.0 64px 五项顶栏胶囊、双主题/双密度、5 精密可视化原语、交互状态机与反黑话自动化门禁 |
-| [欧洲母婴社媒工作台 v4.0 操作手册](docs/workflows/workflow-social-trend-workbench.md) | 顶栏 5 项胶囊 + 二级子导航、11 大预设视图、SEO 三档导入 FSM、MC 键盘分拣与可调宽抽屉、分时遥测、内容洞察四页、15/19 列紧凑导出与生产部署 |
+| [欧洲母婴社媒工作台设计系统 v4.2](docs/design/DESIGN-social-trend-workbench.md) | Powertools Craft v4.2 (Surgical Polish) 64px 五项顶栏胶囊、双原型布局纪律、双主题单调蓝阶/双密度、Wave R2/R3 几何契约与反黑话自动化门禁 |
+| [欧洲母婴社媒工作台 v4.2 操作手册](docs/workflows/workflow-social-trend-workbench.md) | 顶栏 5 项胶囊 + 二级子导航、11 大预设视图、SEO 三档导入 FSM、MC 键盘分拣与可调宽抽屉、分时遥测、内容洞察四页、15/19 列紧凑导出与生产部署 |
 | [欧洲多语种话题雷达（Topic Radar）](docs/workflows/workflow-europe-topic-radar.md) | Topic Radar 基础 API、统计口径与工程视角说明 |
 | [生产环境基线](docs/【运维手册】生产环境基线.md) | 当前域名、主机、容器、网络、数据卷与能力口径 |
 | [API 合同](docs/api/api-contract-data-intelligence-hub-stable.md) | API 路径、认证与请求响应合同 |

@@ -1,18 +1,18 @@
 ---
 name: design-social-trend-workbench
-description: 欧洲母婴社媒工作台（Social Trend Workbench，apps/trend-workbench）v4.0 Powertools Craft 终态设计系统契约。定义 64px 顶栏 5 项分段胶囊壳层与二级胶囊子导航（覆盖全部 9 个业务路由）、双主题色板（Powertools Crisp Light `:root` 与 Powertools Slate Dark `[data-theme="dark"]`，WCAG AA >= 4.5:1）、动态密度（`comfortable` / `compact`）、非透明度显式禁用令牌、光学排版（`.num-hero` / `.metric-unit-baseline` / `.num-stacked-cell`）、零嵌套边框 / 零渐变 / 零 `<canvas>` / 零 Emoji / 零破折号 / 零黑话红线、物理交互原语（`useHoverIntentGroup`、`SpringSegmentedTabs`、`useScrollAndFocusMemory`、`ResizableDrawer`、`useTriageCommandQueue`、`UndoToastBar`、`seoImportMachine`、`briefDraftStorage`、`draftSignoffMachine`）、5 个 Powertools 精密组件 + `/icon.svg` 纯实色矢量图标、紧凑 `#Hashtag` 与 `/overview` 上升趋势真实性校准、全站 9 路由（含 `/sources` 分时遥测与 `/voc` / `/virals` / `/briefs` / `/drafts` 内容洞察四页）v4.0 契约，以及五项硬性门禁与自动化验收清单。
+description: 欧洲母婴社媒工作台（Social Trend Workbench，apps/trend-workbench）v4.2 Powertools Craft (Surgical Polish) 终态设计系统契约。定义 64px 顶栏 5 项分段胶囊壳层与二级胶囊子导航（覆盖全部 9 个业务路由）、双原型布局纪律（概览分析页 3 HeroKpiCard vs 高频工作台与洞察四页 36px 单行摘要条 + 首行 Y <= 270px）、双主题色板（Powertools Crisp Light `:root` 与 Powertools Slate Dark `[data-theme="dark"]` 单调纯色蓝阶 `--heat-0..4`，WCAG AA >= 4.5:1）、动态密度（`comfortable` / `compact`）、非透明度显式禁用令牌、光学排版、零嵌套边框 / 零渐变 / 零 `<canvas>` / 零 Emoji / 零破折号 / 零黑话红线、3 态实网核验与 4 端点词库口径一致性、生产 `/login` 净室门禁、物理交互原语、5 个 Powertools 精密组件 + `/icon.svg` 纯实色矢量图标、Wave R2/R3 几何契约（外置 ResizableDrawer 底栏、候选与 `/voc` 分页 `<= 2800px`、`/virals` 零等待 `default_mechanism_detail` 与扁平边框、`/briefs` 默认选中与唯一 `+ 新建选题单` 主按钮、`/drafts` 2x6 同步网格 `0px` 对齐与单一可编辑 Hashtag 栏），以及五项硬性门禁与自动化验收清单。
 status: accepted
-updated: 2026-12-26
-version: 4.0
+updated: 2026-12-28
+version: 4.2
 scope: apps/trend-workbench
 ---
 
-# 欧洲母婴社媒工作台（Social Trend Workbench）设计系统契约 v4.0 Powertools Craft
+# 欧洲母婴社媒工作台（Social Trend Workbench）设计系统契约 v4.2 Powertools Craft (Surgical Polish)
 
 - **产品名**：欧洲母婴社媒工作台（Social Trend Workbench）
 - **承载应用**：`apps/trend-workbench`（端口 `3002`）
-- **视觉底座**：Powertools Craft v4.0（双主题精密分析台：Crisp Light + Slate Dark）
-- **设计版本**：v4.0 Powertools Craft 终态（覆盖全部 9 个业务路由：Wave 1 全球壳层/令牌/物理原语/5 精密组件/`/overview`/`/sources` + Wave 2 `/topic-radar`/`/profiles`/`/watchlist` 与四大交互原语 + Wave 3 紧凑 `#Hashtag`/上升趋势真实性校准与内容洞察四页 `/voc`/`/virals`/`/briefs`/`/drafts`）
+- **视觉底座**：Powertools Craft v4.2 (Surgical Polish)（双主题精密分析台：Crisp Light + Slate Dark）
+- **设计版本**：v4.2 Powertools Craft (Surgical Polish) 终态（覆盖全部 9 个业务路由：Wave 1 全球壳层/令牌/物理原语/5 精密组件/`/overview`/`/sources` + Wave 2 `/topic-radar`/`/profiles`/`/watchlist` 与四大交互原语 + Wave 3 紧凑 `#Hashtag`/上升趋势真实性校准与内容洞察四页 `/voc`/`/virals`/`/briefs`/`/drafts` + Wave R2/R3 双原型布局纪律、三态实网核验、四端点一致性、`/login` 净室门禁与几何精修）
 - **默认入口**：`/overview`（总览 / 词库统计总览）；**不存在 `/dashboard`**
 - **关联文档**：
   - [ADR-010：平行抽离社媒趋势与内容策源工作台](../adr/ADR-010-extract-social-trend-workbench.md)
@@ -78,7 +78,7 @@ scope: apps/trend-workbench
 | 禁用显式态 | `--bg-disabled` | 校准浅灰实色 | 校准深灰实色 | 禁用按钮/输入底色（强制 `opacity: 1`） |
 | 禁用显式态 | `--ink-disabled` | 校准低饱和灰文字 | 校准暗灰文字 | 禁用态文字与图标（强制 `opacity: 1`） |
 | 禁用显式态 | `--border-disabled` | 校准浅灰边框 | 校准暗灰边框 | 禁用态边框（强制 `opacity: 1`） |
-| 5 级离散热力阶 | `--heat-0` .. `--heat-4` | 感知均匀实色蓝阶（0=空/极低，4=峰值） | 暗色校准实色蓝阶（与 `#111827` 对比清晰） | `DiscreteMatrixHeatmap` 与迷你块条 |
+| 5 级离散热力阶 | `--heat-0` .. `--heat-4` | 感知均匀实色蓝阶（0=空/极低，4=峰值） | 单调递增纯色蓝阶（`[data-theme="dark"]` 严格明度/饱和度单调递进，与 `#111827` 对比清晰，零渐变） | `DiscreteMatrixHeatmap` 与迷你块条 |
 | 6 分类实色 | `--cat-1` .. `--cat-6` | 6 个高辨识实色分类色 | 暗色高可读实色分类色 | 5 大品线、3 大采集通道（TikHub/Monid/Exa）分布环图 |
 
 Dark 模式下同步覆写 `--canvas`、`--surface-secondary`、`--border-hairline`、`--border-control`、`--text-primary`、`--text-secondary`、`--text-muted` 与五态前背景边框令牌，确保全部正文、标签与徽标在暗色背景下满足 **WCAG AA >= 4.5:1** 对比度，使未改动的 7 个既有路由在暗色模式下同样保持清晰可读。
@@ -197,17 +197,17 @@ v4.0 移除旧版 240px 常驻左侧边栏，释放全宽精密画布，将导�
 
 ---
 
-## 8. 其余 7 个业务路由 v4.0 总览（全站 9 路由均已升至 Powertools Craft）
+## 8. 其余 7 个业务路由 v4.2 总览（全站 9 路由均已升至 Powertools Craft）
 
-以下 7 个路由在保留全部业务数据契约与反黑话红线的基础上，已在 Wave 2 与 Wave 3 完成 v4.0 Powertools Craft 全面升级，统一消费双主题、动态密度、64px 顶栏/二级胶囊子导航与单层边框视觉语言：
+以下 7 个路由在保留全部业务数据契约与反黑话红线的基础上，已在 Wave 2、Wave 3 与 Wave R2/R3 完成 v4.2 Powertools Craft (Surgical Polish) 升级，统一消费双主题、动态密度、64px 顶栏/二级胶囊子导航与单层边框视觉语言；其中内容洞察四页（`/voc`、`/virals`、`/briefs`、`/drafts`）收敛为 **36px 单行紧凑摘要条原型（0 `.num-hero`）**：
 
-- **`/topic-radar`（Hashtag 词库）**：精简 8 列（默认）/ 完整 15 列切换、4 桶数据来源筛选（`全部` / `实时数据` / `示例数据` / `手工导入`）、`SpringSegmentedTabs` 3 标签（`词库地图` / `待 MC 筛选` / `品线全景统计`）、11 项预设胶囊条、零竖线主表、`seoImportMachine` 三档自主权导入、MC 键盘队列（`J/K/1/2/3/Z`）+ 5 秒 `UndoToastBar`、`ResizableDrawer` 可调宽抽屉与 `VolumeDeltaPulse`（详见 §12）。
+- **`/topic-radar`（Hashtag 词库）**：精简 8 列（默认）/ 完整 15 列切换、4 桶数据来源筛选（`全部` / `实时数据` / `示例数据` / `手工导入`）、`SpringSegmentedTabs` 3 标签（`词库地图` / `待 MC 筛选` / `品线全景统计`）、11 项预设胶囊条、零竖线主表、`seoImportMachine` 三档自主权导入、MC 键盘队列（`J/K/1/2/3/Z`）+ 5 秒 `UndoToastBar`、候选分页、`ResizableDrawer` 可调宽抽屉（外置底栏操作区）与 `VolumeDeltaPulse`（详见 §12、§14）。
 - **`/profiles`（品线词根档案）**：顶部 3 张 `HeroKpiCard` + `34% / 66%` 分栏，覆盖 5 大品线、15 细分品类、五维母语词根与 Exa 母语社区拓词来源域名锚点（详见 §12.4）。
 - **`/watchlist`（定时更新管理）**：顶部 3 张 `HeroKpiCard` + 零竖线监测主表（`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观日更开关与非透明禁用态），Facebook 手工词安静标明 `手工维护（不支持自动抓取）`（详见 §12.4）。
-- **`/voc`（用户痛点原声）**：顶部 3 张 `HeroKpiCard` + 全圆角搜索/切入角度/品线/渠道筛选胶囊 + 零嵌套边框单列原声卡片 + 无边框口播开场白条（`<16ms` 瞬时复制确认）+ `line-clamp-3` 原声（详见 §13.3）。
-- **`/virals`（热门视频拍法参考）**：顶部 3 张 `HeroKpiCard`（常青 vs 节日样本区分）+ `42% / 58%` 零竖线拍法表（`J/K` 键盘切行）与单层白底拆解卡（`00-03s` / `03-15s` / `15-30s` 基线对齐时间轴与 `<16ms` 提纲复制，详见 §13.3）。
-- **`/briefs`（选题单）**：顶部 3 张 `HeroKpiCard` + `36% / 64%` 单层编辑区 + `briefDraftStorage` `localStorage` 本地草稿自动保存与跨页素材锚点无损合并（详见 §13.3）。
-- **`/drafts`（脚本草稿）**：顶部 3 张 `HeroKpiCard` + `SpringSegmentedTabs` 双栏/单栏视图切换 + 1:1 同步双栏脚本画布（各国当地广告合规披露独立隔离条）+ 7 态 `draftSignoffMachine` 显式人工核对定稿锁（详见 §13.3）。
+- **`/voc`（用户痛点原声）**：`36px` 单行摘要条（0 `.num-hero`）+ 扁平筛选条 + 20 条/页服务端分页高密度双列原声卡片（`scrollHeight <= 2800px`，`maxBorderDepth <= 1`）+ 统一 `婴幼儿(P0)` 品线口径（详见 §13.3、§14）。
+- **`/virals`（热门视频拍法参考）**：`36px` 单行摘要条（0 `.num-hero`）+ `42% / 58%` 扁平零竖线拍法表（`maxBorderDepth <= 1`，`J/K` 键盘切行）+ 后端 `default_mechanism_detail` 驱动的首屏零等待三段基线时间轴拆解卡（详见 §13.3、§14）。
+- **`/briefs`（选题单）**：`36px` 单行摘要条（0 `.num-hero`）+ `36% / 64%` 单层编辑区 + 裸访问默认选中首条真实选题单 + 全页唯一主按钮 `+ 新建选题单` + `briefDraftStorage` 本地草稿与跨页锚点合并（详见 §13.3、§14）。
+- **`/drafts`（脚本草稿）**：`36px` 单行摘要条（0 `.num-hero`）+ `SpringSegmentedTabs` 双栏/单栏切换 + `2 列 x 6 行` 同步 CSS Grid（`0px` 横向基线对齐）+ 单一可编辑 Hashtag 栏 + 7 态 `draftSignoffMachine` 显式人工核对定稿锁（详见 §13.3、§14）。
 
 ---
 
@@ -328,4 +328,74 @@ v4.0 移除旧版 240px 常驻左侧边栏，释放全宽精密画布，将导�
 
 1. [ ] `wave3-insights-powertools.test.ts`：覆盖 `draftSignoffMachine` 7 态与非法转移拦截、`briefDraftStorage` 持久化与跨页素材锚点合并，以及 `/briefs`、`/drafts` 静态 Powertools 视觉红线。
 2. [ ] `test_compact_hashtag_and_rising.py`：覆盖紧凑 `#Hashtag` 变音符保留、Excel 15/19 列导出首列零空格、IG 紧凑词干、`compact_spaced_topic_items` 幂等清理与 `/overview` 上升趋势校准。
-3. [ ] `scripts/verify-prod-geo.mjs`（v4.0 公网契约）：覆盖 `GET /icon.svg`（200 且零渐变）、`GET /api/trend-workbench/sources/telemetry?window_days=7`（结构契约与递归零密钥泄漏）、`POST /api/topic-radar/seo-keywords/parse`（`quota_estimate` + 紧凑 Hashtag + 零配额消耗）、15/19 列 Excel 下拉校验与首列紧凑 Hashtag 零空格，以及全部 9 个受保护路由 SSR 零工程黑话检查。
+3. [ ] `scripts/verify-prod-geo.mjs`（v4.0 基线公网契约，v4.2 扩展项见 §14.6）：覆盖 `GET /icon.svg`（200 且零渐变）、`GET /api/trend-workbench/sources/telemetry?window_days=7`（结构契约与递归零密钥泄漏）、`POST /api/topic-radar/seo-keywords/parse`（`quota_estimate` + 紧凑 Hashtag + 零配额消耗）、15/19 列 Excel 下拉校验与首列紧凑 Hashtag 零空格，以及全部 9 个受保护路由 SSR 零工程黑话检查。
+
+---
+
+## 14. v4.2 Powertools Craft (Surgical Polish) 契约（Wave R2 / R3）
+
+本节定义 v4.2 相比 v4.0 的增量收敛契约，旨在消除首屏冗余 KPI 堆叠、内嵌滚动死锁、嵌套边框与跨接口统计漂移。凡本节与 §13.3 描述存在差异的页面结构，均以本节 v4.2 终态为准。
+
+### 14.1 双原型布局纪律（Dual-Archetype Layout Discipline）
+
+- **原型 A：概览 / 分析 / 治理页（Overview / Analytics / Dashboard Archetype）**
+  - 适用路由：`/overview`、`/profiles`、`/watchlist`、`/sources`。
+  - 顶部保留 **3 张 `HeroKpiCard`**（`.num-hero` 为 `32px` 光学大数字），承担跨周期总量感知、构成拆解与趋势速览职责。
+- **原型 B：高频工作台 / 内容洞察页（High-Frequency Workbench / Insights Archetype）**
+  - 适用路由：`/voc`、`/virals`、`/briefs`、`/drafts`（配合 `/topic-radar` 紧凑工具栏）。
+  - **移除顶部 3 张 `HeroKpiCard`（全页 `.num-hero` 数量严格为 `0`）**，统一收敛为单行 `36px` 紧凑摘要条（`min-h-[36px] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)]`，提供 `voc-summary-strip` / `virals-summary-strip` / `briefs-summary-strip` / `drafts-summary-strip` `data-testid`）。
+  - 首屏垂直压缩目标：**主内容首行 `Y <= 270px`**（桌面 `1440x900` 与 `1280x800` 下首屏直接进入可操作卡片、表格或编辑器）。
+
+### 14.2 三态实网核验与四端点词库口径一致性
+
+- **三态实网核验口径（`classify_live_verification_state`）**：
+  - `live_with_volume`：实网已核验且具备非零原生平台声量指标。
+  - `live_sample_only`：实网已触达并返回样本，但主声量指标待补齐或不可用。
+  - `pending_live`：尚待实网核验（含仅存待筛的 `defer` 词条与历史离线基线词条）。
+- **四端点唯一词库口径一致性（Topic Truth Parity）**：
+  - 工作区活跃词口径为未归档且优先级不是 `不建议使用` 的词条。
+  - `active_total == retained_count + pending_candidate_count` 必须恒成立。
+  - 以下 4 个生产接口必须返回完全一致的 `topic_counts` 与 `candidates.total`：
+    1. `GET /api/trend-workbench/overview`（`metrics.topic_counts`、`metrics.active_total`、`metrics.retained_count`、`metrics.pending_candidate_count`）
+    2. `GET /api/topic-radar/analytics/summary`（`topic_counts`、`total === active_total`）
+    3. `GET /api/topic-radar/items?limit=1`（`topic_counts`、`total === active_total`）
+    4. `GET /api/topic-radar/items?status=candidate&limit=1`（`topic_counts`、`total === pending_candidate_count`）
+
+### 14.3 暗色模式单调纯色蓝阶（Dark-Mode Monotonic Solid Blue Ramp）
+
+- 在 `[data-theme="dark"]` 下，`--heat-0` 至 `--heat-4` 必须呈现**严格单调的纯色蓝阶**（在 `#111827` 卡片底色上明度与蓝相饱和度逐级递增，`--heat-0` 清晰可辨且不刺眼，`--heat-4` 明确指示峰值）。
+- 严格禁用 `linear-gradient`、`radial-gradient` 与透明叠加制造热力阶梯；所有色块保持 100% 实色填充。
+
+### 14.4 生产 `/login` 净室构建门禁（Cleanroom Build Gate）
+
+- 未登录 `GET /login` 必须返回 HTTP `200`，且完整 HTML 响应（含脚本内嵌序列化内容）**严禁暴露**以下开发提示词或脚本名：
+  - `seed-topic-radar.sh`
+  - `本地开发种子`
+  - `NEXT_PUBLIC_SHOW_DEV_HINTS`
+
+### 14.5 Wave R2 / R3 几何与交互精修契约
+
+1. **外置 `ResizableDrawer` 底栏**：可调宽抽屉的主操作底栏固定挂载在滚动内容容器之外，确保在低视口高度与长原帖列表中操作按钮始终可见、不被裁切。
+2. **候选池分页与 `/voc` 分页及高度上限（`<= 2800px`）**：
+   - 候选池与 `/voc` 均采用服务端分页；`/voc` 固定 `20` 条/页（`limit=20&offset=...`，`data-testid="voc-pagination"`，`aria-label="原声列表分页"`），`recordsQuery` 与 `summaryQuery` 并行发起。
+   - `/voc` 采用无外框筛选条 + 双列高密度 `VocRecordCard`（左列 48% 痛点与无边框口播开场白条，右列 52% `border-l-2` `line-clamp-3` 原声与操作行），确保 `1440x900` 与 `1280x800` 下总页面高度 `scrollHeight <= 2800px`，且非表单容器 `maxBorderDepth <= 1`。
+   - 前后端品线分类统一为 **`婴幼儿(P0)`**（与 `EXPECTED_PRODUCT_LINES` 严格一致，全面清除旧标签 `婴幼儿护理(P1)`）。
+3. **`/virals` 首屏零等待与扁平边框**：
+   - 后端 `GET /api/trend-workbench/virals/summary` 新增向后兼容字段 `default_mechanism_detail`（非空时优先预装 `F1`，否则取首项 `cluster_id`，经内存缓存返回，零外呼；未配置或空列表时返回 `null`）。
+   - 前端 `detailQuery` 并行发起且不阻塞于 `summaryQuery.isSuccess`，首屏直接渲染 `[aria-label="拍法三步拆解"]`，杜绝 `正在加载拍法拆解` 闪屏等待。
+   - 左右主面板仅保留单层外框，`搜索框` / `筛选胶囊` / `复制拍法提纲` 全面移除四边嵌套框，确保非表单容器 `maxBorderDepth <= 1`。
+4. **`/briefs` 默认选中与唯一主按钮**：
+   - 裸访问 `/briefs`（无 URL 预填参数且无未保存新建本地草稿）时，自动选中第 1 条真实选题单并立即渲染右侧三段编辑器，消除空白占位与空态误报 `4 / 4 项`（未选时显式展示 `未选择（0 / 4 项）`）。
+   - 全页严格仅保留 **1 个**包含 `新建选题单` 的主按钮：页头右上角蓝色 `+ 新建选题单`；删除左侧队列头、右侧空态与默认空列表里的重复主按钮。
+5. **`/drafts` `2 列 x 6 行` 同步 CSS Grid 与单一可编辑 Hashtag 栏**：
+   - 移除左侧列表 `max-h-[70vh] overflow-y-auto` 与右侧内部固定高度滚动锁，让完整双语脚本自然纵向流式展开。
+   - `双栏并排对照`（`data-testid="drafts-split-grid"`）使用 `2 列 x 6 行`、**12 个直接 Grid 子元素**（角色标题 / 当地广告合规披露条 / `00-03s` 开场 / `03-20s` 正文 / `20-30s` 结尾引导 / 底部 `复制含合规标识全文`），确保达人种草稿与品牌官方稿在 `00-03s` 等关键行实现 **`0px` 横向对齐**（容差 `<= 1px`）。
+   - 将原只读标签组与独立输入框合并为单一紧凑可编辑容器 `data-testid="drafts-hashtag-editor"`：标签芯片内置 Lucide `X` 删除按钮（非锁定时可移除），同行支持 `Enter` / 逗号 / 空格 / 失焦追加及 `Backspace` 回删，并保留 `<16ms` 即时 `复制 Hashtag`。
+
+### 14.6 `scripts/verify-prod-geo.mjs` v4.2 公网增量门禁
+
+在保留既有全部公网校验的基础上，新增 4 项 v4.2 硬门禁：
+1. `Unauth GET /login -> 200 cleanroom (zero dev seed hint)`：校验 HTTP `200` 且 HTML 零 `seed-topic-radar.sh`、`本地开发种子`、`NEXT_PUBLIC_SHOW_DEV_HINTS` 泄漏。
+2. `Four-endpoint workspace topic truth parity (active_total == retained + pending)`：并发核验 `/api/trend-workbench/overview`、`/api/topic-radar/analytics/summary`、`/api/topic-radar/items?limit=1`、`/api/topic-radar/items?status=candidate&limit=1` 的 `topic_counts` 与 `total` 完全一致。
+3. `sources/telemetry?window_days=7` 事件文案卫生：校验 `recent_events[*].operation_label` 非空且不含 snake_case，`status_detail` 不含 `http_402` 或 `HTTP 402 · http_402`。
+4. `voc/summary` 品线枚举一致性：校验 `product_line_breakdown` 不含 `婴幼儿护理(P1)` 且标签集合严格等于 `EXPECTED_PRODUCT_LINES`（含 `婴幼儿(P0)`）。
