@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -358,7 +359,44 @@ _EU_SIX_COUNTRIES = [
 ]
 
 
+_VIRALS_FILES_CACHE: dict[
+    tuple[str, str, tuple[tuple[str, int, int], ...]], dict[str, Any]
+] = {}
+_DEFAULT_DETAIL_CACHE: dict[
+    tuple[str, str, tuple[tuple[str, int, int], ...], str, str], dict[str, Any]
+] = {}
+
+
+def _virals_mtime_signature(
+    viral_dir: Path, report_dir: Path
+) -> tuple[tuple[str, int, int], ...]:
+    names = (
+        "mech-clusters.json",
+        "replicability.json",
+        "saturation.json",
+        "comments.json",
+        "theme-clusters.json",
+    )
+    sig: list[tuple[str, int, int]] = []
+    for n in names:
+        p = viral_dir / n
+        if p.is_file():
+            st = p.stat()
+            sig.append((n, st.st_mtime_ns, st.st_size))
+    manifest_p = report_dir / "manifest.json"
+    if manifest_p.is_file():
+        st = manifest_p.stat()
+        sig.append(("manifest.json", st.st_mtime_ns, st.st_size))
+    return tuple(sig)
+
+
 def _load_virals_files(viral_dir: Path, report_dir: Path) -> dict[str, Any]:
+    sig = _virals_mtime_signature(viral_dir, report_dir)
+    cache_key = (str(viral_dir), str(report_dir), sig)
+    cached = _VIRALS_FILES_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     res: dict[str, Any] = {}
     names = [
         "mech-clusters.json",
@@ -382,6 +420,9 @@ def _load_virals_files(viral_dir: Path, report_dir: Path) -> dict[str, Any]:
         except Exception as e:
             logger.warning("Failed to parse %s: %s", manifest_p, e)
 
+    if len(_VIRALS_FILES_CACHE) > 8:
+        _VIRALS_FILES_CACHE.clear()
+    _VIRALS_FILES_CACHE[cache_key] = res
     return res
 
 
@@ -690,7 +731,10 @@ async def _resolve_archive_report_id(
 
 
 async def get_virals_summary(
-    session: AsyncSession | None, workspace_id: uuid.UUID
+    session: AsyncSession | None,
+    workspace_id: uuid.UUID,
+    *,
+    _include_default_detail: bool = True,
 ) -> dict[str, Any]:
     """Return comprehensive summary of viral TikTok mechanisms and saturation analysis."""
     settings = get_settings()
@@ -712,6 +756,14 @@ async def get_virals_summary(
             "seasonality_warning": {},
             "replicability_stats": {},
             "mechanisms": [],
+            "mechanism_summary": {
+                "total_mechanisms": 0,
+                "priority_count": 0,
+                "evergreen_count": 0,
+                "seasonal_count": 0,
+            },
+            "multi_label_note": "",
+            "default_mechanism_detail": None,
             "saturation_overview": {},
             "theme_motifs": [],
             "comment_opportunities": [],
@@ -824,11 +876,32 @@ async def get_virals_summary(
         is_stale=True,
     )
 
-    return {
+    seasonal_count = sum(1 for m in mechanisms if m.get("is_seasonal_skewed"))
+    priority_count = sum(
+        1
+        for m in mechanisms
+        if not m.get("is_seasonal_skewed") and m.get("is_high_replicable_low_saturation")
+    )
+    evergreen_count = len(mechanisms) - seasonal_count - priority_count
+    mechanism_summary = {
+        "total_mechanisms": len(mechanisms),
+        "priority_count": priority_count,
+        "evergreen_count": evergreen_count,
+        "seasonal_count": seasonal_count,
+    }
+    multi_label_note = (
+        "单条高互动视频可同时命中多个开场机制，"
+        "各拍法关联视频数之和大于 288 条独立去重视频总数。"
+    )
+
+    summary_payload: dict[str, Any] = {
         "sample_overview": sample_overview,
         "seasonality_warning": seasonality_warning,
         "replicability_stats": repl_data.get("stats", {}),
         "mechanisms": mechanisms,
+        "mechanism_summary": mechanism_summary,
+        "multi_label_note": multi_label_note,
+        "default_mechanism_detail": None,
         "saturation_overview": saturation_overview,
         "theme_motifs": theme_motifs,
         "comment_opportunities": comment_opportunities,
@@ -837,6 +910,37 @@ async def get_virals_summary(
         "d10_state": "stale",
         "evidence_boundary": evidence_boundary,
     }
+    if _include_default_detail and mechanisms:
+        has_f1 = any(
+            str(m.get("cluster_id") or m.get("id") or "").upper() == "F1"
+            for m in mechanisms
+        )
+        first_cluster_id = (
+            "F1"
+            if has_f1
+            else str(
+                mechanisms[0].get("cluster_id") or mechanisms[0].get("id") or ""
+            ).strip()
+        )
+        if first_cluster_id:
+            sig = _virals_mtime_signature(viral_dir, report_dir)
+            detail_cache_key = (
+                str(viral_dir),
+                str(report_dir),
+                sig,
+                first_cluster_id.upper(),
+                str(archive_report.get("report_id") or ""),
+            )
+            cached_detail = _DEFAULT_DETAIL_CACHE.get(detail_cache_key)
+            if cached_detail is None:
+                cached_detail = await get_viral_mechanism_detail(
+                    session, workspace_id, first_cluster_id
+                )
+                if len(_DEFAULT_DETAIL_CACHE) > 16:
+                    _DEFAULT_DETAIL_CACHE.clear()
+                _DEFAULT_DETAIL_CACHE[detail_cache_key] = copy.deepcopy(cached_detail)
+            summary_payload["default_mechanism_detail"] = copy.deepcopy(cached_detail)
+    return summary_payload
 
 
 async def get_viral_mechanism_detail(
@@ -869,7 +973,9 @@ async def get_viral_mechanism_detail(
             ),
         }
 
-    summary = await get_virals_summary(session, workspace_id)
+    summary = await get_virals_summary(
+        session, workspace_id, _include_default_detail=False
+    )
     mechanisms = summary.get("mechanisms", [])
 
     # Normalize cluster_id

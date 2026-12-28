@@ -83,8 +83,10 @@ from data_intelligence_hub.services.topic_radar_service import (
     batch_classify_items,
     batch_update_auto_update,
     batch_update_status,
+    classify_live_verification_state,
     commit_seo_keywords,
     compute_item_freshness,
+    compute_workspace_topic_counts,
     create_profile,
     export_items,
     generate_exploration_themes,
@@ -95,6 +97,7 @@ from data_intelligence_hub.services.topic_radar_service import (
     list_profiles,
     refresh_item,
     run_due_auto_updates,
+    sanitize_volume_caliber_note,
     submit_keyword_batch,
     submit_profile_exploration,
     update_item,
@@ -223,6 +226,10 @@ def _item_response(item: Any) -> TopicRadarItemResponse:
             "manual_maintenance": (
                 item.platform == "facebook"
                 or item.source_type in {SOURCE_TYPE_MANUAL, SOURCE_TYPE_IMPORT}
+            ),
+            "live_verification_state": classify_live_verification_state(item),
+            "volume_caliber_note": sanitize_volume_caliber_note(
+                item.volume_caliber_note, item.platform
             ),
         }
     )
@@ -378,6 +385,7 @@ async def get_topic_radar_meta(context: AuthContextDep) -> dict[str, Any]:
         ],
         "default_top_n": DEFAULT_TOP_N,
         "auto_update_interval_hours": AUTO_UPDATE_INTERVAL_HOURS,
+        "scheduler_enabled": bool(settings.scheduler_enabled),
     }
 
 
@@ -665,7 +673,11 @@ async def list_topic_radar_items(
     include_rejected: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=500)] = None,
 ) -> TopicRadarItemListResponse:
+    resolved_limit = page_size if page_size is not None else limit
+    resolved_offset = (page - 1) * resolved_limit if page is not None else offset
     filters = _parse_filters(
         locale=locale,
         platform=platform,
@@ -692,18 +704,22 @@ async def list_topic_radar_items(
         sort_dir=sort_dir,
         exclude_rejected=exclude_rejected,
         include_rejected=include_rejected,
-        limit=limit,
-        offset=offset,
+        limit=resolved_limit,
+        offset=resolved_offset,
     )
     try:
         items, total = await list_items(session, context.workspace.id, filters)
+        topic_counts = await compute_workspace_topic_counts(
+            session, context.workspace.id
+        )
     except TopicRadarError as exc:
         _raise_domain_error(exc)
     return TopicRadarItemListResponse(
         items=[_item_response(item) for item in items],
         total=total,
-        limit=limit,
-        offset=offset,
+        limit=resolved_limit,
+        offset=resolved_offset,
+        topic_counts=topic_counts,
     )
 
 

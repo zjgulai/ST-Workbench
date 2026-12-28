@@ -9,8 +9,14 @@
 
 from __future__ import annotations
 
+import re
+import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.services.topic_radar_metrics import percentile
@@ -59,6 +65,328 @@ _PLATFORM_BY_CODE: dict[str, tuple[str, dict[str, Any]]] = {
 _EXCLUDED_PRIORITY = "不建议使用"
 _ARCHIVED_STATUS = "archived"
 
+# 顺序敏感：先匹配服纺/家纺与出行/喂养/婴幼儿，再匹配吸奶器，避免
+# "吸奶器内衣 / 哺乳内衣 / 哺乳枕 / coussin d'allaitement" 误归入吸奶器(P0)。
+_PRODUCT_LINE_KEYWORD_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "服纺(P1)",
+        (
+            "哺乳内衣",
+            "吸奶器内衣",
+            "托腹带",
+            "护腰带",
+            "瑜伽球",
+            "孕晚期托腹",
+            "孕晚期承托",
+            "孕期瑜伽",
+            "无缝哺乳内衣",
+            "nursing bra",
+            "maternity bra",
+            "pumping bra",
+            "hands-free bra",
+            "belly band",
+            "pregnancy belt",
+            "maternity belt",
+            "support band",
+            "support belt",
+            "pelvic belt",
+            "si belt",
+            "birthing ball",
+            "yoga ball",
+            "labourprep",
+            "still-bh",
+            "stillbh",
+            "abpump-bh",
+            "abpumpbh",
+            "bauchband",
+            "schwangerschaftsgürtel",
+            "gymnastikball",
+            "soutien-gorge d'allaitement",
+            "brassière",
+            "brassiere",
+            "bandeau de grossesse",
+            "ballon de grossesse",
+            "sujetador lactancia",
+            "faja embarazo",
+            "pelota parto",
+            "reggiseno allattamento",
+            "fascia gravidanza",
+            "biustonosz do karmienia",
+            "pas ciążowy",
+            "pasciążowy",
+            "pasciazowy",
+            "piłka do porodu",
+        ),
+    ),
+    (
+        "家纺与出行(P1)",
+        (
+            "婴儿背带",
+            "孕妇枕",
+            "哺乳枕",
+            "哺乳孕妇枕",
+            "哺乳承托",
+            "婴儿推车",
+            "折叠推车",
+            "旅行推车",
+            "推车选购",
+            "推车日常",
+            "人体工学背带",
+            "baby carrier",
+            "carrier",
+            "pregnancy pillow",
+            "nursing pillow",
+            "maternity pillow",
+            "compact stroller",
+            "travel stroller",
+            "stroller",
+            "pram",
+            "pushchair",
+            "babytrage",
+            "tragetuch",
+            "kinderwagen",
+            "stillkissen",
+            "schwangerschaftskissen",
+            "porte-bébé",
+            "portebebe",
+            "poussette",
+            "coussin allaitement",
+            "coussin d'allaitement",
+            "portabebés",
+            "portabebes",
+            "cochecito",
+            "cojín lactancia",
+            "cojin lactancia",
+            "marsupio",
+            "passeggino",
+            "cuscino allattamento",
+            "nosidło",
+            "nosidlo",
+            "wózek",
+            "wozek",
+            "rogal do karmienia",
+            "rogaldokarmienia",
+            "poduszka ciążowa",
+        ),
+    ),
+    (
+        "喂养(P0)",
+        (
+            "奶瓶清洗机",
+            "餐具清洗机",
+            "奶瓶清洗",
+            "奶瓶消毒机",
+            "蒸汽奶瓶消毒",
+            "蒸汽消毒",
+            "暖奶器",
+            "温奶器",
+            "便携温奶器",
+            "温奶器技巧",
+            "奶瓶",
+            "bottle washer",
+            "bottle sterilizer",
+            "bottle steriliser",
+            "sterilizer",
+            "steriliser",
+            "bottle warmer",
+            "flaschenwärmer",
+            "flaschenwaermer",
+            "flaschenreiniger",
+            "sterilisator",
+            "nachthunger",
+            "chauffe-biberon",
+            "chauffe biberon",
+            "biberon",
+            "stérilisateur",
+            "sterilisateur",
+            "lava biberones",
+            "lavabiberones",
+            "calientabiberones",
+            "esterilizador",
+            "scaldabiberon",
+            "sterilizzatore",
+            "lavabiberon",
+            "podgrzewacz",
+            "sterylizator",
+            "myjka do butelek",
+        ),
+    ),
+    (
+        "婴幼儿(P0)",
+        (
+            "婴儿监视器",
+            "监视器测评",
+            "白噪音机",
+            "白噪音安抚",
+            "白噪音",
+            "助眠安抚",
+            "吸鼻器",
+            "婴儿鼻部护理",
+            "家庭看护",
+            "智能看护",
+            "baby monitor",
+            "white noise",
+            "whitenoise",
+            "sound machine",
+            "nasal aspirator",
+            "blocked nose",
+            "babyphone",
+            "weißes rauschen",
+            "weisses rauschen",
+            "nasensauger",
+            "écoute-bébé",
+            "bruit blanc",
+            "mouche-bébé",
+            "vigilabebés",
+            "vigilabebes",
+            "ruido blanco",
+            "aspirador nasal",
+            "rumore bianco",
+            "aspiratore nasale",
+            "biały szum",
+            "bialyszum",
+            "aspirator do nosa",
+        ),
+    ),
+    (
+        "吸奶器(P0)",
+        (
+            "吸奶器",
+            "乳房按摩仪",
+            "乳房按摩",
+            "哺乳期按摩",
+            "哺乳期人群",
+            "母乳喂养",
+            "外出哺乳",
+            "免手持吸奶",
+            "可穿戴吸奶",
+            "静音电动吸奶",
+            "吸奶",
+            "泌乳",
+            "哺乳",
+            "breast pump",
+            "breastpump",
+            "wearable pump",
+            "breastfeeding",
+            "lactation",
+            "milk supply",
+            "breast massager",
+            "stillmassage",
+            "milchpumpe",
+            "stillmama",
+            "milchstau",
+            "brustmassage",
+            "abpumpen",
+            "nachtstillen",
+            "wochenbett",
+            "stillzeit",
+            "stillen",
+            "tire-lait",
+            "tirelait",
+            "maman allaitante",
+            "mamanallaitante",
+            "allaitement",
+            "tétée",
+            "sacaleches",
+            "lactancia",
+            "tiralatte",
+            "allattamento",
+            "laktator",
+            "karmienie piersią",
+            "karmieniepiersią",
+        ),
+    ),
+)
+
+_CALIBER_VENDOR_RE = re.compile(
+    r"\b(?:tikhub|apify|monid|mrscraper|everyinfra|litescrape|"
+    r"hashtag_detail|hashtag_search|instagram_hashtag|tiktok_hashtag|"
+    r"youtube_search)\b",
+    re.IGNORECASE,
+)
+_SNAKE_CASE_TOKEN_RE = re.compile(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b", re.IGNORECASE)
+_SAMPLE_COUNT_RE = re.compile(r"(\d+)\s*条")
+_EMPTY_PARENS_RE = re.compile(r"[\(（]\s*[\)）]")
+_PLATFORM_DEFAULT_CALIBER_NOTES: dict[str, str] = {
+    "instagram": "Instagram 话题帖子量口径",
+    "tiktok": "TikTok 官方话题总量口径",
+    "youtube": "YouTube 样本视频量口径",
+    "facebook": "Facebook 人工维护口径",
+}
+
+
+def sanitize_volume_caliber_note(
+    note: str | None,
+    platform: str | None = None,
+) -> str | None:
+    """清洗历史声量口径说明，移除内部采集渠道名与下划线标识符。"""
+    if note is None:
+        return None
+    cleaned = note.strip()
+    if not cleaned:
+        return None
+    lowered = cleaned.lower()
+    norm_platform = (platform or "").strip().lower()
+    count_match = _SAMPLE_COUNT_RE.search(cleaned)
+    sample_count = count_match.group(1) if count_match else None
+
+    if "hashtag_detail" in lowered:
+        return "TikTok 官方话题总量口径"
+    if "mrscraper" in lowered:
+        return "多平台官方话题总量口径"
+    if "everyinfra" in lowered:
+        if "关联" in cleaned:
+            return "关联话题口径（未获取平台总帖数）"
+        if "tikhub" in lowered or "样本" in cleaned:
+            return "Instagram 官方话题总帖数口径（含近期样本）"
+        return "Instagram 官方话题总帖数口径"
+    if "共现" in cleaned and sample_count is not None:
+        return f"共现话题样本窗口口径（{sample_count} 条，未获取平台总帖数）"
+    if (
+        _CALIBER_VENDOR_RE.search(cleaned)
+        or _SNAKE_CASE_TOKEN_RE.search(cleaned)
+    ):
+        if sample_count is not None:
+            if "挑战" in cleaned or norm_platform == "tiktok":
+                return f"近期搜索样本窗口口径（{sample_count} 条，未获取官方话题总量）"
+            return f"近期搜索样本窗口口径（{sample_count} 条，未获取平台总帖数）"
+        scrubbed = _CALIBER_VENDOR_RE.sub("", cleaned)
+        scrubbed = _SNAKE_CASE_TOKEN_RE.sub("", scrubbed)
+        scrubbed = _EMPTY_PARENS_RE.sub("", scrubbed)
+        scrubbed = re.sub(r"\s{2,}", " ", scrubbed).strip(" ()（）·,，;；+-")
+        has_cjk = any("\u4e00" <= ch <= "\u9fff" for ch in scrubbed)
+        if (
+            not scrubbed
+            or not has_cjk
+            or _CALIBER_VENDOR_RE.search(scrubbed)
+            or _SNAKE_CASE_TOKEN_RE.search(scrubbed)
+        ):
+            return _PLATFORM_DEFAULT_CALIBER_NOTES.get(
+                norm_platform, "平台话题声量口径"
+            )
+        return scrubbed
+    return cleaned
+
+
+def _resolve_product_line_from_text(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    direct = resolve_product_line_value(cleaned)
+    if direct:
+        return direct
+    lowered = cleaned.casefold()
+    compact = re.sub(r"[\s_\-\u2010-\u2015#]+", "", lowered)
+    for line, aliases in _PRODUCT_LINE_KEYWORD_ALIASES:
+        for alias in aliases:
+            alias_lower = alias.casefold()
+            if alias_lower in lowered:
+                return line
+            alias_compact = re.sub(r"[\s_\-\u2010-\u2015#]+", "", alias_lower)
+            if alias_compact and alias_compact in compact:
+                return line
+    return ""
+
 
 def resolve_product_line_value(value: str) -> str:
     """将品线/品类/存量别名解析为 5 大品线标准值；未知返回空串。"""
@@ -73,7 +401,7 @@ def resolve_product_line_value(value: str) -> str:
 
 
 def resolve_item_product_line(item: TopicRadarItem) -> str:
-    """优先 item.product_line，缺失或无法识别时按适用品类推断；未知不伪造默认品线。"""
+    """优先 item.product_line，其次适用品类/细分场景/多语种别名；未知不伪造默认品线。"""
     raw_line = getattr(item, "product_line", None)
     if isinstance(raw_line, str) and raw_line.strip():
         resolved = resolve_product_line_value(raw_line)
@@ -82,20 +410,56 @@ def resolve_item_product_line(item: TopicRadarItem) -> str:
     for raw_category in getattr(item, "applicable_categories", None) or []:
         if not isinstance(raw_category, str):
             continue
-        resolved = resolve_product_line_value(raw_category)
+        resolved = _resolve_product_line_from_text(raw_category)
         if resolved:
             return resolved
+    for attr in (
+        "sub_scenario",
+        "meaning_zh",
+        "english_ref",
+        "seo_seed_keyword",
+        "seed_keyword",
+        "keyword",
+    ):
+        raw_val = getattr(item, attr, None)
+        if isinstance(raw_val, str) and raw_val.strip():
+            resolved = _resolve_product_line_from_text(raw_val)
+            if resolved:
+                return resolved
     return ""
 
 
+def is_active_topic_item(item: TopicRadarItem) -> bool:
+    """唯一活跃词口径：未归档且优先级不是「不建议使用」。"""
+    return (
+        item.status != _ARCHIVED_STATUS
+        and (item.usage_priority or "").strip() != _EXCLUDED_PRIORITY
+    )
+
+
+def classify_live_verification_state(item: TopicRadarItem) -> str:
+    """三态实网核验分类：live_with_volume / live_sample_only / pending_live。"""
+    origin = str(getattr(item, "data_origin", "") or "")
+    raw_metrics = getattr(item, "raw_metrics", None)
+    raw_origin = (
+        str(raw_metrics.get("data_origin", ""))
+        if isinstance(raw_metrics, dict)
+        else ""
+    )
+    is_live = origin.startswith("live_") or raw_origin.startswith("live")
+    if is_live:
+        if int(getattr(item, "primary_volume", 0) or 0) > 0:
+            return "live_with_volume"
+        return "live_sample_only"
+    return "pending_live"
+
+
 def _is_excluded_item(item: TopicRadarItem) -> bool:
-    if item.status == _ARCHIVED_STATUS:
-        return True
-    return (item.usage_priority or "").strip() == _EXCLUDED_PRIORITY
+    return not is_active_topic_item(item)
 
 
 def _is_retained_item(item: TopicRadarItem) -> bool:
-    return not _is_excluded_item(item) and item.status == "monitored"
+    return is_active_topic_item(item) and item.status == "monitored"
 
 
 def _is_monitored_item(item: TopicRadarItem) -> bool:
@@ -105,7 +469,71 @@ def _is_monitored_item(item: TopicRadarItem) -> bool:
 
 
 def _is_pending_item(item: TopicRadarItem) -> bool:
-    return not _is_excluded_item(item) and item.status == "candidate"
+    return is_active_topic_item(item) and item.status != "monitored"
+
+
+def summarize_workspace_topic_items(
+    items: Sequence[TopicRadarItem],
+    *,
+    min_n: int = MATRIX_MIN_N,
+) -> dict[str, int]:
+    """工作区话题雷达唯一权威计数字典（所有页面与接口共享）。"""
+    active_items = [item for item in items if is_active_topic_item(item)]
+    active_total = len(active_items)
+    archived_rejected_count = len(items) - active_total
+    retained_count = sum(1 for item in active_items if item.status == "monitored")
+    pending_candidate_count = sum(
+        1 for item in active_items if item.status != "monitored"
+    )
+    monitored_count = sum(
+        1
+        for item in active_items
+        if item.status == "monitored"
+        and bool(item.auto_update_enabled)
+        and item.platform != "facebook"
+    )
+    live_with_volume_count = 0
+    live_sample_only_count = 0
+    pending_live_count = 0
+    for item in active_items:
+        state = classify_live_verification_state(item)
+        if state == "live_with_volume":
+            live_with_volume_count += 1
+        elif state == "live_sample_only":
+            live_sample_only_count += 1
+        else:
+            pending_live_count += 1
+    matrix = build_product_line_country_matrix(
+        active_items,
+        total=active_total,
+        min_n=min_n,
+        network_mode="offline",
+    )
+    return {
+        "active_total": active_total,
+        "retained_count": retained_count,
+        "pending_candidate_count": pending_candidate_count,
+        "monitored_count": monitored_count,
+        "archived_rejected_count": archived_rejected_count,
+        "workspace_raw_total": active_total + archived_rejected_count,
+        "live_with_volume_count": live_with_volume_count,
+        "live_sample_only_count": live_sample_only_count,
+        "pending_live_count": pending_live_count,
+        "gap_cell_count": int(matrix["gap_cells"]),
+    }
+
+
+async def compute_workspace_topic_counts(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    min_n: int = MATRIX_MIN_N,
+) -> dict[str, int]:
+    """查询工作区全部话题并按单一权威口径汇总计数。"""
+    result = await session.execute(
+        select(TopicRadarItem).where(TopicRadarItem.workspace_id == workspace_id)
+    )
+    return summarize_workspace_topic_items(list(result.scalars().all()), min_n=min_n)
 
 
 def _item_country(item: TopicRadarItem) -> str:
@@ -263,6 +691,8 @@ def build_product_line_country_matrix(
         (country, line): [] for country in countries for line in lines
     }
     for item in items:
+        if not is_active_topic_item(item):
+            continue
         line = resolve_item_product_line(item)
         if line not in _PRODUCT_LINE_SET:
             continue
@@ -285,7 +715,7 @@ def build_product_line_country_matrix(
             retained = sum(1 for entry in bucket if _is_retained_item(entry))
             monitored = sum(1 for entry in bucket if _is_monitored_item(entry))
             pending = sum(1 for entry in bucket if _is_pending_item(entry))
-            if retained + pending == 0:
+            if retained == 0:
                 status = "gap"
                 gap_cells += 1
                 row_gap += 1
@@ -350,6 +780,8 @@ def build_mc_triage_progress(
 ) -> dict[str, Any]:
     buckets: dict[str, list[TopicRadarItem]] = {line: [] for line in PRODUCT_LINES}
     for item in items:
+        if not is_active_topic_item(item):
+            continue
         line = resolve_item_product_line(item)
         if line in buckets:
             buckets[line].append(item)
@@ -407,6 +839,10 @@ def _raw_view_count(item: TopicRadarItem) -> float | None:
         return parsed if parsed >= 0 else None
     return None
 
+def _round_int_or_none(value: float | None) -> int | None:
+    return None if value is None else int(round(value))
+
+
 def build_platform_caliber_breakdown(
     items: list[TopicRadarItem],
     *,
@@ -441,9 +877,9 @@ def build_platform_caliber_breakdown(
             if measured_count > 0
             else None
         )
-        median = percentile(measured_values, 0.5)
-        p75 = percentile(measured_values, 0.75)
-        max_value = round(max(measured_values), 2) if measured_values else None
+        median = _round_int_or_none(percentile(measured_values, 0.5))
+        p75 = _round_int_or_none(percentile(measured_values, 0.75))
+        max_value = _round_int_or_none(max(measured_values)) if measured_values else None
         rising_count = sum(
             1
             for entry in bucket
@@ -508,14 +944,14 @@ def build_platform_caliber_breakdown(
             if _item_caliber(entry) == primary_caliber
             and _is_measured_volume(entry, primary_caliber)
         ]
-        sample_views_median: float | None = None
+        sample_views_median: int | None = None
         if code == "YT":
             sample_views = [
                 value
                 for value in (_raw_view_count(entry) for entry in bucket)
                 if value is not None
             ]
-            sample_views_median = percentile(sample_views, 0.5)
+            sample_views_median = _round_int_or_none(percentile(sample_views, 0.5))
         platforms.append(
             {
                 "platform_code": code,
@@ -526,7 +962,7 @@ def build_platform_caliber_breakdown(
                 "boundary_note": str(spec["boundary_note"]),
                 "count": len(bucket),
                 "measured_count": len(native_values),
-                "median": percentile(native_values, 0.5),
+                "median": _round_int_or_none(percentile(native_values, 0.5)),
                 "rising_trend_count": sum(
                     1
                     for entry in bucket
@@ -682,7 +1118,9 @@ def build_analytics_summary(
     generated_at: datetime | None = None,
     product_line: str | None = None,
 ) -> dict[str, Any]:
-    total = len(items)
+    counts = summarize_workspace_topic_items(items, min_n=min_n)
+    active_items = [item for item in items if is_active_topic_item(item)]
+    total = counts["active_total"]
     timestamp = generated_at or datetime.now(UTC)
     summary = {
         "generated_at": timestamp.isoformat(),
@@ -690,25 +1128,28 @@ def build_analytics_summary(
         "min_n": min_n,
         "network_mode": network_mode,
         "product_line": product_line,
+        "topic_counts": counts,
         "country_category_matrix": build_country_category_matrix(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "product_line_country_matrix": build_product_line_country_matrix(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "mc_triage_progress": build_mc_triage_progress(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "platform_caliber_breakdown": build_platform_caliber_breakdown(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "tag_type_priority_matrix": build_tag_type_priority_matrix(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
         "channel_coverage": build_channel_coverage(
-            items, total=total, min_n=min_n, network_mode=network_mode
+            active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
     }
     if product_line:
-        summary["product_line_aggregation"] = _build_product_line_aggregation(items)
+        summary["product_line_aggregation"] = _build_product_line_aggregation(
+            active_items
+        )
     return summary

@@ -470,8 +470,10 @@ class TelemetryEventRowResponse(BaseModel):
     provider: str
     platform: str | None = None
     operation: str
+    operation_label: str = ""
     succeeded: bool
     http_status: int | None = None
+    status_detail: str = ""
     latency_ms: int | None = None
     cost_usd: float
     error_code: str | None = None

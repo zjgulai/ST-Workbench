@@ -212,7 +212,7 @@ async def test_tiktok_two_step_tikhub_collection_and_provenance(
     assert len(candidates) == 1
     candidate = candidates[0]
     assert candidate.data_origin == "live_hybrid"
-    assert candidate.volume_caliber_note == "全网挑战总量 (TikHub hashtag_detail)"
+    assert candidate.volume_caliber_note == "TikTok 官方话题总量口径"
     assert candidate.raw_metrics["view_count"] == 1_234_567
     assert candidate.raw_metrics["publish_count"] == 890
     assert candidate.raw_metrics["avg_likes"] == 100
@@ -303,7 +303,7 @@ async def test_instagram_hybrid_merges_monid_post_count_and_tikhub_samples(
     seed = candidates[0]
     assert seed.is_seed_keyword is True
     assert seed.data_origin == "live_hybrid"
-    assert seed.volume_caliber_note == "全网标签总量 (Monid everyinfra + TikHub 样本)"
+    assert seed.volume_caliber_note == "Instagram 官方话题总帖数口径（含近期样本）"
     assert seed.raw_metrics["post_count"] == 54321
     assert seed.raw_metrics["avg_likes"] == 150
     assert seed.raw_metrics["avg_comments"] == 15
@@ -314,10 +314,10 @@ async def test_instagram_hybrid_merges_monid_post_count_and_tikhub_samples(
     related = next(c for c in candidates if c.keyword == "#Allaitement")
     assert related.data_origin == "live_hybrid"
     assert related.volume_caliber_note is not None
-    assert "共现标签样本窗口口径" in related.volume_caliber_note
+    assert "共现话题样本窗口口径" in related.volume_caliber_note
     monid_related = next(c for c in candidates if c.keyword == "#Maman")
     assert monid_related.data_origin == "live_hybrid"
-    assert monid_related.volume_caliber_note == "关联标签 (Monid everyinfra，未获取全网总帖数)"
+    assert monid_related.volume_caliber_note == "关联话题口径（未获取平台总帖数）"
 
     rows = (await session.execute(select(TrendProviderUsageLedger))).scalars().all()
     monid_rows = [row for row in rows if row.provider == PROVIDER_MONID]
@@ -370,7 +370,7 @@ async def test_instagram_without_monid_never_fakes_total_post_count(
     assert seed.raw_metrics["sample_count"] == 3
     assert seed.volume_caliber_note is not None
     assert "样本窗口口径" in seed.volume_caliber_note
-    assert "3" not in seed.volume_caliber_note.split("(")[1].split("条")[0] or True
+    assert "3 条" in seed.volume_caliber_note.split("（")[1]
 
 
 @pytest.mark.asyncio
@@ -551,7 +551,7 @@ async def test_tikhub_quota_cutoff_blocks_http_and_monid_only_provider(
     assert monid_calls == 1
     assert candidates[0].data_origin == "live_monid"
     assert candidates[0].raw_metrics["post_count"] == 777
-    assert candidates[0].volume_caliber_note == "全网标签总量 (Monid everyinfra)"
+    assert candidates[0].volume_caliber_note == "Instagram 官方话题总帖数口径"
 
 
 @pytest.mark.asyncio
@@ -660,7 +660,7 @@ async def test_instagram_everyinfra_rows_pick_exact_seed_post_count(
         candidates = await LiveHybridTopicDataProvider().search(_query("instagram"))
     seed = candidates[0]
     assert seed.raw_metrics["post_count"] == 123_456
-    assert seed.volume_caliber_note == "全网标签总量 (Monid everyinfra + TikHub 样本)"
+    assert seed.volume_caliber_note == "Instagram 官方话题总帖数口径（含近期样本）"
     related_keywords = {c.keyword for c in candidates[1:]}
     assert "#allaitementmaternel" in related_keywords
     assert "#allaitement" in related_keywords
@@ -852,7 +852,7 @@ async def test_tiktok_monid_mrscraper_fallback_uses_tag_and_summary(
         candidates = await LiveHybridTopicDataProvider().search(_query("tiktok"))
     assert seen == ["tikhub_search", "monid_mrscraper"]
     seed = candidates[0]
-    assert seed.volume_caliber_note == "全网挑战总量 (Monid mrscraper)"
+    assert seed.volume_caliber_note == "多平台官方话题总量口径"
     assert seed.raw_metrics["view_count"] == 999_888
     assert seed.raw_metrics["publish_count"] == 4_321
     assert len(seed.sample_posts) == 2
@@ -942,7 +942,7 @@ async def test_tiktok_text_extra_hashtag_id_with_diacritic_fuzzy_match(
     ]
     seed = candidates[0]
     assert seed.data_origin == "live_tikhub"
-    assert seed.volume_caliber_note == "全网挑战总量 (TikHub hashtag_detail)"
+    assert seed.volume_caliber_note == "TikTok 官方话题总量口径"
     assert seed.raw_metrics["view_count"] == 888_888
     assert seed.raw_metrics["publish_count"] == 777
     assert len(seed.sample_posts) == 1

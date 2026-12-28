@@ -2244,6 +2244,352 @@ def resolve_repo_path(relative: str) -> Path:
     return (get_repo_root() / relative).resolve()
 
 
+_BELLY_BAND_RULE_KEYS: frozenset[str] = frozenset(
+    {
+        "back_pain",
+        "pelvic_pain",
+        "diastasis_abs",
+        "slipping_rolling",
+        "digging_tight",
+        "heat_sweat",
+        "body_shape_coverage",
+        "sizing_fit",
+        "sleep_turning",
+        "no_benefit",
+        "positive_relief",
+        "work_admin",
+        "belly_band_recommendation",
+        "walking_errands",
+        "exercise_run",
+        "legs_swelling",
+        "nausea_weight_digestive",
+        "emotion_mental",
+        "medical_advice",
+        "hidden_under_clothes",
+        "gift_family",
+        "price_value",
+        "soft_material",
+        "strap_donning",
+        "car_travel",
+        "relationship_family",
+        "postpartum_recovery",
+        "blank_tiktok_review",
+        "generic_tiktok_review",
+    }
+)
+
+_ANGLE_SPECS: tuple[tuple[str, str], ...] = (
+    ("pain_complaint", "痛点吐槽"),
+    ("usage_scenario", "使用场景"),
+    ("competitor_comparison", "竞品对比"),
+    ("purchase_concern", "下单顾虑"),
+)
+
+_PAIN_ANGLE_RULES: frozenset[str] = frozenset(
+    {
+        "pump_noise",
+        "bottle_warmer_slow",
+        "back_pain",
+        "pelvic_pain",
+        "diastasis_abs",
+        "slipping_rolling",
+        "digging_tight",
+        "heat_sweat",
+        "legs_swelling",
+        "nausea_weight_digestive",
+        "emotion_mental",
+        "no_benefit",
+    }
+)
+
+_CONCERN_ANGLE_RULES: frozenset[str] = frozenset(
+    {
+        "sizing_fit",
+        "body_shape_coverage",
+        "price_value",
+        "soft_material",
+        "strap_donning",
+        "hidden_under_clothes",
+        "medical_advice",
+    }
+)
+
+_BELLY_BAND_CATEGORY_TOKENS: tuple[str, ...] = (
+    "belly band",
+    "bellyband",
+    "pregnancy belt",
+    "maternity belt",
+    "support band",
+    "support belt",
+    "belly support",
+    "pelvic belt",
+    "si belt",
+    "postpartum belt",
+    "abdominal binder",
+    "托腹带",
+    "托腹",
+    "护腰带",
+)
+
+_NURSING_APPAREL_TOKENS: tuple[str, ...] = (
+    "nursing bra",
+    "pumping bra",
+    "maternity bra",
+    "maternity jeans",
+    "maternity clothes",
+    "maternity leggings",
+    "maternity underwear",
+    "postpartum underwear",
+    "nursing top",
+    "nursing tank",
+    "哺乳内衣",
+)
+
+_FEEDING_TOKENS: tuple[str, ...] = (
+    "bottle washer",
+    "bottle sterilizer",
+    "sterilizer",
+    "bottle warmer",
+    "kleanpal",
+    "drain hose",
+    "milk warmer",
+    "奶瓶清洗",
+    "温奶器",
+    "消毒机",
+)
+
+_PUMP_TOKENS: tuple[str, ...] = (
+    "breast pump",
+    "wearable pump",
+    "flange",
+    "milchpumpe",
+    "pumping",
+    "milk supply",
+    "吸奶器",
+    "medela",
+    "spectra",
+    "elvie",
+    "willow",
+    "haakaa",
+    "s12",
+    "s9",
+    "m5",
+    "m9",
+)
+
+_TRAVEL_SLEEP_TOKENS: tuple[str, ...] = (
+    "pregnancy pillow",
+    "nursing pillow",
+    "body pillow",
+    "w-shape",
+    "g-shaped",
+    "u shaped",
+    "u-shaped",
+    "boppy",
+    "stroller",
+    "travel stroller",
+    "double stroller",
+    "carrier",
+    "wrap carrier",
+    "car seat",
+    "travel",
+    "sleep sack",
+    "crib",
+    "bassinet",
+)
+
+_INFANT_CARE_TOKENS: tuple[str, ...] = (
+    "baby monitor",
+    "smart monitor",
+    "sound machine",
+    "white noise",
+    "owlet",
+    "nanit",
+    "nasal aspirator",
+    "diaper pail",
+    "nail file",
+    "baby camera",
+    "infant care",
+    "bouncer",
+    "high chair",
+)
+
+_COMPARISON_RE = re.compile(
+    r"\b(?:vs\.?|versus|compare|comparison|dupe|knock off|knockoff|alternative|alternatives)\b"
+)
+_COMPARISON_PHRASES: tuple[str, ...] = (
+    "better than",
+    "switch from",
+    "swap the",
+    "which one",
+    "which belly band",
+    "which bottle washer",
+    "which wearable",
+    "which should i",
+    "or baby brezza",
+    "or eufy",
+    "or grownsy",
+    "or medela",
+    "or spectra",
+    "or nanit",
+    "or boppy",
+    "or any wearable",
+    "竞品",
+    "对比",
+    "平替",
+    "哪款",
+)
+_CONCERN_RE = re.compile(
+    r"\b(?:worth it|should i buy|should i get|do i need|safe|size up|size down|"
+    r"true to size|return|refund|expensive|budget|cheap|sensitive skin|wash|discreet)\b"
+)
+
+
+def _has_any_token(haystack: str, tokens: tuple[str, ...]) -> bool:
+    return any(_voc_token_present(token, haystack) for token in tokens)
+
+
+def _classify_voc_category(
+    record_item: dict[str, Any],
+    rule_key: str,
+) -> tuple[str, str, str, str]:
+    """按品类优先于品牌名的顺序归类，避免将含 Momcozy 的托腹带误判为吸奶器。"""
+    source = str(record_item.get("source") or "").strip().lower()
+    if source == "tiktok_shop":
+        return ("apparel", "服纺(P1)", "托腹带", "服纺(P1) · 托腹带")
+
+    title_l = str(record_item.get("title") or "").lower().replace("’", "'")
+    text_l = str(record_item.get("text") or "").lower().replace("’", "'")
+    combined = f"{title_l} {text_l}".strip()
+
+    if _has_any_token(combined, _BELLY_BAND_CATEGORY_TOKENS):
+        return ("apparel", "服纺(P1)", "托腹带", "服纺(P1) · 托腹带")
+
+    if _has_any_token(combined, _NURSING_APPAREL_TOKENS) or rule_key in (
+        "nursing_bra",
+        "maternity_clothes",
+    ):
+        if _has_any_token(
+            title_l,
+            ("breast pump", "wearable pump", "picking a pump", "pick a pump"),
+        ):
+            return ("pump", "吸奶器(P0)", "穿戴吸奶器", "吸奶器(P0) · 穿戴吸奶器")
+        return ("apparel", "服纺(P1)", "哺乳内衣", "服纺(P1) · 哺乳内衣")
+
+    if _has_any_token(combined, _FEEDING_TOKENS):
+        return ("feeding", "喂养(P0)", "奶瓶清洗与温奶", "喂养(P0) · 奶瓶清洗与温奶")
+
+    if _has_any_token(combined, _PUMP_TOKENS) and not _has_any_token(
+        title_l,
+        (
+            "pillow",
+            "stroller",
+            "monitor",
+            "sound machine",
+            "diaper pail",
+            "high chair",
+            "carrier",
+            "jeans",
+            "bra",
+            "hospital bag",
+        ),
+    ):
+        return ("pump", "吸奶器(P0)", "穿戴吸奶器", "吸奶器(P0) · 穿戴吸奶器")
+
+    if _has_any_token(combined, _TRAVEL_SLEEP_TOKENS) or rule_key in (
+        "pillow_sleep",
+        "big_gear_registry",
+    ):
+        if _has_any_token(
+            title_l,
+            (
+                "monitor",
+                "owlet",
+                "nanit",
+                "sound machine",
+                "camera",
+                "nasal aspirator",
+                "diaper pail",
+            ),
+        ):
+            return ("infant", "婴幼儿(P0)", "婴幼儿看护", "婴幼儿(P0) · 婴幼儿看护")
+        return ("travel", "家纺与出行(P1)", "孕产睡眠与出行", "家纺与出行(P1) · 孕产睡眠与出行")
+
+    if _has_any_token(combined, _INFANT_CARE_TOKENS) or rule_key == "monitor_sleep_baby":
+        return ("infant", "婴幼儿(P0)", "婴幼儿看护", "婴幼儿(P0) · 婴幼儿看护")
+
+    if rule_key in _BELLY_BAND_RULE_KEYS or record_item.get("product_match") in (
+        "exact_current_family",
+        "category_adjacent",
+    ):
+        return ("apparel", "服纺(P1)", "托腹带", "服纺(P1) · 托腹带")
+
+    return ("apparel", "服纺(P1)", "托腹带", "服纺(P1) · 托腹带")
+
+
+def _classify_voc_angle(
+    record_item: dict[str, Any],
+    rule_key: str,
+) -> tuple[str, str]:
+    """将每条规范记录互斥且完备地归入四大内容切入角度。"""
+    combined = (
+        f"{record_item.get('title') or ''} {record_item.get('text') or ''}"
+    ).lower().replace("’", "'")
+    codes = {str(code) for code in (record_item.get("codes_hit") or [])}
+    anns = record_item.get("annotations") or []
+    has_neg_aspect = any(
+        a.get("axis") == "aspect" and a.get("polarity") == "negative" for a in anns
+    )
+    rating = record_item.get("rating")
+
+    if (
+        _COMPARISON_RE.search(combined)
+        or any(phrase in combined for phrase in _COMPARISON_PHRASES)
+        or rule_key == "belly_band_recommendation"
+    ):
+        return ("competitor_comparison", "竞品对比")
+
+    has_neg_rating_text = (
+        isinstance(rating, (int, float))
+        and rating <= 2
+        and bool(str(record_item.get("text") or "").strip())
+    )
+    if (
+        has_neg_rating_text
+        or has_neg_aspect
+        or rule_key in _PAIN_ANGLE_RULES
+        or "OUT.NO_BENEFIT" in codes
+        or "COM.PRESSURE_DIGGING" in codes
+        or "COM.SKIN_CHAFE" in codes
+        or "COM.BREATHABILITY_HEAT" in codes
+    ):
+        return ("pain_complaint", "痛点吐槽")
+
+    if (
+        rule_key in _CONCERN_ANGLE_RULES
+        or any(
+            c in codes
+            for c in (
+                "FIT.SIZE_ACCURACY",
+                "JNY.SIZE_SELECTION",
+                "VAL.PRICE_VALUE",
+                "JNY.CONSIDERATION",
+                "JNY.RETURN",
+                "CX.RETURN_EXCHANGE",
+                "FIT.GROWTH_RANGE",
+                "FIT.BODY_SHAPE",
+                "FIT.COVERAGE",
+                "APP.UNDER_CLOTHING",
+                "APP.LOW_PROFILE",
+            )
+        )
+        or _CONCERN_RE.search(combined)
+    ):
+        return ("purchase_concern", "下单顾虑")
+
+    return ("usage_scenario", "使用场景")
+
+
 def _load_records_cached(art_dir: Path) -> list[dict[str, Any]]:
     canon_file = art_dir / "canonical-records.jsonl"
     coded_file = art_dir / "coded-corpus.jsonl"
@@ -2361,6 +2707,21 @@ def _load_records_cached(art_dir: Path) -> list[dict[str, Any]]:
     for record_item, cn, cd in records_with_source:
         cid = str(record_item["canonical_id"])
         base_variant = int(hashlib.sha256(cid.encode("utf-8")).hexdigest()[:8], 16)
+        ctx = _build_voc_context(cn, cd)
+        rule_key = str(_match_voc_rule(ctx).get("key") or "")
+        (
+            product_line_key,
+            product_line_label,
+            sub_category,
+            category_label,
+        ) = _classify_voc_category(record_item, rule_key)
+        angle_key, angle_label = _classify_voc_angle(record_item, rule_key)
+        record_item["product_line_key"] = product_line_key
+        record_item["product_line_label"] = product_line_label
+        record_item["sub_category"] = sub_category
+        record_item["category_label"] = category_label
+        record_item["angle_key"] = angle_key
+        record_item["angle_label"] = angle_label
         record_item["pain_mechanism_criterion"] = _unique_copy(
             _derive_pain_mechanism_criterion,
             cn,
@@ -2431,6 +2792,8 @@ async def get_voc_summary(session: AsyncSession | None, workspace_id: uuid.UUID)
             "zero_metric_row_reason": "示例数据未配置，暂无定量指标结果。",
             "quantitative_metrics": [],
             "counts": {},
+            "angle_breakdown": [],
+            "product_line_breakdown": [],
             "evidence_ledger": [],
             "frames": [],
             "platforms": [],
@@ -2506,6 +2869,31 @@ async def get_voc_summary(session: AsyncSession | None, workspace_id: uuid.UUID)
         },
     ]
 
+    # Angle and product-line breakdowns derived directly from canonical records
+    cached_records = _load_records_cached(art_dir)
+    angle_counts: dict[str, int] = {key: 0 for key, _ in _ANGLE_SPECS}
+    product_line_counts: dict[tuple[str, str], int] = {}
+    for rec in cached_records:
+        a_key = str(rec.get("angle_key") or "usage_scenario")
+        angle_counts[a_key] = angle_counts.get(a_key, 0) + 1
+        pl_key = str(rec.get("product_line_key") or "apparel")
+        pl_label = str(rec.get("product_line_label") or "服纺(P1)")
+        product_line_counts[(pl_key, pl_label)] = (
+            product_line_counts.get((pl_key, pl_label), 0) + 1
+        )
+
+    angle_breakdown = [
+        {"key": key, "label": label, "count": angle_counts.get(key, 0)}
+        for key, label in _ANGLE_SPECS
+    ]
+    product_line_breakdown = [
+        {"key": pl_key, "label": pl_label, "count": count}
+        for (pl_key, pl_label), count in sorted(
+            product_line_counts.items(),
+            key=lambda item: (-item[1], item[0][0]),
+        )
+    ]
+
     # Counts
     counts = {
         "raw_objects": corpus.get("raw_objects", 430),
@@ -2516,6 +2904,7 @@ async def get_voc_summary(session: AsyncSession | None, workspace_id: uuid.UUID)
         "frame_memberships": corpus.get("frame_memberships", 432),
         "annotations": sum(metric.get("annotation_totals", {}).values()) or 593,
         "metric_rows": metric_rows_count,
+        "angle_counts": angle_counts,
         "raw_by_source": corpus.get("raw_by_source", {"reddit": 250, "tiktok_shop": 180}),
         "canonical_by_source": corpus.get(
             "canonical_by_source", {"reddit": 248, "tiktok_shop": 175}
@@ -2768,6 +3157,8 @@ async def get_voc_summary(session: AsyncSession | None, workspace_id: uuid.UUID)
         "zero_metric_row_reason": zero_metric_row_reason,
         "quantitative_metrics": quantitative_metrics,
         "counts": counts,
+        "angle_breakdown": angle_breakdown,
+        "product_line_breakdown": product_line_breakdown,
         "evidence_ledger": evidence_ledger,
         "frames": frames,
         "platforms": platforms,
@@ -2790,20 +3181,33 @@ async def list_voc_records(
     *,
     frame: str | None = None,
     platform: str | None = None,
+    angle: str | None = None,
+    product_line: str | None = None,
     q: str | None = None,
+    page: int | None = None,
+    page_size: int | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> dict[str, Any]:
     """List filtered canonical VOC records with evidence annotations."""
     settings = get_settings()
     art_dir = settings.resolved_voc_artifacts_dir
+    effective_limit = page_size if page_size is not None else limit
+    effective_offset = (page - 1) * effective_limit if page is not None else offset
+    effective_page = (
+        page
+        if page is not None
+        else ((effective_offset // effective_limit) + 1 if effective_limit > 0 else 1)
+    )
 
     if not art_dir.is_dir():
         return {
             "records": [],
             "total": 0,
-            "limit": limit,
-            "offset": offset,
+            "limit": effective_limit,
+            "offset": effective_offset,
+            "page": effective_page,
+            "page_size": effective_limit,
             "available_frames": [
                 "natural",
                 "diagnostic",
@@ -2842,6 +3246,25 @@ async def list_voc_records(
             r for r in filtered if r.get("source") == plat_norm or r.get("platform") == plat_norm
         ]
 
+    if angle:
+        angle_norm = angle.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if str(r.get("angle_key") or "").lower() == angle_norm
+            or str(r.get("angle_label") or "").lower() == angle_norm
+        ]
+
+    if product_line:
+        pl_norm = product_line.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if str(r.get("product_line_key") or "").lower() == pl_norm
+            or str(r.get("product_line_label") or "").lower() == pl_norm
+            or str(r.get("sub_category") or "").lower() == pl_norm
+        ]
+
     if q:
         query_str = q.strip().lower()
         filtered = [
@@ -2851,11 +3274,12 @@ async def list_voc_records(
             or query_str in (r.get("title") or "").lower()
             or query_str in (r.get("canonical_id") or "").lower()
             or query_str in (r.get("subreddit") or "").lower()
+            or query_str in (r.get("category_label") or "").lower()
             or any(query_str in c.lower() for c in r.get("codes_hit", []))
         ]
 
     total = len(filtered)
-    page_records = filtered[offset : offset + limit]
+    page_records = filtered[effective_offset : effective_offset + effective_limit]
 
     evidence_boundary = build_evidence_boundary(
         source_state="limited",
@@ -2876,8 +3300,10 @@ async def list_voc_records(
     return {
         "records": page_records,
         "total": total,
-        "limit": limit,
-        "offset": offset,
+        "limit": effective_limit,
+        "offset": effective_offset,
+        "page": effective_page,
+        "page_size": effective_limit,
         "available_frames": ["natural", "diagnostic", "qualitative_seed", "tiktok_shop_verified"],
         "available_platforms": ["reddit", "tiktok_shop"],
         "d10_state": "insufficient_sample",

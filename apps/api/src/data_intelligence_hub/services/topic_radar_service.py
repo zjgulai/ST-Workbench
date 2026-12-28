@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import String, and_, case, cast, func, or_, select
+from sqlalchemy import Float, String, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from data_intelligence_hub.core.config import get_settings
@@ -54,6 +54,21 @@ from data_intelligence_hub.services.topic_radar_analytics import (
     build_analytics_summary,
     resolve_item_product_line,
     resolve_product_line_value,
+)
+from data_intelligence_hub.services.topic_radar_analytics import (
+    classify_live_verification_state as classify_live_verification_state,
+)
+from data_intelligence_hub.services.topic_radar_analytics import (
+    compute_workspace_topic_counts as compute_workspace_topic_counts,
+)
+from data_intelligence_hub.services.topic_radar_analytics import (
+    is_active_topic_item as is_active_topic_item,
+)
+from data_intelligence_hub.services.topic_radar_analytics import (
+    sanitize_volume_caliber_note as sanitize_volume_caliber_note,
+)
+from data_intelligence_hub.services.topic_radar_analytics import (
+    summarize_workspace_topic_items as summarize_workspace_topic_items,
 )
 from data_intelligence_hub.services.topic_radar_excel import (
     ImportRowErrorData,
@@ -2128,6 +2143,8 @@ def _build_item_statement(
         and normalized_priority != _DISCOURAGED_PRIORITY
         and normalized_status != "archived"
     ):
+        if normalized_status is None:
+            statement = statement.where(TopicRadarItem.status != "archived")
         statement = statement.where(
             or_(
                 TopicRadarItem.usage_priority.is_(None),
@@ -2176,9 +2193,59 @@ def _build_item_statement(
         else_=2,
     )
     priority_rank = _priority_rank_sql_expr()
-    trend_rank = case(
-        (TopicRadarItem.heat_trend == "快速上升", 0),
-        (TopicRadarItem.heat_trend == "稳定上升", 1),
+    effective_delta = func.coalesce(
+        TopicRadarItem.heat_delta,
+        case(
+            (
+                TopicRadarItem.previous_primary_volume.is_not(None),
+                cast(
+                    TopicRadarItem.primary_volume
+                    - TopicRadarItem.previous_primary_volume,
+                    Float,
+                ),
+            ),
+            else_=0.0,
+        ),
+    )
+    has_known_delta = or_(
+        TopicRadarItem.heat_delta.is_not(None),
+        TopicRadarItem.previous_primary_volume.is_not(None),
+    )
+    no_known_delta = and_(
+        TopicRadarItem.heat_delta.is_(None),
+        TopicRadarItem.previous_primary_volume.is_(None),
+    )
+    effective_trend_rank = case(
+        (
+            and_(
+                TopicRadarItem.heat_trend == "快速上升",
+                or_(no_known_delta, effective_delta > 0),
+            ),
+            0,
+        ),
+        (
+            and_(
+                TopicRadarItem.heat_trend == "稳定上升",
+                or_(no_known_delta, effective_delta > 0),
+            ),
+            1,
+        ),
+        (
+            and_(
+                TopicRadarItem.heat_trend.in_(("快速上升", "稳定上升")),
+                has_known_delta,
+                effective_delta < 0,
+            ),
+            3,
+        ),
+        (
+            and_(
+                TopicRadarItem.heat_trend.in_(("快速上升", "稳定上升")),
+                has_known_delta,
+                effective_delta == 0,
+            ),
+            2,
+        ),
         (TopicRadarItem.heat_trend == "稳定", 2),
         (TopicRadarItem.heat_trend == "下降", 3),
         else_=4,
@@ -2202,7 +2269,9 @@ def _build_item_statement(
         else_=None,
     )
 
-    if sort_by_key is not None:
+    if sort_by_key is not None and not (
+        sort_by_key == "default" and filters.sort != "default"
+    ):
         resolved_by = sort_by_key
         resolved_dir = sort_dir_key or "desc"
         if resolved_by == "default":
@@ -2261,17 +2330,18 @@ def _build_item_statement(
         elif resolved_by == "trend":
             if resolved_dir == "asc":
                 statement = statement.order_by(
-                    trend_rank.desc(),
-                    TopicRadarItem.heat_delta.asc().nullslast(),
+                    effective_trend_rank.desc(),
+                    effective_delta.asc(),
                     TopicRadarItem.primary_volume.asc(),
-                    TopicRadarItem.id.asc(),
+                    TopicRadarItem.heat_score.asc(),
+                    TopicRadarItem.id.desc(),
                 )
             else:
                 statement = statement.order_by(
-                    trend_rank.asc(),
-                    TopicRadarItem.heat_delta.desc().nullslast(),
-                    origin_rank.asc(),
+                    effective_trend_rank.asc(),
+                    effective_delta.desc(),
                     TopicRadarItem.primary_volume.desc(),
+                    TopicRadarItem.heat_score.desc(),
                     TopicRadarItem.id.asc(),
                 )
         else:  # updated_at
@@ -2339,18 +2409,19 @@ def _build_item_statement(
         )
     elif filters.sort == "trend_desc":
         statement = statement.order_by(
-            trend_rank.asc(),
-            TopicRadarItem.heat_delta.desc().nullslast(),
-            origin_rank.asc(),
+            effective_trend_rank.asc(),
+            effective_delta.desc(),
             TopicRadarItem.primary_volume.desc(),
+            TopicRadarItem.heat_score.desc(),
             TopicRadarItem.id.asc(),
         )
     elif filters.sort == "trend_asc":
         statement = statement.order_by(
-            trend_rank.desc(),
-            TopicRadarItem.heat_delta.asc().nullslast(),
+            effective_trend_rank.desc(),
+            effective_delta.asc(),
             TopicRadarItem.primary_volume.asc(),
-            TopicRadarItem.id.asc(),
+            TopicRadarItem.heat_score.asc(),
+            TopicRadarItem.id.desc(),
         )
     elif filters.sort == "updated_desc":
         statement = statement.order_by(

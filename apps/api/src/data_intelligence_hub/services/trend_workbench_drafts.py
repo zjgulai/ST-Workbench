@@ -444,6 +444,35 @@ def _clean_optional_text(value: Any) -> str:
     return str(value).strip()
 
 
+_TRAILING_PUNCTUATION = "。.!！？?；;… \t\r\n"
+
+_DOUBLE_PUNCT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
+    ("。。", "。"),
+    (".。", "。"),
+    ("。.", "。"),
+    ("！！", "！"),
+    ("？？", "？"),
+    ("!!", "!"),
+    ("??", "?"),
+)
+
+
+def _strip_trailing_sentence_punctuation(text: str) -> str:
+    return text.rstrip(_TRAILING_PUNCTUATION)
+
+
+def _normalize_script_punctuation(text: str) -> str:
+    normalized = text
+    changed = True
+    while changed:
+        changed = False
+        for bad, good in _DOUBLE_PUNCT_REPLACEMENTS:
+            if bad in normalized:
+                normalized = normalized.replace(bad, good)
+                changed = True
+    return normalized
+
+
 def _strip_blocked_quantities(text: str) -> str:
     """剥离任何含百分号的句子，避免把未经验证的整体情绪占比带入草稿。"""
     if not text:
@@ -775,14 +804,22 @@ def build_identity_draft_payload(
     hashtag = normalized_hashtags[0] if normalized_hashtags else "未绑定 Hashtag"
     hashtags_text = " ".join(normalized_hashtags) if normalized_hashtags else hashtag
 
-    brief_hook = _strip_blocked_quantities(
-        _clean_optional_text(_brief_value(brief, "hook_three_seconds"))
+    brief_hook = _strip_trailing_sentence_punctuation(
+        _strip_blocked_quantities(
+            _clean_optional_text(_brief_value(brief, "hook_three_seconds"))
+        )
     ) or "真实日常痛点切入"
-    trend_summary = _strip_blocked_quantities(
-        _clean_optional_text(_brief_value(brief, "trend_signal_summary"))
+    trend_summary = _strip_trailing_sentence_punctuation(
+        _strip_blocked_quantities(
+            _clean_optional_text(_brief_value(brief, "trend_signal_summary"))
+        )
     ) or "Hashtag 词库与评论样本交叉验证"
-    voc_cue = _extract_voc_cue(voc_records) or "真实评论原声指向日常使用体感"
-    viral_cue = _extract_viral_cue(viral_cluster) or "三段式真实体验结构"
+    voc_cue = _strip_trailing_sentence_punctuation(
+        _extract_voc_cue(voc_records)
+    ) or "真实评论原声指向日常使用体感"
+    viral_cue = _strip_trailing_sentence_punctuation(
+        _extract_viral_cue(viral_cluster)
+    ) or "三段式真实体验结构"
 
     templates = _select_templates(country, resolved_locale)
     slots: dict[str, str] = {
@@ -806,13 +843,21 @@ def build_identity_draft_payload(
         "disclosure": localized,
     }
 
-    koc_hook = f"{brief_hook}。{templates.koc_hook.format(**slots)}"
-    koc_body = templates.koc_body.format(**slots)
-    koc_cta = templates.koc_cta.format(**slots)
+    koc_hook = _normalize_script_punctuation(
+        f"{brief_hook}。{templates.koc_hook.format(**slots)}"
+    )
+    koc_body = _normalize_script_punctuation(templates.koc_body.format(**slots))
+    koc_cta = _normalize_script_punctuation(templates.koc_cta.format(**slots))
 
-    official_hook = templates.official_hook.format(**slots)
-    official_body = templates.official_body.format(**slots)
-    official_cta = templates.official_cta.format(**slots)
+    official_hook = _normalize_script_punctuation(
+        templates.official_hook.format(**slots)
+    )
+    official_body = _normalize_script_punctuation(
+        templates.official_body.format(**slots)
+    )
+    official_cta = _normalize_script_punctuation(
+        templates.official_cta.format(**slots)
+    )
 
     koc_script: dict[str, Any] = {
         "identity_label": KOC_IDENTITY_LABEL,

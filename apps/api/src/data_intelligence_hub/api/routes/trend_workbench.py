@@ -109,7 +109,11 @@ async def list_trend_workbench_voc_records(
     context: AuthContextDep,
     frame: Annotated[str | None, Query()] = None,
     platform: Annotated[str | None, Query()] = None,
+    angle: Annotated[str | None, Query()] = None,
+    product_line: Annotated[str | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=200)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict[str, Any]:
@@ -118,7 +122,11 @@ async def list_trend_workbench_voc_records(
         context.workspace.id,
         frame=frame or None,
         platform=platform or None,
+        angle=angle or None,
+        product_line=product_line or None,
         q=q or None,
+        page=page,
+        page_size=page_size,
         limit=limit,
         offset=offset,
     )

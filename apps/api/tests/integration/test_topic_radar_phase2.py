@@ -364,7 +364,7 @@ async def test_live_hybrid_collection_provenance_filter_and_quota_429(
     assert seed["data_origin"] == "live_hybrid"
     assert seed["primary_volume"] == 54321
     assert seed["secondary_volume"] == 170
-    assert seed["volume_caliber_note"] == "全网标签总量 (Monid everyinfra + TikHub 样本)"
+    assert seed["volume_caliber_note"] == "Instagram 官方话题总帖数口径（含近期样本）"
     assert len(seed["sample_posts"]) == 2
     assert seed["sample_posts"][0]["author"] == "lea"
     assert "#BiberonChauffe" in seed["sample_posts"][0]["co_hashtags"]

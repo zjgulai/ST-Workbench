@@ -103,6 +103,46 @@ _PROVIDER_SPECS: tuple[tuple[str, str, str], ...] = (
     (PROVIDER_EXA, "Exa", "--cat-3"),
 )
 
+_OPERATION_LABELS: dict[str, str] = {
+    "instagram_apify_hashtag_fallback": "Instagram 备用通道补采",
+    "tiktok_hashtag_detail": "TikTok 话题详情采集",
+    "hashtag_detail": "TikTok 话题详情采集",
+    "tiktok_hashtag_posts": "TikTok 话题样本采集",
+    "hashtag_posts": "TikTok 话题样本采集",
+    "tiktok_video_search": "TikTok 话题视频采集",
+    "tiktok_hashtag_fallback": "TikTok 备用通道补采",
+    "instagram_hashtag_search": "Instagram 话题声量采集",
+    "instagram_hashtag": "Instagram 话题声量采集",
+    "instagram_search": "Instagram 话题搜索采集",
+    "youtube_search": "YouTube 关键词视频采集",
+    "youtube_hashtag": "YouTube 关键词视频采集",
+    "youtube_search_fallback": "YouTube 备用通道补采",
+    "exa_search": "Exa 语义拓词检索",
+    "exa_expand": "Exa 语义拓词检索",
+    "monid_hashtag": "多平台话题总量核验",
+    "mrscraper": "多平台话题总量核验",
+    "probe_balance": "通道余额与状态核验",
+    "topic_search": "话题数据采集",
+}
+
+_PLATFORM_DISPLAY_LABELS: dict[str, str] = {
+    "instagram": "Instagram",
+    "tiktok": "TikTok",
+    "youtube": "YouTube",
+    "web": "网页",
+    "exa": "Exa",
+    "facebook": "Facebook",
+    "reddit": "Reddit",
+}
+
+_PROVIDER_DISPLAY_LABELS: dict[str, str] = {
+    PROVIDER_TIKHUB: "TikHub",
+    PROVIDER_MONID: "Monid",
+    PROVIDER_EXA: "Exa",
+}
+
+_HTTP_ERROR_CODE_RE = re.compile(r"^http_(\d{3})\b", re.IGNORECASE)
+
 _URL_USERINFO_RE = re.compile(r"://[^/@\s]+@")
 _URL_QUERY_OR_FRAGMENT_RE = re.compile(r"(https?://[^\s?#]+)[?#][^\s]*", re.IGNORECASE)
 _INLINE_QUERY_SECRET_RE = re.compile(r"\?[^\s#]*")
@@ -409,6 +449,69 @@ def _build_provider_distribution(
     return distribution
 
 
+def _format_operation_label(
+    operation: str | None,
+    platform: str | None,
+    provider: str | None,
+) -> str:
+    """将原始采集操作键映射为不含蛇形命名的中文业务标签。"""
+    op_key = (operation or "").strip().lower()
+    if op_key in _OPERATION_LABELS:
+        return _OPERATION_LABELS[op_key]
+    for candidate_key, label in _OPERATION_LABELS.items():
+        if candidate_key and candidate_key in op_key:
+            return label
+    plat_key = _normalize_platform(platform)
+    if plat_key and plat_key in _PLATFORM_DISPLAY_LABELS:
+        return f"{_PLATFORM_DISPLAY_LABELS[plat_key]} 话题数据采集"
+    for key, label in _PLATFORM_DISPLAY_LABELS.items():
+        if key in op_key:
+            return f"{label} 话题数据采集"
+    prov_key = (provider or "").strip().lower()
+    if prov_key in _PROVIDER_DISPLAY_LABELS:
+        return f"{_PROVIDER_DISPLAY_LABELS[prov_key]} 话题数据采集"
+    return "跨平台话题数据采集"
+
+
+def _format_status_detail(
+    *,
+    succeeded: bool,
+    http_status: int | None,
+    error_code: str | None,
+) -> str:
+    """将 HTTP 状态码与错误码去重并格式化为清晰的中文状态说明。"""
+    err_clean = (sanitize_error_code(error_code) or "").strip().lower()
+    code: int | None = int(http_status) if http_status is not None else None
+    if code is None and err_clean:
+        match = _HTTP_ERROR_CODE_RE.match(err_clean)
+        if match:
+            code = int(match.group(1))
+
+    if code == 304 or err_clean in _CACHED_OR_SKIPPED_ERROR_CODES:
+        return f"命中缓存已跳过 ({code})" if code is not None else "命中缓存已跳过"
+    if succeeded:
+        return f"采集成功 ({code})" if code is not None else "采集成功 (200)"
+    if code == 402 or err_clean == "http_402":
+        return "上游通道余额不足 (402)"
+    if code == 429 or err_clean == "http_429":
+        return "通道请求频次受限 (429)"
+    if code in (401, 403):
+        return f"通道凭据受限 ({code})"
+    if code == 404:
+        return "目标话题未收录 (404)"
+    if code is not None and 500 <= code <= 599:
+        return f"上游通道响应异常 ({code})"
+    if "timeout" in err_clean:
+        return f"上游通道响应异常 ({code})" if code is not None else "上游通道响应超时"
+    if code is not None:
+        return f"上游通道响应异常 ({code})"
+    if "network_error" in err_clean:
+        return "上游网络连接异常"
+    if "invalid_json" in err_clean:
+        return "上游返回格式异常"
+    return "采集请求未完成"
+
+
 def _build_recent_events(
     window_rows: list[TrendProviderUsageLedger],
     *,
@@ -422,18 +525,30 @@ def _build_recent_events(
     )
     events: list[dict[str, Any]] = []
     for row in ordered[:events_limit]:
+        platform = _normalize_platform(row.platform)
+        operation = sanitize_error_code(row.operation) or row.operation
+        error_code = sanitize_error_code(row.error_code)
+        succeeded = bool(row.succeeded)
         events.append(
             {
                 "id": str(row.id),
                 "created_at": _to_utc(row.created_at, now_utc).isoformat(),
                 "provider": row.provider,
-                "platform": _normalize_platform(row.platform),
-                "operation": sanitize_error_code(row.operation) or row.operation,
-                "succeeded": bool(row.succeeded),
+                "platform": platform,
+                "operation": operation,
+                "operation_label": _format_operation_label(
+                    operation, platform, row.provider
+                ),
+                "succeeded": succeeded,
                 "http_status": row.http_status,
+                "status_detail": _format_status_detail(
+                    succeeded=succeeded,
+                    http_status=row.http_status,
+                    error_code=error_code,
+                ),
                 "latency_ms": row.latency_ms,
                 "cost_usd": round(_safe_cost(row.cost_usd), 6),
-                "error_code": sanitize_error_code(row.error_code),
+                "error_code": error_code,
             }
         )
     return events

@@ -23,6 +23,10 @@ from data_intelligence_hub.models.trend_workbench import (
 from data_intelligence_hub.services.live_quota_ledger import (
     resolve_active_topic_provider,
 )
+from data_intelligence_hub.services.topic_radar_analytics import (
+    is_active_topic_item,
+    summarize_workspace_topic_items,
+)
 from data_intelligence_hub.services.topic_radar_metrics import format_hashtag_display
 from data_intelligence_hub.services.trend_workbench_boundary import (
     build_evidence_boundary,
@@ -129,6 +133,17 @@ def _hashtag_display(keyword: str) -> str:
 
 def _is_live_topic_item(item: TopicRadarItem) -> bool:
     return str(item.data_origin or "").startswith("live_")
+
+
+def _effective_delta(item: TopicRadarItem) -> float | None:
+    if item.heat_delta is not None:
+        return float(item.heat_delta)
+    if (
+        item.previous_primary_volume is not None
+        and item.primary_volume is not None
+    ):
+        return float(int(item.primary_volume) - int(item.previous_primary_volume))
+    return None
 
 
 def _has_negative_delta(item: TopicRadarItem) -> bool:
@@ -2181,6 +2196,7 @@ async def get_overview(
         .all()
     )
 
+    counts = summarize_workspace_topic_items(items)
     topic_radar_total_count = len(items)
     topic_radar_live_count = sum(
         1 for item in items if str(item.data_origin or "").startswith("live_")
@@ -2220,32 +2236,56 @@ async def get_overview(
         for item in unbriefed_items
     ]
 
-    rising_candidates = [
-        item
-        for item in items
-        if item.status != "archived"
-        and str(item.heat_trend or "").strip() in _RISING_TRENDS
-        and not _has_negative_delta(item)
-    ]
-    rising_candidates.sort(
-        key=lambda item: (
-            0 if _is_live_topic_item(item) else 1,
-            0 if str(item.heat_trend or "").strip() == "快速上升" else 1,
-            0 if (item.heat_delta is not None and float(item.heat_delta) > 0) else 1,
-            -_safe_float(item.heat_score),
-            -int(item.primary_volume or 0),
-            item.keyword.casefold(),
+    rising_groups: dict[str, list[tuple[TopicRadarItem, float]]] = {}
+    for item in items:
+        if not is_active_topic_item(item) or _has_negative_delta(item):
+            continue
+        delta = _effective_delta(item)
+        if delta is None or delta <= 0:
+            continue
+        key = str(item.normalized_key or "").strip().lower() or item.keyword.casefold()
+        rising_groups.setdefault(key, []).append((item, delta))
+
+    rising_winners: list[tuple[TopicRadarItem, float, list[str]]] = []
+    for entries in rising_groups.values():
+        platforms = sorted({str(entry.platform) for entry, _ in entries})
+        entries.sort(
+            key=lambda pair: (
+                pair[1],
+                int(pair[0].primary_volume or 0),
+                1 if _is_live_topic_item(pair[0]) else 0,
+                1 if str(pair[0].heat_trend or "").strip() == "快速上升" else 0,
+                _safe_float(pair[0].heat_score),
+            ),
+            reverse=True,
+        )
+        winner, winner_delta = entries[0]
+        rising_winners.append((winner, winner_delta, platforms))
+
+    rising_winners.sort(
+        key=lambda triple: (
+            0 if _is_live_topic_item(triple[0]) else 1,
+            0 if str(triple[0].heat_trend or "").strip() == "快速上升" else 1,
+            -triple[1],
+            -int(triple[0].primary_volume or 0),
+            -_safe_float(triple[0].heat_score),
+            triple[0].keyword.casefold(),
         )
     )
     rising_hashtags: list[dict[str, Any]] = [
         {
             **_item_rich(item),
             "primary_volume": int(item.primary_volume or 0),
-            "heat_delta": item.heat_delta,
+            "heat_delta": (
+                item.heat_delta if item.heat_delta is not None else round(delta, 4)
+            ),
+            "effective_delta": round(delta, 4),
+            "platform_count": len(platforms),
+            "platforms": platforms,
             "data_origin": item.data_origin,
             "action_href": f"/briefs?item_id={item.id}",
         }
-        for item in rising_candidates[:_TOP_RISING_LIMIT]
+        for item, delta, platforms in rising_winners[:_TOP_RISING_LIMIT]
     ]
 
     # 待拍板选题简报（draft / pending_approval）
@@ -2374,6 +2414,17 @@ async def get_overview(
         "locked_draft_count": sum(1 for d in drafts if d.status == "locked"),
         "topic_radar_total_count": topic_radar_total_count,
         "topic_radar_live_count": topic_radar_live_count,
+        "total_items": counts["active_total"],
+        "active_total": counts["active_total"],
+        "retained_count": counts["retained_count"],
+        "pending_candidate_count": counts["pending_candidate_count"],
+        "monitored_count": counts["monitored_count"],
+        "archived_rejected_count": counts["archived_rejected_count"],
+        "live_with_volume_count": counts["live_with_volume_count"],
+        "live_sample_only_count": counts["live_sample_only_count"],
+        "pending_live_count": counts["pending_live_count"],
+        "gap_cell_count": counts["gap_cell_count"],
+        "topic_counts": counts,
         "active_topic_provider": active_topic_provider,
         "network_mode": network_mode,
     }

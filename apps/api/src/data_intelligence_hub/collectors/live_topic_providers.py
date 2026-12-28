@@ -1475,19 +1475,15 @@ class _BaseLiveTopicProvider:
             "sample_count": len(samples),
         }
         if exact_post_count is not None and samples:
-            caliber_note = "全网标签总量 (Monid everyinfra + TikHub 样本)"
+            caliber_note = "Instagram 官方话题总帖数口径（含近期样本）"
         elif exact_post_count is not None:
-            caliber_note = "全网标签总量 (Monid everyinfra)"
-        elif samples and "monid_apify" in engines_used:
-            caliber_note = (
-                f"样本窗口口径 (Monid apify 搜索样本 {len(samples)} 条，未获取全网总帖数)"
-            )
+            caliber_note = "Instagram 官方话题总帖数口径"
         elif samples:
             caliber_note = (
-                f"样本窗口口径 (TikHub 搜索样本 {len(samples)} 条，未获取全网总帖数)"
+                f"近期搜索样本窗口口径（{len(samples)} 条，未获取平台总帖数）"
             )
         else:
-            caliber_note = "样本窗口口径 (未获取全网总帖数)"
+            caliber_note = "近期样本窗口口径（未获取平台总帖数）"
 
         candidates: list[TopicCandidate] = [
             _seed_metrics_candidate(
@@ -1545,7 +1541,7 @@ class _BaseLiveTopicProvider:
                         "sample_count": len(subset),
                     }
                     rel_note = (
-                        f"共现标签样本窗口口径 (TikHub 样本 {len(subset)} 条，未获取全网总帖数)"
+                        f"共现话题样本窗口口径（{len(subset)} 条，未获取平台总帖数）"
                     )
                 else:
                     rel_metrics = {
@@ -1555,7 +1551,7 @@ class _BaseLiveTopicProvider:
                         "recent_7d_posts": 0,
                         "sample_count": 0,
                     }
-                    rel_note = "关联标签 (Monid everyinfra，未获取全网总帖数)"
+                    rel_note = "关联话题口径（未获取平台总帖数）"
                 candidates.append(
                     _seed_metrics_candidate(
                         query=query,
@@ -1692,9 +1688,9 @@ class _BaseLiveTopicProvider:
                 else (len(samples) if samples else 0)
             )
             caliber_note = (
-                "全网挑战总量 (TikHub hashtag_detail)"
+                "TikTok 官方话题总量口径"
                 if detail_engine == "tikhub"
-                else "全网挑战总量 (Monid mrscraper)"
+                else "多平台官方话题总量口径"
             )
             raw_metrics = {
                 "view_count": int(detail_views),
@@ -1712,7 +1708,7 @@ class _BaseLiveTopicProvider:
                 "sample_count": len(samples),
             }
             caliber_note = (
-                f"样本窗口口径 (TikHub 搜索样本 {len(samples)} 条，未获取挑战总量)"
+                f"近期搜索样本窗口口径（{len(samples)} 条，未获取官方话题总量）"
             )
         return [
             _seed_metrics_candidate(

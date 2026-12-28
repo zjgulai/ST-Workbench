@@ -186,7 +186,7 @@ def test_product_line_country_matrix_counts_legacy_and_gap_statuses() -> None:
             status="monitored",
             auto_update_enabled=True,
         ),
-        # PL 仅有候选词：retained+pending>0 且 retained<3 → thin（非 gap）
+        # PL 仅有候选词：retained == 0 → gap（即使 pending > 0）
         _make_item(
             country_code="PL", locale="pl-PL", product_line="婴幼儿(P0)", status="candidate"
         ),
@@ -259,17 +259,18 @@ def test_product_line_country_matrix_counts_legacy_and_gap_statuses() -> None:
     assert (pl_baby["retained_count"], pl_baby["pending_count"], pl_baby["status"]) == (
         0,
         1,
-        "thin",
+        "gap",
     )
     es_row = next(row for row in matrix["rows"] if row["country_code"] == "ES")
     assert all(cell["status"] == "gap" for cell in es_row["cells"])
     global_home = _cell(summary, "Global", "家纺与出行(P1)")
     assert (global_home["retained_count"], global_home["monitored_count"]) == (2, 1)
     assert matrix["gap_cells"] > 0
+    assert matrix["gap_cells"] == summary["topic_counts"]["gap_cell_count"]
 
     relaxed = build_analytics_summary(items, network_mode="offline", min_n=2)
     assert _cell(relaxed, "UK", "服纺(P1)")["status"] == "covered"
-    assert _cell(relaxed, "PL", "婴幼儿(P0)")["status"] == "thin"
+    assert _cell(relaxed, "PL", "婴幼儿(P0)")["status"] == "gap"
 
 
 def test_mc_triage_progress_counts_and_totals() -> None:
@@ -304,7 +305,7 @@ def test_mc_triage_progress_counts_and_totals() -> None:
     assert [line["priority"] for line in triage["lines"]] == ["P0", "P0", "P0", "P1", "P1"]
     by_line = {line["product_line"]: line for line in triage["lines"]}
     pump = by_line["吸奶器(P0)"]
-    assert pump["total_count"] == 6
+    assert pump["total_count"] == 4
     assert pump["retained_count"] == 3
     assert pump["monitored_count"] == 2
     assert pump["pending_count"] == 1
@@ -336,7 +337,7 @@ def test_mc_triage_progress_counts_and_totals() -> None:
         home["monitored_count"],
         home["pending_count"],
     ) == (1, 1, 0, 0)
-    assert triage["total_count"] == 10
+    assert triage["total_count"] == 8
     assert triage["retained_count"] == 6
     assert triage["monitored_count"] == 4
     assert triage["pending_count"] == 2
@@ -959,8 +960,15 @@ async def test_get_analytics_summary_isolation_and_product_line_filter(
     await session.commit()
 
     summary = await svc.get_analytics_summary(session, ws, min_n=3)
-    assert summary["total"] == 4
+    assert summary["total"] == 3
+    assert summary["topic_counts"]["active_total"] == 3
+    assert summary["topic_counts"]["archived_rejected_count"] == 1
+    assert summary["topic_counts"]["workspace_raw_total"] == 4
     assert summary["product_line_country_matrix"]["countries"] == list(STANDARD_COUNTRY_CODES)
+    assert (
+        summary["product_line_country_matrix"]["gap_cells"]
+        == summary["topic_counts"]["gap_cell_count"]
+    )
     assert _cell(summary, "DE", "吸奶器(P0)")["retained_count"] == 1
     assert _cell(summary, "DE", "吸奶器(P0)")["monitored_count"] == 1
     assert _cell(summary, "DE", "喂养(P0)")["pending_count"] == 1
@@ -968,6 +976,8 @@ async def test_get_analytics_summary_isolation_and_product_line_filter(
     validated = AnalyticsSummaryResponse.model_validate(summary)
     assert validated.product_line_country_matrix["countries"] == list(STANDARD_COUNTRY_CODES)
     assert validated.mc_triage_progress["lines"]
+    assert validated.topic_counts is not None
+    assert validated.topic_counts["active_total"] == 3
 
     filtered = await svc.get_analytics_summary(session, ws, min_n=3, product_line="喂养(P0)")
     assert filtered["total"] == 1

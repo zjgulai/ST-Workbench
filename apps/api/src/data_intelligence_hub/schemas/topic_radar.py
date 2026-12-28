@@ -564,6 +564,7 @@ class TopicRadarItemResponse(BaseModel):
     stale_hours: float | None = None
     manual_maintenance: bool = False
     data_origin: str = "offline_fixture"
+    live_verification_state: str | None = None
     volume_caliber_note: str | None = None
     sample_posts: list[dict[str, Any]] = Field(default_factory=list)
     created_at: datetime
@@ -575,6 +576,7 @@ class TopicRadarItemListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    topic_counts: dict[str, int] | None = None
 
 
 class ExaExpandRequest(BaseModel):
@@ -905,6 +907,7 @@ class AnalyticsSummaryResponse(BaseModel):
     min_n: int
     network_mode: str
     product_line: str | None = None
+    topic_counts: dict[str, int] | None = None
     product_line_aggregation: dict[str, Any] | None = None
     country_category_matrix: dict[str, Any]
     product_line_country_matrix: dict[str, Any] = Field(default_factory=dict)
