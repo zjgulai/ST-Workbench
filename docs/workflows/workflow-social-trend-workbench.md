@@ -1,9 +1,9 @@
 ---
 name: social-trend-workbench-workflow
-description: "欧洲母婴社媒工作台（apps/trend-workbench，:3002 / geo.luteos.com）v4.0 Powertools Craft 操作手册：涵盖 64px 顶栏 5 项一级胶囊与 SpringSegmentedTabs 二级子导航（覆盖全部 9 个业务路由）、Crisp Light/Slate Dark 双主题与双密度、5 个精密可视化原语与 /icon.svg、默认登录落地 /overview（上升趋势真实性校准）与 11 大预设业务视图、紧凑 #Hashtag 导出与 IG 紧凑词干、飞书《欧洲SEO关键词》seoImportMachine 三档自主权导入、MC 键盘极速分拣（J/K/1/2/3/Z）+ 5 秒 UndoToastBar 与 ResizableDrawer 可调宽抽屉、/sources 分时遥测仪表盘、内容洞察四页 v4.0 升级（含 briefDraftStorage 与 7 态 draftSignoffMachine）、三引擎实网采集与配额熔断账本、seed 实网保护、迁移 head 202612240076、运行时代理、独立生产部署与 v4.0 公网验收脚本。"
+description: "欧洲母婴社媒工作台（apps/trend-workbench，:3002 / geo.luteos.com）v4.2 Powertools Craft (Surgical Polish) 操作手册：涵盖 64px 顶栏 5 项一级胶囊与 SpringSegmentedTabs 二级子导航（覆盖全部 9 个业务路由）、双原型布局纪律（概览/档案/遥测看板页 3 HeroKpiCard vs 高频表格与作业页紧凑摘要条）、Crisp Light/Slate Dark 单调蓝阶双主题与双密度、5 个精密可视化原语与 /icon.svg、默认登录落地 /overview（上升趋势真实性校准）与 11 大预设业务视图、紧凑 #Hashtag 导出与 IG 紧凑词干、飞书《欧洲SEO关键词》seoImportMachine 三档自主权导入、MC 键盘极速分拣（J/K/1/2/3/Z）+ 5 秒 UndoToastBar 与外置底栏 ResizableDrawer、/watchlist 4 条快速批、/sources 分时遥测仪表盘、内容洞察四页 Wave R2/R3 精修（含 briefDraftStorage 与 7 态 draftSignoffMachine）、三引擎实网采集与配额熔断账本、seed 实网保护、迁移 head 202612240076、运行时代理、独立生产部署与 v4.2 公网验收脚本。"
 ---
 
-# 欧洲母婴社媒工作台（Social Trend Workbench）v4.0 操作手册
+# 欧洲母婴社媒工作台（Social Trend Workbench）v4.2 Powertools Craft (Surgical Polish) 操作手册
 
 面向欧洲母婴社媒选词、MC 人工分拣、重点监测与内容参考的业务工作台（`apps/trend-workbench`，本地默认 `:3002`，公网 `https://geo.luteos.com`），现已全面升级为 **v4.0 Powertools Craft** 架构。本文覆盖 64px 五项顶栏胶囊壳层、双主题/双密度设计体系、11 大预设业务视图、本地启动、PostgreSQL 迁移与种子初始化（含 seed 实网保护）、15/19 列紧凑 `#Hashtag` 标准底表规范、SEO 三档自主权导入 SOP、MC 键盘分拣与可调宽语境抽屉、`/sources` 分时遥测看板、内容洞察四页工作流、三引擎实网与配额熔断账本、运行时代理、Docker Compose 部署及 v4.0 公网验收。
 
@@ -236,7 +236,7 @@ v4.0 移除旧版 `240px` 常驻左侧栏，采用 `64px` 粘性顶栏 **5 项�
 
 ### 5.5 `/watchlist` 定时更新管理
 
-- 顶部 3 张 `HeroKpiCard`（`重点监测总数`、`已开启日更`、`今日鲜度与待更新`）+ 全圆角搜索/筛选胶囊 + 零竖线监测主表（`54px` 行高、`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观 `auto_update_enabled` 开关与非透明禁用态）+ 底部批次运行历史表。
+- 收敛为无大 KPI 卡的单行紧凑统计摘要条（`日更监测中 / 24h 内新鲜 / 超期待补采 / 今日剩余额度`，`0 .num-hero`，首行 `Y <= 270px`）+ 全圆角搜索/筛选胶囊 + 零竖线监测主表（`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观 `auto_update_enabled` 开关与非透明禁用态）+ 底部批次运行历史表；手动批处理默认 `4 条（快速批）`。
 - 自动更新资格：仅 `status=monitored`、`auto_update_enabled=True`、非 `archived` 且非 Facebook 的词条进入每日调度队列（`POST /api/topic-radar/scheduler/run`）；Facebook 词条静默标明 `手工维护（不支持自动抓取）`。
 
 ### 5.6 `/profiles` 品线词根档案
@@ -254,14 +254,14 @@ v4.0 移除旧版 `240px` 常驻左侧栏，采用 `64px` 粘性顶栏 **5 项�
 - **第 5 层（零竖线近期采集事件明细表）**：展示时间、引擎与平台、`6px` `.status-dot` 状态、延迟（`ms`）、操作与单次费用，动态文本经 `sanitizeText` 净化。
 - **第 6 层（默认折叠底层诊断）**：底部默认关闭的 `<details>` 内保留 `<AdvancedDiagnostics />`，确保首屏零工程黑话、零密钥字段。
 
-### 5.8 内容洞察四页 v4.0 工作流（`/voc`、`/virals`、`/briefs`、`/drafts`）
+### 5.8 内容洞察四页 v4.2 工作流（`/voc`、`/virals`、`/briefs`、`/drafts`）
 
-四页归入顶栏「内容洞察」分组的二级 `SpringSegmentedTabs` 子导航，均已升级至 v4.0 Powertools Craft（每页 3 张 `HeroKpiCard`、单层外框、零嵌套边框与全站反黑话）：
+四页归入顶栏「内容洞察」分组的二级 `SpringSegmentedTabs` 子导航，已在 v4.2（Wave R2/R3）统一收敛为 `36px` 单行紧凑摘要条（`0 .num-hero`）、扁平单层边框（`maxBorderDepth <= 1`）与全站反黑话：
 
-1. **`/voc` 用户痛点原声**：读取 `VOC_ARTIFACTS_DIR` 只读归档；顶部 3 张 `HeroKpiCard` + 切入角度/品线/渠道全圆角筛选胶囊；无边框口播开场白条支持 `<16ms` 瞬时 `[复制开场白]`，底部 `line-clamp-3` 原声（`overflow-anchor: auto`）支持一键带入 `/briefs?voc_id=...`；右上「样本来源说明」抽屉如实披露样本边界。
-2. **`/virals` 热门视频拍法参考**：读取 `INSIGHT_VIRAL_DIR` 与 `INSIGHT_REPORTS_DIR` 只读归档；顶部 3 张 `HeroKpiCard` 显式区分常青日常样本（224 条）与节日标记样本（64 条）；左侧 `42%` 零竖线拍法表支持 `J/K` 键盘切行，右侧 `58%` 单层拆解卡呈现 `00-03s` / `03-15s` / `15-30s` 基线对齐三段拍法、`[复制拍法提纲]`（`<16ms` 瞬时反馈）、参考视频样本、评论互动案例及 `[用此拍法建选题单]`。
-3. **`/briefs` 选题单**：顶部 3 张 `HeroKpiCard` + `36% / 64%` 单层编辑区；通过 `briefDraftStorage` 自动保存本地草稿至 `localStorage`，在跨页补充 `?item_id` / `?voc_id` / `?viral_cluster` 素材锚点时无损保留用户已键入正文并去重合并新锚点；人工确认通过后生成达人种草稿与品牌官方稿并跳转 `/drafts`，绝不自动发布。
-4. **`/drafts` 脚本草稿**：顶部 3 张 `HeroKpiCard` + `SpringSegmentedTabs` 视图切换（`双栏并排对照` / `达人种草稿单栏` / `品牌官方稿单栏`）；1:1 同步无嵌套双栏画布为每栏独立展示当地广告合规披露条（`Anzeige / Werbung`、`Collaboration commerciale`、`Publicidad`、`Pubblicità`、`Współpraca reklamowa`）与三段口播，支持单段与含合规标识全文 `<16ms` 复制；底部 `定稿核对` 由 7 态 `draftSignoffMachine` 严格守护——未勾满 4 项时显式提示剩余项并以非透明禁用态锁定定稿按钮，定稿锁定后全部输入切入只读态，仅保留复制与 `导出 Markdown`。
+1. **`/voc` 用户痛点原声**：读取 `VOC_ARTIFACTS_DIR` 只读归档；`36px` 摘要条精确对账 423 条与四角分布 + 切入角度/品线/渠道筛选（统一 `婴幼儿(P0)` 品线口径，全面清除旧 `婴幼儿护理(P1)`）；服务端固定 `20` 条/页分页（`limit=20&offset=...`，`scrollHeight <= 2800px`）+ 双列高密度原声卡片，无边框口播开场白条支持 `<16ms` 瞬时 `[复制开场白]`，`line-clamp-3` 原声支持一键带入 `/briefs?voc_id=...`；右上「样本来源说明」抽屉如实披露样本边界。
+2. **`/virals` 热门视频拍法参考**：读取 `INSIGHT_VIRAL_DIR` 与 `INSIGHT_REPORTS_DIR` 只读归档；`36px` 摘要条显式区分常青日常样本（224 条）与节日标记样本（64 条）；左侧 `42%` 零竖线扁平拍法表支持 `J/K` 键盘切行，右侧 `58%` 单层拆解卡由后端缓存 `default_mechanism_detail` 驱动实现首屏零等待三段基线时间轴直出（`00-03s` / `03-15s` / `15-30s`）、`[复制拍法提纲]`、参考视频样本、评论互动案例及 `[用此拍法建选题单]`。
+3. **`/briefs` 选题单**：`36px` 摘要条 + `36% / 64%` 单层编辑区；裸访问默认自动选中首条真实选题单（消除空白占位与空态误报），全页仅保留页头右上角唯一蓝色主按钮 `+ 新建选题单`；通过 `briefDraftStorage` 自动保存本地草稿至 `localStorage`，跨页补充 `?item_id` / `?voc_id` / `?viral_cluster` 素材锚点时无损保留已键入正文并去重合并新锚点；人工确认通过后生成达人种草稿与品牌官方稿并跳转 `/drafts`，绝不自动发布。
+4. **`/drafts` 脚本草稿**：`36px` 摘要条（合规标识去重）+ `SpringSegmentedTabs` 视图切换（`双栏并排对照` / `达人种草稿单栏` / `品牌官方稿单栏`）；移除内部固定高度滚动锁，采用 `2 列 x 6 行` 同步 CSS Grid（12 个直接子元素，`00-03s` 开场等关键行实现 `0px` 横向对齐）与单一可编辑 Hashtag 栏（支持删除芯片与回车追加），每栏独立展示当地广告合规披露条（`Anzeige / Werbung`、`Collaboration commerciale`、`Publicidad`、`Pubblicità`、`Współpraca reklamowa`）并支持 `<16ms` 复制；底部 `定稿核对` 由 7 态 `draftSignoffMachine` 严格守护，未勾满 4 项时以非透明禁用态锁定定稿按钮，定稿锁定后全部输入切入只读态，仅保留复制与 `导出 Markdown`。
 
 ### 5.9 各品线 MC 录屏 + 语音选词规则 SOP 协作机制
 
@@ -451,6 +451,12 @@ node scripts/verify-prod-geo.mjs
 ```
 
 覆盖项：TLS 证书链与主机名匹配、`GET /icon.svg` 200 且零 CSS/SVG 渐变、未登录 `/dashboard` 精确 `404`、未登录 `/topic-radar` 跳转 `/login?next=%2Ftopic-radar`、登录 Cookie `HttpOnly + Secure + SameSite=lax`、全部 9 个受保护业务路由（及 `?view=analytics` / `?view=candidates`）`200` + 唯一 `<h1>` + SSR 零工程黑话、`/api/health` schema（`202612240076`）、5 大品线 × 15 细分品类与 35 格矩阵、`POST /api/topic-radar/seo-keywords/parse` 返回 `quota_estimate` + 紧凑零空格 Hashtag + 零配额消耗、15 列与 19 列 `.xlsx` 导出 7 条标准 DataValidation 下拉规则（覆盖 D/E/F/G/H/K/L 列）+ 首列紧凑 `#Hashtag` 零空格校验（同时兼容 `sharedStrings.xml` 与 `inlineStr`）、`voc/summary` 与 423 条自然原声、`virals/summary` 与 F1 三段拆解、`overview` 展示文本零黑话、选题单与 Markdown 导出、脚本草稿、`GET /api/trend-workbench/sources/telemetry?window_days=7` 分时遥测结构（12 桶 sparkline / 168 格热力图 / 5×28 健康时间线 / 3 引擎分布）与递归零密钥泄漏校验、`sources/registry`（offline 4/90 离线采集器；restricted 校验 `phase2_live_engines` 三引擎就绪、`schema_head=202612240076` 与零密钥泄漏，并核验存在 `data_origin=live_*` 且含非空 `sample_posts` 的实网母婴词条）以及登出 `204` 清 Cookie。
+
+v4.2 新增 4 项公网硬门禁（累计 37/37 校验）：
+1. `Unauth GET /login -> 200 cleanroom (zero dev seed hint)`：校验未登录 `/login` 返回 HTTP `200` 且 HTML 零 `seed-topic-radar.sh`、`本地开发种子`、`NEXT_PUBLIC_SHOW_DEV_HINTS` 泄漏。
+2. `Four-endpoint workspace topic truth parity (active_total == retained + pending)`：并发核验 `/api/trend-workbench/overview`、`/api/topic-radar/analytics/summary`、`/api/topic-radar/items?limit=1`、`/api/topic-radar/items?status=candidate&limit=1` 的 `topic_counts` 与 `total` 完全一致。
+3. `sources/telemetry?window_days=7` 事件文案卫生：校验 `recent_events[*].operation_label` 非空且不含 snake_case，`status_detail` 不含 `http_402` 或 `HTTP 402 · http_402`。
+4. `voc/summary` 品线枚举一致性：校验 `product_line_breakdown` 不含 `婴幼儿护理(P1)` 且标签集合严格等于 `EXPECTED_PRODUCT_LINES`（含 `婴幼儿(P0)`）。
 
 ### 8.5 本地开发启动
 

@@ -1,6 +1,6 @@
 ---
 name: design-social-trend-workbench
-description: 欧洲母婴社媒工作台（Social Trend Workbench，apps/trend-workbench）v4.2 Powertools Craft (Surgical Polish) 终态设计系统契约。定义 64px 顶栏 5 项分段胶囊壳层与二级胶囊子导航（覆盖全部 9 个业务路由）、双原型布局纪律（概览分析页 3 HeroKpiCard vs 高频工作台与洞察四页 36px 单行摘要条 + 首行 Y <= 270px）、双主题色板（Powertools Crisp Light `:root` 与 Powertools Slate Dark `[data-theme="dark"]` 单调纯色蓝阶 `--heat-0..4`，WCAG AA >= 4.5:1）、动态密度（`comfortable` / `compact`）、非透明度显式禁用令牌、光学排版、零嵌套边框 / 零渐变 / 零 `<canvas>` / 零 Emoji / 零破折号 / 零黑话红线、3 态实网核验与 4 端点词库口径一致性、生产 `/login` 净室门禁、物理交互原语、5 个 Powertools 精密组件 + `/icon.svg` 纯实色矢量图标、Wave R2/R3 几何契约（外置 ResizableDrawer 底栏、候选与 `/voc` 分页 `<= 2800px`、`/virals` 零等待 `default_mechanism_detail` 与扁平边框、`/briefs` 默认选中与唯一 `+ 新建选题单` 主按钮、`/drafts` 2x6 同步网格 `0px` 对齐与单一可编辑 Hashtag 栏），以及五项硬性门禁与自动化验收清单。
+description: 欧洲母婴社媒工作台（Social Trend Workbench，apps/trend-workbench）v4.2 Powertools Craft (Surgical Polish) 终态设计系统契约。定义 64px 顶栏 5 项分段胶囊壳层与二级胶囊子导航（覆盖全部 9 个业务路由）、双原型布局纪律（概览/档案/遥测看板页 /overview、/profiles、/sources 保留 3 HeroKpiCard vs 高频表格与作业页 /topic-radar、candidates、/watchlist、/voc、/virals、/briefs、/drafts 收敛为无大 KPI 卡的紧凑摘要条 + 高频表首行 Y <= 270px）、双主题色板（Powertools Crisp Light `:root` 与 Powertools Slate Dark `[data-theme="dark"]` 单调纯色蓝阶 `--heat-0..4`，WCAG AA >= 4.5:1）、动态密度（`comfortable` / `compact`）、非透明度显式禁用令牌、光学排版、零嵌套边框 / 零渐变 / 零 `<canvas>` / 零 Emoji / 零破折号 / 零黑话红线、3 态实网核验与 4 端点词库口径一致性、生产 `/login` 净室门禁、物理交互原语、5 个 Powertools 精密组件 + `/icon.svg` 纯实色矢量图标、Wave R2/R3 几何契约（外置 ResizableDrawer 底栏、候选与 `/voc` 分页 `<= 2800px`、`/virals` 零等待 `default_mechanism_detail` 与扁平边框、`/briefs` 默认选中与唯一 `+ 新建选题单` 主按钮、`/drafts` 2x6 同步网格 `0px` 对齐与单一可编辑 Hashtag 栏），以及五项硬性门禁与自动化验收清单。
 status: accepted
 updated: 2026-12-28
 version: 4.2
@@ -199,11 +199,11 @@ v4.0 移除旧版 240px 常驻左侧边栏，释放全宽精密画布，将导�
 
 ## 8. 其余 7 个业务路由 v4.2 总览（全站 9 路由均已升至 Powertools Craft）
 
-以下 7 个路由在保留全部业务数据契约与反黑话红线的基础上，已在 Wave 2、Wave 3 与 Wave R2/R3 完成 v4.2 Powertools Craft (Surgical Polish) 升级，统一消费双主题、动态密度、64px 顶栏/二级胶囊子导航与单层边框视觉语言；其中内容洞察四页（`/voc`、`/virals`、`/briefs`、`/drafts`）收敛为 **36px 单行紧凑摘要条原型（0 `.num-hero`）**：
+以下 7 个路由在保留全部业务数据契约与反黑话红线的基础上，已在 Wave 2、Wave 3 与 Wave R2/R3 完成 v4.2 Powertools Craft (Surgical Polish) 升级，统一消费双主题、动态密度、64px 顶栏/二级胶囊子导航与单层边框视觉语言；其中高频表格与作业页（`/topic-radar`、`candidates`、`/watchlist`、`/voc`、`/virals`、`/briefs`、`/drafts`）统一收敛为**无大 KPI 卡的紧凑摘要条（`0 .num-hero`）**：
 
-- **`/topic-radar`（Hashtag 词库）**：精简 8 列（默认）/ 完整 15 列切换、4 桶数据来源筛选（`全部` / `实时数据` / `示例数据` / `手工导入`）、`SpringSegmentedTabs` 3 标签（`词库地图` / `待 MC 筛选` / `品线全景统计`）、11 项预设胶囊条、零竖线主表、`seoImportMachine` 三档自主权导入、MC 键盘队列（`J/K/1/2/3/Z`）+ 5 秒 `UndoToastBar`、候选分页、`ResizableDrawer` 可调宽抽屉（外置底栏操作区）与 `VolumeDeltaPulse`（详见 §12、§14）。
-- **`/profiles`（品线词根档案）**：顶部 3 张 `HeroKpiCard` + `34% / 66%` 分栏，覆盖 5 大品线、15 细分品类、五维母语词根与 Exa 母语社区拓词来源域名锚点（详见 §12.4）。
-- **`/watchlist`（定时更新管理）**：顶部 3 张 `HeroKpiCard` + 零竖线监测主表（`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观日更开关与非透明禁用态），Facebook 手工词安静标明 `手工维护（不支持自动抓取）`（详见 §12.4）。
+- **`/topic-radar`（Hashtag 词库）**：精简 8 列（默认）/ 完整 15 列切换、4 桶数据来源筛选（`全部` / `实时数据` / `示例数据` / `手工导入`）、`SpringSegmentedTabs` 3 标签（`词库地图` / `待 MC 筛选` / `品线全景统计`）、11 项预设胶囊条、零竖线主表（首行 `Y <= 270px`）、`seoImportMachine` 三档自主权导入、MC 键盘队列（`J/K/1/2/3/Z`）+ 5 秒 `UndoToastBar`、候选分页、`ResizableDrawer` 可调宽抽屉（外置底栏操作区）与 `VolumeDeltaPulse`（详见 §12、§14）。
+- **`/profiles`（品线词根档案）**：顶部保留 3 张 `HeroKpiCard` + `34% / 66%` 分栏，覆盖 5 大品线、15 细分品类、五维母语词根与 Exa 母语社区拓词来源域名锚点（详见 §12.4）。
+- **`/watchlist`（定时更新管理）**：收敛为无大 KPI 卡的单行紧凑统计摘要条（`0 .num-hero`，首行 `Y <= 270px`，默认 `4 条（快速批）`）+ 零竖线监测主表（`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观日更开关与非透明禁用态），Facebook 手工词安静标明 `手工维护（不支持自动抓取）`（详见 §12.4、§14.1）。
 - **`/voc`（用户痛点原声）**：`36px` 单行摘要条（0 `.num-hero`）+ 扁平筛选条 + 20 条/页服务端分页高密度双列原声卡片（`scrollHeight <= 2800px`，`maxBorderDepth <= 1`）+ 统一 `婴幼儿(P0)` 品线口径（详见 §13.3、§14）。
 - **`/virals`（热门视频拍法参考）**：`36px` 单行摘要条（0 `.num-hero`）+ `42% / 58%` 扁平零竖线拍法表（`maxBorderDepth <= 1`，`J/K` 键盘切行）+ 后端 `default_mechanism_detail` 驱动的首屏零等待三段基线时间轴拆解卡（详见 §13.3、§14）。
 - **`/briefs`（选题单）**：`36px` 单行摘要条（0 `.num-hero`）+ `36% / 64%` 单层编辑区 + 裸访问默认选中首条真实选题单 + 全页唯一主按钮 `+ 新建选题单` + `briefDraftStorage` 本地草稿与跨页锚点合并（详见 §13.3、§14）。
@@ -274,7 +274,7 @@ v4.0 移除旧版 240px 常驻左侧边栏，释放全宽精密画布，将导�
 ### 12.4 `/profiles` 与 `/watchlist`（词根与监测）v4.0
 
 - **`/profiles`（品线词根档案）**：顶部 3 张 `HeroKpiCard`（`品线档案总数` / `母语词根覆盖` / `关联精选标签`）；桌面端 `34% / 66%` 分栏，左列为无边框 `var(--bg-subtle)` 品线档案栈（`--cat-*` 圆点、迷你 `--heat-0..4` 覆盖条），右列为单层 `.powertools-card`（五维母语词根、Exa 母语社区拓词并附**来源域名锚点**供核验可信度、零竖线关联 Hashtag 表）。
-- **`/watchlist`（重点监测与日更）**：顶部 3 张 `HeroKpiCard`（`重点监测总数` / `已开启日更` / `今日鲜度与待更新`）；全圆角搜索与筛选胶囊；零竖线监测主表（`54px` 行高、`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观 `auto_update_enabled` 开关与错误回滚、显式非透明禁用态）；底部最近批次运行历史表。
+- **`/watchlist`（重点监测与日更）**：v4.2 中原顶部 3 张 `HeroKpiCard` 已收敛为轻边框单行 `watchlist-summary-strip`（`日更监测中 / 24h 内新鲜 / 超期待补采 / 今日剩余额度`，`0 .num-hero`，首行 `Y <= 270px`，默认 `4 条（快速批）`）；下方保留全圆角搜索与筛选胶囊、零竖线监测主表（`6px` 新鲜度圆点、`.num-stacked-cell` + `VolumeDeltaPulse`、防抖乐观 `auto_update_enabled` 开关与错误回滚、显式非透明禁用态）及底部最近批次运行历史表。
 
 ### 12.5 后端撤销与分档采集契约
 
@@ -338,13 +338,13 @@ v4.0 移除旧版 240px 常驻左侧边栏，释放全宽精密画布，将导�
 
 ### 14.1 双原型布局纪律（Dual-Archetype Layout Discipline）
 
-- **原型 A：概览 / 分析 / 治理页（Overview / Analytics / Dashboard Archetype）**
-  - 适用路由：`/overview`、`/profiles`、`/watchlist`、`/sources`。
+- **原型 A：概览 / 档案 / 遥测看板页（Overview / Profiles / Telemetry Archetype）**
+  - 适用路由：`/overview`、`/profiles`、`/sources`。
   - 顶部保留 **3 张 `HeroKpiCard`**（`.num-hero` 为 `32px` 光学大数字），承担跨周期总量感知、构成拆解与趋势速览职责。
-- **原型 B：高频工作台 / 内容洞察页（High-Frequency Workbench / Insights Archetype）**
-  - 适用路由：`/voc`、`/virals`、`/briefs`、`/drafts`（配合 `/topic-radar` 紧凑工具栏）。
-  - **移除顶部 3 张 `HeroKpiCard`（全页 `.num-hero` 数量严格为 `0`）**，统一收敛为单行 `36px` 紧凑摘要条（`min-h-[36px] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)]`，提供 `voc-summary-strip` / `virals-summary-strip` / `briefs-summary-strip` / `drafts-summary-strip` `data-testid`）。
-  - 首屏垂直压缩目标：**主内容首行 `Y <= 270px`**（桌面 `1440x900` 与 `1280x800` 下首屏直接进入可操作卡片、表格或编辑器）。
+- **原型 B：高频表格与作业页（High-Frequency Table / Workbench Archetype）**
+  - 适用路由：`/topic-radar`、`candidates`（`/topic-radar?view=candidates`）、`/watchlist`、`/voc`、`/virals`、`/briefs`、`/drafts`。
+  - **移除顶部 3 张 `HeroKpiCard`（全页 `.num-hero` 数量严格为 `0`）**，统一收敛为无大 KPI 卡的紧凑单行摘要条（`min-h-[36px] rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-card)]`，提供 `watchlist-summary-strip` / `voc-summary-strip` / `virals-summary-strip` / `briefs-summary-strip` / `drafts-summary-strip` 等 `data-testid`）。
+  - 首屏垂直压缩目标：**高频表首行与主内容首行 `Y <= 270px`**（桌面 `1440x900` 与 `1280x800` 下首屏直接进入可操作表格、卡片或编辑器）。
 
 ### 14.2 三态实网核验与四端点词库口径一致性
 

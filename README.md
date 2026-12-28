@@ -11,7 +11,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 
 | 工作台 | 目录 | 默认本地端口 | 使用对象与职责 |
 |---|---|---|---|
-| **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.2 Powertools Craft (Surgical Polish) 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；采用双原型布局纪律（概览/分析页 3 `HeroKpiCard` vs 高频工作台/内容洞察页 `36px` 单行摘要条），支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
+| **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.2 Powertools Craft (Surgical Polish) 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；采用双原型布局纪律（概览/档案/遥测看板页 3 `HeroKpiCard` vs 高频表格与作业页无大 KPI 卡的紧凑摘要条），支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
 | **工程采集控制台** | `apps/scraper-console` | `:3001` | 研发 / 运维 / 采集治理：平台目录、任务与运行记录、Provider 状态与通道运维 |
 | **统一后端 API** | `apps/api` | `:8000` | FastAPI、collector 抽象层、话题雷达服务、三引擎 Provider 与配额熔断账本 |
 | **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612240076` |
@@ -43,7 +43,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 ### v4.2 Powertools Craft 界面与交互架构
 
 - **64px 顶栏 5 项分段胶囊 + 二级胶囊子导航**（取代旧版 240px 常驻左侧栏）：一级入口严格锁定 5 项（`总览` / `词库` / `词根与监测` / `内容洞察` / `额度`），二级路由由 `SpringSegmentedTabs` 临界阻尼弹簧胶囊无缝切换，完整覆盖全部 9 个业务路由；全站使用 `/icon.svg` 纯实色矢量图标。
-- **双原型布局纪律**：概览/治理类路由（`/overview`、`/profiles`、`/watchlist`、`/sources`）保留顶部 3 张 `HeroKpiCard`；高频工作台与内容洞察四页（`/voc`、`/virals`、`/briefs`、`/drafts`）统一收敛为 `36px` 单行紧凑摘要条（0 `.num-hero`），首屏内容行 `Y <= 270px`。
+- **双原型布局纪律**：**概览 / 档案 / 遥测看板页**（`/overview`、`/profiles`、`/sources`）顶部保留 3 张 `HeroKpiCard`；**高频表格与作业页**（`/topic-radar`、`candidates`、`/watchlist`、`/voc`、`/virals`、`/briefs`、`/drafts`）统一收敛为无大 KPI 卡的紧凑摘要条（0 `.num-hero`），保障高频表首行位置 `Y <= 270px`。
 - **双主题单调蓝阶与双密度**：内置 Powertools Crisp Light 与 Slate Dark 双主题（`data-theme`，暗色 `--heat-0..4` 严格单调纯色蓝阶递进）及 Comfortable / Compact 双密度（`data-density`），通过首帧前注入脚本实现零 FOUC 持久化；全站严守零 CSS/SVG 渐变、零 `<canvas>`、显式非透明度禁用令牌（`opacity: 1`）、`6px` 纯 CSS 状态圆点与 `tabular-nums` 光学数字对齐。
 - **5 个精密数据可视化与卡片原语**：`HeroKpiCard`、`SparklinePrimitive`、`DiscreteMatrixHeatmap`、`HealthBlockTimeline`、`DonutDistributionCard`，统一支撑 `/overview`、`/sources` 与 `/topic-radar`。
 
@@ -68,7 +68,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
    - **FB**：仅存量导入与手工维护，永远不走自动爬虫出网，不耗自动采集额度。
    - 跨平台只允许汇总“条目数”，严禁把帖子量、浏览量、视频量直接相加。
 6. **重点监测日更职责（`/watchlist`）与品线词根档案（`/profiles`）**
-   - `/watchlist` 与 `/profiles` 均配备 3 张 `HeroKpiCard` 与零竖线表；仅 `重点监测 + 已开启自动更新 + 非 FB` 词条进入每日更新队列，`profiles` 支持 5 大品线联动与 Exa 母语社区拓词（附来源域名锚点核验）。
+   - `/profiles` 顶部保留 3 张 `HeroKpiCard`，支持 5 大品线联动与 Exa 母语社区拓词（附来源域名锚点核验）；`/watchlist` 收敛为无大 KPI 卡的单行紧凑统计摘要条 + 零竖线监测主表（首行 `Y <= 270px`，默认支持 `4 条（快速批）` 补采），仅 `重点监测 + 已开启自动更新 + 非 FB` 词条进入每日更新队列。
 7. **TikHub + Monid + Exa 三引擎实网采集、分时遥测（`/sources`）与配额熔断账本**
    - 通过 collector 抽象层与 `TopicDataProvider` 协议实现 TikHub、Monid、Exa 三引擎受控实网采集（`live_hybrid`），离线模式或密钥缺失时安全回退 `offline`。
    - 所有外呼统一记入 PostgreSQL 账本表 `trend_provider_usage_ledger`，并由只读遥测接口 `GET /api/trend-workbench/sources/telemetry` 驱动 `/sources` 分时仪表盘（3 张 `HeroKpiCard` 含 12 桶迷你趋势线、7×24 分时用量热力图、5 通道 × 28 槽健康时间线、TikHub/Monid/Exa 双联调用与费用分布环图、近期请求事件表及默认折叠的底层诊断区，零密钥泄漏）。
@@ -181,7 +181,7 @@ python3 scripts/check_migration_numbers.py --expect-head 202612240076
 
 - 迁移保持**单一线性 head**（禁止多头分叉）；当前仓库 head 为 `202612240076`。
 - `202612240076_seo_mapping_and_product_lines` 为 `topic_radar_items` 增加 4 个可空 SEO 治理列：`product_line`、`sub_scenario`、`english_ref`、`seo_seed_keyword`；升级回填仅匹配已知品类规范别名，未知/空/非法品类保持 `NULL`，不伪造默认品线。
-- 生产升级前必须完成数据库备份并核对 `/api/health` 的 `schema_head`；具体操作见 [欧洲母婴社媒工作台 V2 操作手册](docs/workflows/workflow-social-trend-workbench.md)。
+- 生产升级前必须完成数据库备份并核对 `/api/health` 的 `schema_head`；具体操作见 [欧洲母婴社媒工作台 v4.2 操作手册](docs/workflows/workflow-social-trend-workbench.md)。
 
 ### 生产部署与验收
 
