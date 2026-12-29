@@ -31,7 +31,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from typing import Any, Final
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]
 from sqlalchemy import select
@@ -61,6 +61,7 @@ from data_intelligence_hub.topic_radar_constants import (
     DATA_ORIGIN_MANUAL_IMPORT,
     DEFAULT_TOP_N,
     DISCOVERY_TRACKS,
+    FRENCH_WORKING_MOMS_EXPERT_SEEDS,
     PASSTHROUGH_BUSINESS_LINES,
     PRODUCT_LINE_PRIORITY_MAP,
     SOURCE_TYPE_IMPORT,
@@ -68,6 +69,8 @@ from data_intelligence_hub.topic_radar_constants import (
     SUPPORTED_PLATFORMS,
     USAGE_PRIORITIES,
     derive_compact_hashtag,
+    ensure_compact_hashtag,
+    infer_working_moms_related_product_lines,
     locale_to_country,
     normalize_country_code,
     normalize_locale,
@@ -324,6 +327,305 @@ _US_TK_PRODUCT_LINE_MAP: tuple[tuple[tuple[str, ...], tuple[str, str, str]], ...
     (("孕产",), ("服纺(P1)", "服纺(P1)", "家纺与孕产织物")),
     (("泛母婴/生活", "洗护卫生", "玩具早教"), ("跨品线", "", "")),
 )
+
+_US_TK_CORE_LINE_TOKENS: Final[tuple[str, ...]] = (
+    "吸奶器/哺乳",
+    "吸奶器",
+    "哺乳",
+    "奶瓶喂养/洗杯",
+    "奶瓶喂养",
+    "洗杯",
+    "奶瓶清洗机",
+    "睡眠/床品",
+    "床品",
+    "孕产",
+)
+
+_US_TK_NOISE_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "pumpkinheadphotoshoot",
+        "pamelapumpkin",
+        "babyinapumpkin",
+        "pumpkinheads",
+        "messageinabottle",
+        "bedbug",
+        "teenroom",
+        "teengiftideas",
+    }
+)
+
+_US_TK_DIAPER_KEEP_TAGS: Final[frozenset[str]] = frozenset(
+    {"diaperpail", "diaperchange", "babydiaper", "babydiapers"}
+)
+
+_US_TK_WORKING_MOMS_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "workingmom",
+        "workingmoms",
+        "workingmum",
+        "workingmums",
+        "workingmama",
+        "workingparent",
+        "workingparents",
+        "backtowork",
+        "returntowork",
+        "maternityleave",
+        "maternityleaveover",
+        "postpartumreturn",
+        "pumpingatwork",
+        "breastfeedingatwork",
+        "mompreneur",
+    }
+)
+
+_US_TK_BRAND_MAIN_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "momcozy",
+        "momcozylife",
+        "momcozyofficial",
+        "momcozybaby",
+        "momcozyus",
+        "momcozyuk",
+        "momcozyfr",
+        "momcozyde",
+        "momcozyes",
+        "momcozyit",
+        "momcozypl",
+    }
+)
+
+_US_TK_EXPLICIT_CORE_PRODUCT_TAGS: tuple[tuple[tuple[str, ...], tuple[str, str, str]], ...] = (
+    (
+        ("breastpump", "wearablepump", "handsfreepump", "breastmassager", "pumping"),
+        ("吸奶器(P0)", "吸奶器(P0)", "吸奶器"),
+    ),
+    (
+        (
+            "momcozybottlewasher",
+            "bottlewasher",
+            "bottlesterilizer",
+            "bottlesteriliser",
+            "bottlewarmer",
+            "highchair",
+            "milkstorage",
+            "breastmilkstorage",
+            "milkfreezer",
+        ),
+        ("喂养(P0)", "喂养(P0)", "奶瓶清洗机"),
+    ),
+    (
+        (
+            "babymonitor",
+            "whitenoise",
+            "soundmachine",
+            "nasalaspirator",
+            "babythermometer",
+            "earthermometer",
+        ),
+        ("婴幼儿(P0)", "婴幼儿(P0)", "婴儿监视器"),
+    ),
+    (
+        (
+            "nursingbra",
+            "pumpingbra",
+            "maternitybra",
+            "bellyband",
+            "maternitybelt",
+            "pregnancybelt",
+            "birthingball",
+            "sleepsack",
+            "swaddle",
+        ),
+        ("服纺(P1)", "服纺(P1)", "哺乳内衣"),
+    ),
+    (
+        (
+            "nursingpillow",
+            "pregnancypillow",
+            "maternitypillow",
+            "babycarrier",
+            "travelstroller",
+            "stroller",
+            "babybouncer",
+            "bouncer",
+            "diaperpail",
+            "diaperchange",
+            "babydiaper",
+            "babydiapers",
+        ),
+        ("家纺与出行(P1)", "家纺与出行(P1)", "婴儿背带"),
+    ),
+)
+
+_COMPACT_TAG_STRIP_RE = re.compile(r"[\s#_\-\u2010-\u2015.,!?;:'\"()\[\]{}/\\]+")
+
+
+def _compact_us_tk_tag(value: str) -> str:
+    return _COMPACT_TAG_STRIP_RE.sub("", _nfc(value).lower())
+
+
+def classify_us_tk_scope_gate(
+    tag_or_keyword: str,
+    raw_product_line: str = "",
+) -> dict[str, Any]:
+    """US TK 830 行范围门禁：剔除噪音、玩具早教、非尿布洗护及泛娱乐标签。"""
+    compact_tag = _compact_us_tk_tag(tag_or_keyword)
+    if compact_tag in _US_TK_NOISE_TAGS or "pumpkin" in compact_tag:
+        return {
+            "scope_status": "out_of_scope_minor_line",
+            "out_of_scope_minor_line": True,
+            "reason": "noise_tag",
+            "override_product_line": None,
+            "override_canonical_line": None,
+            "override_sub_category": None,
+            "override_scene_tag": None,
+        }
+
+    parts = [
+        part.strip()
+        for part in re.split(r"[,，、;]+", _nfc(raw_product_line))
+        if part.strip()
+    ]
+    has_core_line = any(
+        any(token in part for token in _US_TK_CORE_LINE_TOKENS) for part in parts
+    )
+    if has_core_line:
+        return {
+            "scope_status": "in_scope",
+            "out_of_scope_minor_line": False,
+            "reason": "core_line",
+            "override_product_line": None,
+            "override_canonical_line": None,
+            "override_sub_category": None,
+            "override_scene_tag": None,
+        }
+
+    has_toy_edu = any("玩具早教" in part for part in parts)
+    if has_toy_edu:
+        return {
+            "scope_status": "out_of_scope_minor_line",
+            "out_of_scope_minor_line": True,
+            "reason": "toy_edu_out_of_scope",
+            "override_product_line": None,
+            "override_canonical_line": None,
+            "override_sub_category": None,
+            "override_scene_tag": None,
+        }
+
+    has_hygiene = any("洗护卫生" in part for part in parts)
+    if has_hygiene:
+        if compact_tag in _US_TK_DIAPER_KEEP_TAGS:
+            return {
+                "scope_status": "in_scope",
+                "out_of_scope_minor_line": False,
+                "reason": "diaper_mapped_home_travel",
+                "override_product_line": "家纺与出行(P1)",
+                "override_canonical_line": "家纺与出行(P1)",
+                "override_sub_category": "尿布桶与换尿布",
+                "override_scene_tag": None,
+            }
+        return {
+            "scope_status": "out_of_scope_minor_line",
+            "out_of_scope_minor_line": True,
+            "reason": "hygiene_non_diaper_out_of_scope",
+            "override_product_line": None,
+            "override_canonical_line": None,
+            "override_sub_category": None,
+            "override_scene_tag": None,
+        }
+
+    # 泛母婴/生活（或未标注品线的 US TK 行）：仅保留职场妈妈、5 大核心品线产品词与主品牌词。
+    if compact_tag in _US_TK_WORKING_MOMS_TAGS or any(
+        token in compact_tag for token in ("workingmom", "workingmum", "maternityleave")
+    ):
+        return {
+            "scope_status": "in_scope",
+            "out_of_scope_minor_line": False,
+            "reason": "working_moms_explicit",
+            "override_product_line": "跨品线",
+            "override_canonical_line": "",
+            "override_sub_category": "",
+            "override_scene_tag": "Working Moms",
+        }
+
+    for tokens, (line, canonical, sub_cat) in _US_TK_EXPLICIT_CORE_PRODUCT_TAGS:
+        if any(token in compact_tag for token in tokens):
+            resolved_sub = (
+                "尿布桶与换尿布"
+                if compact_tag in _US_TK_DIAPER_KEEP_TAGS
+                else (
+                    "奶瓶清洗机"
+                    if "bottlewasher" in compact_tag
+                    else (
+                        "婴儿背带"
+                        if "babycarrier" in compact_tag
+                        else (
+                            "孕妇枕"
+                            if "pillow" in compact_tag
+                            else sub_cat
+                        )
+                    )
+                )
+            )
+            return {
+                "scope_status": "in_scope",
+                "out_of_scope_minor_line": False,
+                "reason": "explicit_core_product_tag",
+                "override_product_line": line,
+                "override_canonical_line": canonical,
+                "override_sub_category": resolved_sub,
+                "override_scene_tag": None,
+            }
+
+    if compact_tag in _US_TK_BRAND_MAIN_TAGS:
+        return {
+            "scope_status": "in_scope",
+            "out_of_scope_minor_line": False,
+            "reason": "brand_main_tag",
+            "override_product_line": None,
+            "override_canonical_line": None,
+            "override_sub_category": None,
+            "override_scene_tag": None,
+        }
+
+    return {
+        "scope_status": "out_of_scope_minor_line",
+        "out_of_scope_minor_line": True,
+        "reason": "generic_life_out_of_scope",
+        "override_product_line": None,
+        "override_canonical_line": None,
+        "override_sub_category": None,
+        "override_scene_tag": None,
+    }
+
+
+def build_french_working_moms_expert_seeds() -> list[dict[str, Any]]:
+    """返回 12 条法国职场妈妈专家补充种子候选（供实网共现扩词与复核）。"""
+    seeds: list[dict[str, Any]] = []
+    for term in FRENCH_WORKING_MOMS_EXPERT_SEEDS:
+        compact = derive_compact_hashtag(term)
+        seeds.append(
+            {
+                "country_code": "FR",
+                "locale": "fr-FR",
+                "product_line": "跨品线",
+                "scene_tag": "Working Moms",
+                "hashtag": compact,
+                "search_keyword": term,
+                "source_search_keyword": term,
+                "keyword": compact,
+                "target_platforms": ["instagram", "youtube", "tiktok"],
+                "usage_priority": "P1重点推荐",
+                "priority_hint": "P1",
+                "raw_metrics": {
+                    "is_working_moms_expert_supplement": True,
+                    "increment_source": "三平台共现新发现",
+                    "local_validation_status": "实网共现待业务复核",
+                    "related_product_lines": infer_working_moms_related_product_lines(term),
+                },
+            }
+        )
+    return seeds
 
 _FRENCH_DIACRITIC_RE = re.compile(r"[àâäæçéèêëîïôœùûüÿ]", re.IGNORECASE)
 _SPANISH_DIACRITIC_RE = re.compile(r"[ñáéíóúü¿¡]", re.IGNORECASE)
@@ -860,6 +1162,25 @@ def _infer_scene_tag(
     raw_product_line: str | None = None,
     keyword: str = "",
 ) -> str | None:
+    compact_kw = _compact_us_tk_tag(keyword)
+    if compact_kw and (
+        compact_kw in _US_TK_WORKING_MOMS_TAGS
+        or any(
+            token in compact_kw
+            for token in (
+                "workingmom",
+                "workingmum",
+                "backtowork",
+                "returntowork",
+                "maternityleave",
+                "pumpingatwork",
+                "breastfeedingatwork",
+                "allaitementautravail",
+                "mompreneur",
+            )
+        )
+    ):
+        return "Working Moms"
     if explicit_scene:
         normalized = normalize_scene_tag(explicit_scene)
         if normalized:
@@ -877,10 +1198,22 @@ def _infer_scene_tag(
             "working mom",
             "working moms",
             "working mum",
+            "working mums",
             "workingmom",
+            "workingmum",
             "职场妈妈",
             "mompreneur",
+            "back to work",
+            "backtowork",
+            "return to work",
+            "returntowork",
+            "maternity leave",
+            "maternityleave",
+            "maternityleaveover",
+            "pumping at work",
+            "pumpingatwork",
             "breastfeeding at work",
+            "breastfeedingatwork",
             "allaitement au travail",
         )
     ):
@@ -1188,7 +1521,7 @@ def _parse_sheet_rows(
             continue
 
         # 严格红线：绝不翻译或改写原生词条文本，仅做 NFC 归一化与紧凑 Hashtag 派生。
-        compact_hashtag = derive_compact_hashtag(raw_hashtag or raw_tag or native_keyword)
+        compact_hashtag = ensure_compact_hashtag(raw_hashtag or raw_tag or native_keyword)
         if not compact_hashtag or compact_hashtag == "#":
             skipped_rows += 1
             continue
@@ -1378,6 +1711,41 @@ def _parse_sheet_rows(
                     note_parts.append(str(ad_eco))
                 volume_caliber_note = "；".join(note_parts)[:500]
 
+            scope_info = classify_us_tk_scope_gate(
+                compact_hashtag or native_keyword,
+                raw_line_out,
+            )
+            if scope_info["out_of_scope_minor_line"]:
+                raw_metrics["out_of_scope_minor_line"] = True
+                raw_metrics["scope_status"] = "out_of_scope_minor_line"
+                raw_metrics["scope_reason"] = scope_info["reason"]
+                usage_priority = "不建议使用"
+                needs_market_variant = False
+            else:
+                if scope_info["override_product_line"]:
+                    preserved_line = scope_info["override_product_line"]
+                    canonical_line = scope_info["override_canonical_line"]
+                    sub_cat = scope_info["override_sub_category"]
+                if scope_info["override_scene_tag"] and not scene_tag:
+                    scene_tag = scope_info["override_scene_tag"]
+                raw_metrics.setdefault(
+                    "local_validation_status",
+                    "美国跨市场参考（需本土化变体）",
+                )
+                if discovery_track == "tk_category_2y_top_videos":
+                    raw_metrics.setdefault("increment_source", "TK两年爆款聚合")
+        elif row_market == "FR":
+            raw_metrics.setdefault("increment_source", "业务原表存量验证")
+            raw_metrics.setdefault("local_validation_status", "法国业务原表已核验")
+
+        if scene_tag == "Working Moms":
+            raw_metrics.setdefault(
+                "related_product_lines",
+                infer_working_moms_related_product_lines(
+                    f"{native_keyword} {source_search_kw} {get_cell(row, 'sub_scenario')}"
+                ),
+            )
+
         primary_country = (
             row_market
             if row_market in COUNTRY_CODES
@@ -1548,6 +1916,17 @@ def _resolve_candidate_locale_country(candidate: dict[str, Any]) -> tuple[str, s
 
 
 def _resolve_candidate_keys(candidate: dict[str, Any]) -> tuple[str, str, list[str]] | None:
+    raw_hashtag = _nfc(candidate.get("hashtag"))
+    if raw_hashtag and raw_hashtag.strip("#").strip():
+        compact_tag = ensure_compact_hashtag(raw_hashtag)
+        if compact_tag and compact_tag != "#":
+            try:
+                normalized_key = normalize_topic_key(compact_tag)
+            except ValueError:
+                return None
+            # 仅按紧凑标签自身键匹配，避免共享空格搜索词的 NFC 变音符孪生标签被误合并。
+            return compact_tag[:300], normalized_key, [normalized_key]
+
     raw_keyword = (
         candidate.get("keyword")
         or candidate.get("search_keyword")
@@ -1763,6 +2142,19 @@ async def _upsert_social_seed_item(
     incoming_raw_metrics = (
         dict(raw_metrics_candidate) if isinstance(raw_metrics_candidate, dict) else {}
     )
+    is_out_of_scope = (
+        incoming_raw_metrics.get("out_of_scope_minor_line") is True
+        or incoming_raw_metrics.get("scope_status") == "out_of_scope_minor_line"
+    )
+    if is_out_of_scope:
+        incoming_raw_metrics["out_of_scope_minor_line"] = True
+        incoming_raw_metrics["scope_status"] = "out_of_scope_minor_line"
+        usage_priority = "不建议使用"
+        needs_market_variant = False
+    if scene_tag == "Working Moms" and not incoming_raw_metrics.get("related_product_lines"):
+        incoming_raw_metrics["related_product_lines"] = infer_working_moms_related_product_lines(
+            f"{keyword} {source_search_keyword or ''} {sub_scenario or ''}"
+        )
 
     raw_platforms = candidate.get("target_platforms") or candidate.get("platforms")
     resolved_platforms = (
@@ -1774,12 +2166,35 @@ async def _upsert_social_seed_item(
     if not resolved_platforms:
         return 0, 0, 1, []
 
+    is_us_tk_benchmark = bool(incoming_raw_metrics.get("us_tk_benchmark"))
+
     live_origins = {DATA_ORIGIN_LIVE_HYBRID, DATA_ORIGIN_LIVE_TIKHUB, DATA_ORIGIN_LIVE_MONID}
     created = 0
     updated = 0
     touched_ids: list[uuid.UUID] = []
 
     for platform in resolved_platforms:
+        if is_us_tk_benchmark:
+            if platform == "tiktok":
+                platform_primary_volume = incoming_primary_volume
+                platform_secondary_volume = incoming_secondary_volume
+                platform_caliber_note = volume_caliber_note
+                platform_raw_metrics = {
+                    **incoming_raw_metrics,
+                    "volume_caliber_type": "us_tk_platform_total",
+                }
+            else:
+                platform_primary_volume = 0
+                platform_secondary_volume = 0
+                platform_caliber_note = "未获取本平台声量（见TT行）"
+                platform_raw_metrics = dict(incoming_raw_metrics)
+                platform_raw_metrics.pop("volume_caliber_type", None)
+        else:
+            platform_primary_volume = incoming_primary_volume
+            platform_secondary_volume = incoming_secondary_volume
+            platform_caliber_note = volume_caliber_note
+            platform_raw_metrics = incoming_raw_metrics
+
         matched_rows = list(
             (
                 await session.execute(
@@ -1824,15 +2239,15 @@ async def _upsert_social_seed_item(
                 normalized_key=normalized_key,
                 seed_keyword=keyword,
                 source_type=SOURCE_TYPE_IMPORT,
-                status="candidate",
+                status="archived" if is_out_of_scope else "candidate",
                 auto_update_enabled=False,
-                primary_volume=incoming_primary_volume,
+                primary_volume=platform_primary_volume,
                 primary_unit=stat_caliber,
-                secondary_volume=incoming_secondary_volume,
+                secondary_volume=platform_secondary_volume,
                 secondary_unit="aux",
                 heat_score=0.0,
                 heat_delta=None,
-                raw_metrics={"deferred": True, **incoming_raw_metrics},
+                raw_metrics={"deferred": True, **platform_raw_metrics},
                 last_task_run_id=None,
                 last_raw_record_id=None,
                 last_collected_at=None,
@@ -1849,12 +2264,12 @@ async def _upsert_social_seed_item(
                 applicable_categories=applicable_categories,
                 target_audiences=[],
                 relevance_level="中",
-                usage_priority=usage_priority,
+                usage_priority="不建议使用" if is_out_of_scope else usage_priority,
                 marketing_channels=[],
                 owner_name=None,
                 previous_primary_volume=None,
                 data_origin=DATA_ORIGIN_MANUAL_IMPORT,
-                volume_caliber_note=volume_caliber_note,
+                volume_caliber_note=platform_caliber_note,
                 sample_posts=[],
                 product_line=product_line,
                 sub_scenario=sub_scenario,
@@ -1865,7 +2280,7 @@ async def _upsert_social_seed_item(
                 source_search_keyword=source_search_keyword,
                 source_video_count=source_video_count,
                 reference_market=reference_market,
-                needs_market_variant=needs_market_variant,
+                needs_market_variant=False if is_out_of_scope else needs_market_variant,
             )
             session.add(item)
             await session.flush()
@@ -1891,7 +2306,12 @@ async def _upsert_social_seed_item(
                 existing.source_video_count = source_video_count
             if reference_market:
                 existing.reference_market = reference_market
-            if needs_market_variant:
+            if is_out_of_scope:
+                existing.status = "archived"
+                existing.usage_priority = "不建议使用"
+                existing.auto_update_enabled = False
+                existing.needs_market_variant = False
+            elif needs_market_variant:
                 existing.needs_market_variant = True
             if tag_type:
                 existing.tag_type = tag_type
@@ -1902,30 +2322,47 @@ async def _upsert_social_seed_item(
                 existing.status != "candidate" or bool((existing.owner_name or "").strip())
             )
             if (
-                usage_priority
+                not is_out_of_scope
+                and usage_priority
                 and not is_mc_curated
                 and existing.usage_priority in {"", "P3观察研究", "P2灵活选用"}
             ):
                 existing.usage_priority = usage_priority
-            existing_primary = int(existing.primary_volume or 0)
-            if incoming_primary_volume > 0 and (
-                existing_primary == 0 or incoming_primary_volume > existing_primary
-            ):
-                if existing_primary > 0:
-                    existing.previous_primary_volume = existing_primary
-                existing.primary_volume = incoming_primary_volume
-            existing_secondary = int(existing.secondary_volume or 0)
-            if incoming_secondary_volume > 0 and (
-                existing_secondary == 0 or incoming_secondary_volume > existing_secondary
-            ):
-                existing.secondary_volume = incoming_secondary_volume
-            if volume_caliber_note and (
-                not existing.volume_caliber_note or existing.data_origin not in live_origins
-            ):
-                existing.volume_caliber_note = volume_caliber_note
-            if incoming_raw_metrics:
+            if is_us_tk_benchmark and platform != "tiktok":
+                if existing.data_origin not in live_origins:
+                    existing.primary_volume = 0
+                    existing.secondary_volume = 0
+                    existing.volume_caliber_note = "未获取本平台声量（见TT行）"
+            else:
+                existing_primary = int(existing.primary_volume or 0)
+                if platform_primary_volume > 0 and (
+                    existing_primary == 0 or platform_primary_volume > existing_primary
+                ):
+                    if existing_primary > 0:
+                        existing.previous_primary_volume = existing_primary
+                    existing.primary_volume = platform_primary_volume
+                existing_secondary = int(existing.secondary_volume or 0)
+                if platform_secondary_volume > 0 and (
+                    existing_secondary == 0 or platform_secondary_volume > existing_secondary
+                ):
+                    existing.secondary_volume = platform_secondary_volume
+                if platform_caliber_note and (
+                    not existing.volume_caliber_note or existing.data_origin not in live_origins
+                ):
+                    existing.volume_caliber_note = platform_caliber_note
+            if platform_raw_metrics:
                 merged_metrics = dict(existing.raw_metrics or {})
-                merged_metrics.update(incoming_raw_metrics)
+                existing_related = merged_metrics.get("related_product_lines")
+                merged_metrics.update(platform_raw_metrics)
+                if is_us_tk_benchmark and platform != "tiktok":
+                    merged_metrics.pop("volume_caliber_type", None)
+                if (
+                    existing_related
+                    and "related_product_lines" not in (
+                        raw_metrics_candidate if isinstance(raw_metrics_candidate, dict) else {}
+                    )
+                ):
+                    merged_metrics["related_product_lines"] = existing_related
                 existing.raw_metrics = merged_metrics
             if meaning_zh and (not existing.meaning_zh or existing.meaning_zh == "未标注"):
                 existing.meaning_zh = meaning_zh
@@ -2058,6 +2495,8 @@ async def commit_social_seeds(
 __all__ = [
     "MAX_LIVE_SOCIAL_SEED_BATCH",
     "SocialSeedCommitOutcome",
+    "build_french_working_moms_expert_seeds",
+    "classify_us_tk_scope_gate",
     "commit_social_seeds",
     "estimate_social_seed_quota",
     "parse_social_seeds",

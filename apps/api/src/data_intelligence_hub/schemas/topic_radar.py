@@ -925,6 +925,7 @@ class AnalyticsSummaryResponse(BaseModel):
     by_discovery_track: dict[str, int] = Field(default_factory=dict)
     by_scene_tag: dict[str, int] = Field(default_factory=dict)
     by_sub_category_v5: dict[str, int] = Field(default_factory=dict)
+    deduped_cross_line_volume: dict[str, Any] | None = None
 
 
 class SeoKeywordCandidate(BaseModel):
@@ -1269,3 +1270,107 @@ class KeywordCooccurrenceExpandResponse(BaseModel):
     isolated_variant_candidates: list[dict[str, Any]] = Field(default_factory=list)
     per_platform_stats: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
+
+
+class EuVariantSeedInput(BaseModel):
+    country_code: str = Field(min_length=2, max_length=10)
+    native_phrase: str = Field(min_length=1, max_length=300)
+    product_line: str | None = Field(default=None, max_length=80)
+    sub_category: str | None = Field(default=None, max_length=100)
+    scene_tag: str | None = Field(default=None, max_length=120)
+
+    @field_validator("native_phrase")
+    @classmethod
+    def _clean_native_phrase(cls, value: str) -> str:
+        return _clean_native_term(value)
+
+    @field_validator("country_code")
+    @classmethod
+    def _clean_variant_country(cls, value: str) -> str:
+        return _validate_country_code(value)
+
+
+class EuVariantsExpandRequest(BaseModel):
+    variants: list[EuVariantSeedInput] | None = None
+    countries: list[str] | None = None
+    product_lines: list[str] | None = None
+    include_working_moms: bool = True
+    max_calls: int = Field(default=40, ge=0, le=100)
+    dry_run: bool = False
+
+    @field_validator("countries")
+    @classmethod
+    def _clean_variant_countries(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return [_validate_country_code(item) for item in value]
+
+
+class EuVariantsExpandResponse(BaseModel):
+    dry_run: bool = False
+    variants_planned: int = 0
+    variants_processed: int = 0
+    estimated_calls: int = 0
+    estimated_cost_usd: float = 0.0
+    actual_calls: int = 0
+    actual_cost_usd: float = 0.0
+    remaining_daily_calls: int = 0
+    remaining_daily_budget_usd: float = 0.0
+    transport_mode: str = "auto"
+    items_created: int = 0
+    items_updated: int = 0
+    items_excluded: int = 0
+    verified_items: list[dict[str, Any]] = Field(default_factory=list)
+    excluded_items: list[dict[str, Any]] = Field(default_factory=list)
+    failed_items: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class BotMutationInstruction(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    action: str = Field(min_length=1, max_length=64)
+    hashtag: str = Field(max_length=300)
+    country_code: str | None = Field(default=None, max_length=20)
+    locale: str | None = Field(default=None, max_length=20)
+    platform: str | list[str] | None = None
+    platforms: list[str] | None = None
+    product_line: str | None = Field(default=None, max_length=80)
+    sub_category: str | None = Field(default=None, max_length=100)
+    scene_tag: str | None = Field(default=None, max_length=120)
+    usage_priority: str | None = Field(default=None, max_length=60)
+    source_search_keyword: str | None = Field(default=None, max_length=300)
+    meaning_zh: str | None = Field(default=None, max_length=500)
+    increment_source: str | None = Field(default=None, max_length=80)
+    reason: str | None = Field(default=None, max_length=300)
+
+
+class BotMutationBatchRequest(BaseModel):
+    mutations: list[BotMutationInstruction] = Field(min_length=1, max_length=200)
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    requested_by: str = Field(default="feishu_bot", min_length=1, max_length=120)
+    source_channel: str = Field(default="feishu_bot", min_length=1, max_length=64)
+
+
+class BotMutationReceipt(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    index: int
+    ok: bool
+    action: str
+    hashtag: str
+    error_code: str | None = None
+    message: str | None = None
+    item_ids: list[str] = Field(default_factory=list)
+    applied_at: str | None = None
+
+
+class BotMutationBatchResponse(BaseModel):
+    idempotency_key: str | None = None
+    requested_by: str
+    source_channel: str
+    deduped: bool = False
+    total: int
+    succeeded: int
+    failed: int
+    receipts: list[BotMutationReceipt] = Field(default_factory=list)

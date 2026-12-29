@@ -980,19 +980,26 @@ async def test_fr_magnitude_and_tag_and_us_tk_20_col_benchmark_fidelity(
             .scalars()
             .all()
         )
-        by_norm = {r.normalized_key: r for r in rows}
-        bib = by_norm["biberon"]
+        by_norm_plat = {(r.normalized_key, r.platform): r for r in rows}
+        bib = by_norm_plat[("biberon", "tiktok")]
         assert bib.primary_volume == 342_620
         assert bib.raw_metrics["source_magnitude_raw"] == "342,620 帖（第三方）"
         assert bib.volume_caliber_note is not None
 
-        mom = by_norm["momcozylife"]
+        mom = by_norm_plat[("momcozylife", "tiktok")]
         assert mom.primary_volume == 236_750_643
         assert mom.secondary_volume == 232_676
         assert mom.source_video_count == 12
         assert mom.reference_market == "US"
         assert mom.needs_market_variant is True
         assert mom.raw_metrics["us_tk_benchmark"]["ad_ecology_label"] == "混合种草区"
+        assert mom.raw_metrics["volume_caliber_type"] == "us_tk_platform_total"
+        for other_plat in ("instagram", "youtube"):
+            mom_other = by_norm_plat[("momcozylife", other_plat)]
+            assert mom_other.primary_volume == 0
+            assert mom_other.secondary_volume == 0
+            assert mom_other.volume_caliber_note == "未获取本平台声量（见TT行）"
+            assert "volume_caliber_type" not in mom_other.raw_metrics
 
         # 模拟 MC 人工治理决策
         bib.status = "monitored"

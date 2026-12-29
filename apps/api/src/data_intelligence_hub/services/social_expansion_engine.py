@@ -37,6 +37,15 @@ from data_intelligence_hub.services.live_quota_ledger import (
     PROVIDER_TIKHUB,
     get_daily_usage,
 )
+from data_intelligence_hub.services.social_scene_inference import (
+    INCREMENT_SOURCE_COOCCURRENCE,
+    INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+    INCREMENT_SOURCE_SEED,
+    INCREMENT_SOURCE_TK_2Y,
+    extract_supplemental_keywords,
+    infer_scenes_from_posts,
+    is_domain_relevant_phrase,
+)
 from data_intelligence_hub.services.tikhub_transport import (
     TikHubTransportResult,
     call_tikhub_endpoint,
@@ -55,7 +64,11 @@ from data_intelligence_hub.topic_radar_constants import (
     PASSTHROUGH_BUSINESS_LINES,
     PLATFORM_METRIC_SPECS,
     PRODUCT_LINE_PRIORITY_MAP,
+    PRODUCT_LINES,
     SOURCE_TYPE_DIRECT_INPUT,
+    derive_compact_hashtag,
+    ensure_compact_hashtag,
+    infer_working_moms_related_product_lines,
     normalize_platform,
     normalize_product_line,
     normalize_scene_tag,
@@ -808,10 +821,14 @@ async def _upsert_expanded_item(
     usage_priority: str,
     transport_used: str,
     has_native_observation: bool,
+    has_authoritative_primary_volume: bool = True,
     now: datetime,
 ) -> tuple[uuid.UUID, str]:
-    """幂等写入 ``TopicRadarItem`` 并严格保护既有行的 MC 人工决策字段。"""
-    normalized_key = normalize_topic_key(keyword)
+    """幂等写入 ``TopicRadarItem`` 并严格保护既有行的 MC 人工决策与权威主声量。"""
+    compact_keyword = ensure_compact_hashtag(keyword)
+    if compact_keyword == "#":
+        compact_keyword = derive_compact_hashtag(source_search_keyword or keyword)
+    normalized_key = normalize_topic_key(compact_keyword)
     existing = (
         await session.execute(
             select(TopicRadarItem).where(
@@ -834,8 +851,12 @@ async def _upsert_expanded_item(
     )
 
     if existing is None:
+        create_primary = max(0, int(primary_volume)) if has_authoritative_primary_volume else 0
+        create_metrics = dict(raw_metrics)
+        if not has_authoritative_primary_volume:
+            create_metrics.setdefault("volume_caliber_type", "sample_window_cooccurrence")
         heat = (
-            compute_heat_score(platform, primary_volume, secondary_volume)
+            compute_heat_score(platform, create_primary, secondary_volume)
             if platform in PLATFORM_METRIC_SPECS
             else 0.0
         )
@@ -846,19 +867,19 @@ async def _upsert_expanded_item(
             locale=locale,
             category_line="mother_baby",
             word_type="category",
-            keyword=keyword[:300],
+            keyword=compact_keyword[:300],
             normalized_key=normalized_key[:300],
-            seed_keyword=(source_search_keyword or keyword)[:300],
+            seed_keyword=(source_search_keyword or compact_keyword)[:300],
             source_type=SOURCE_TYPE_DIRECT_INPUT,
             status="candidate",
             auto_update_enabled=False,
-            primary_volume=max(0, int(primary_volume)),
+            primary_volume=create_primary,
             primary_unit=primary_unit,
             secondary_volume=max(0, int(secondary_volume)),
             secondary_unit=secondary_unit,
             heat_score=heat,
             heat_delta=None,
-            raw_metrics=dict(raw_metrics),
+            raw_metrics=create_metrics,
             last_task_run_id=None,
             last_raw_record_id=None,
             last_collected_at=now,
@@ -899,7 +920,9 @@ async def _upsert_expanded_item(
 
     # 铁律：绝不覆盖既有行的 status / usage_priority / auto_update_enabled / owner_name。
     existing_primary = int(existing.primary_volume or 0)
-    if primary_volume > existing_primary or existing_primary == 0:
+    if has_authoritative_primary_volume and (
+        primary_volume > existing_primary or existing_primary == 0
+    ):
         if existing_primary > 0 and primary_volume != existing_primary:
             existing.previous_primary_volume = existing_primary
         existing.primary_volume = max(0, int(primary_volume))
@@ -918,13 +941,71 @@ async def _upsert_expanded_item(
     )
     existing.sample_posts = _merge_sample_posts(existing.sample_posts, sample_posts, limit=5)
 
-    merged_metrics = dict(existing.raw_metrics or {})
+    prev_metrics = dict(existing.raw_metrics or {})
+    merged_metrics = dict(prev_metrics)
     merged_metrics.update(raw_metrics)
+
+    # 保留既有 FR 业务原表存量验证及更高优先级增量来源，不降级覆盖
+    prev_inc = _nfc(prev_metrics.get("increment_source"))
+    new_inc = _nfc(raw_metrics.get("increment_source"))
+    if prev_inc == INCREMENT_SOURCE_SEED or (
+        existing.discovery_track in {"business_seed", "offline_seed"}
+        and (existing.country_code or "").upper() == "FR"
+        and not new_inc
+    ):
+        merged_metrics["increment_source"] = INCREMENT_SOURCE_SEED
+    elif new_inc == INCREMENT_SOURCE_SCENE_SUPPLEMENT and prev_inc in {
+        INCREMENT_SOURCE_SEED,
+        INCREMENT_SOURCE_COOCCURRENCE,
+        INCREMENT_SOURCE_TK_2Y,
+    }:
+        merged_metrics["increment_source"] = prev_inc
+
+    # 保留已核验/已转正本地校验状态，不回退为待复核
+    prev_val_status = _nfc(prev_metrics.get("local_validation_status"))
+    if prev_val_status in {"法国业务原表已核验", "当地业务方已校验转正"}:
+        merged_metrics["local_validation_status"] = prev_val_status
+
+    # 合并列表/字典型推理字段，避免整键覆写丢失历史证据
+    if prev_metrics.get("supplemental_keywords") or raw_metrics.get("supplemental_keywords"):
+        merged_metrics["supplemental_keywords"] = _merge_unique_strings(
+            list(prev_metrics.get("supplemental_keywords") or []),
+            list(raw_metrics.get("supplemental_keywords") or []),
+        )
+    if prev_metrics.get("inferred_scenes") or raw_metrics.get("inferred_scenes"):
+        merged_metrics["inferred_scenes"] = _merge_unique_strings(
+            list(prev_metrics.get("inferred_scenes") or []),
+            list(raw_metrics.get("inferred_scenes") or []),
+        )
+    if prev_metrics.get("scene_evidence_counts") or raw_metrics.get("scene_evidence_counts"):
+        prev_counts = prev_metrics.get("scene_evidence_counts") or {}
+        new_counts = raw_metrics.get("scene_evidence_counts") or {}
+        merged_counts = dict(prev_counts) if isinstance(prev_counts, dict) else {}
+        if isinstance(new_counts, dict):
+            for sc, cnt in new_counts.items():
+                merged_counts[sc] = max(_safe_int(merged_counts.get(sc)), _safe_int(cnt))
+        merged_metrics["scene_evidence_counts"] = merged_counts
+    if prev_metrics.get("related_product_lines") or raw_metrics.get("related_product_lines"):
+        combined_lines = set(prev_metrics.get("related_product_lines") or []) | set(
+            raw_metrics.get("related_product_lines") or []
+        )
+        merged_metrics["related_product_lines"] = [
+            ln for ln in PRODUCT_LINES if ln in combined_lines
+        ]
+
+    # Precision Fix B：非权威主声量写入不得篡改或伪装既有权威主声量
+    if not has_authoritative_primary_volume:
+        if existing_primary > 0:
+            merged_metrics["volume_caliber_type"] = "authoritative_seed_retained"
+        else:
+            merged_metrics["volume_caliber_type"] = (
+                raw_metrics.get("volume_caliber_type") or "sample_window_cooccurrence"
+            )
     existing.raw_metrics = merged_metrics
 
     if source_search_keyword:
         existing.source_search_keyword = source_search_keyword[:300]
-    if volume_caliber_note:
+    if volume_caliber_note and (has_authoritative_primary_volume or existing_primary == 0):
         existing.volume_caliber_note = volume_caliber_note[:500]
     if product_line and not existing.product_line:
         existing.product_line = product_line
@@ -954,6 +1035,127 @@ async def _upsert_expanded_item(
         existing.data_origin = live_origin
     existing.last_collected_at = now
     existing.last_collection_status = "success"
+    existing.collection_revision = int(existing.collection_revision or 0) + 1
+    await session.flush()
+    return existing.id, "updated"
+
+
+async def mark_item_excluded_no_content(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    *,
+    keyword: str,
+    platform: str,
+    country_code: str,
+    product_line: str | None = None,
+    sub_category: str | None = None,
+    scene_tag: str | None = None,
+    source_search_keyword: str | None = None,
+    source_track: str = "eu_variants",
+    reason: str = "检索返回0条有效母婴内容",
+    now: datetime | None = None,
+) -> tuple[uuid.UUID, str]:
+    """将无有效母婴/目标市场内容的词条自动归档排除，关闭后续自动更新。"""
+    current_now = now or datetime.now(UTC)
+    market, locale = _resolve_market_and_locale(country_code, fallback="FR")
+    canonical_platform = normalize_platform(platform)
+    compact_keyword = ensure_compact_hashtag(keyword)
+    if compact_keyword == "#":
+        compact_keyword = derive_compact_hashtag(source_search_keyword or keyword)
+    normalized_key = normalize_topic_key(compact_keyword)
+    resolved_line, applicable_categories = _normalize_line_and_category(product_line, sub_category)
+    resolved_scene = (
+        (normalize_scene_tag(scene_tag) or _nfc(scene_tag)[:120]) if scene_tag else None
+    )
+
+    existing = (
+        await session.execute(
+            select(TopicRadarItem).where(
+                TopicRadarItem.workspace_id == workspace_id,
+                TopicRadarItem.platform == canonical_platform,
+                TopicRadarItem.locale == locale,
+                TopicRadarItem.normalized_key == normalized_key,
+            )
+        )
+    ).scalar_one_or_none()
+
+    exclusion_meta = {
+        "excluded_no_content": True,
+        "excluded_reason": reason,
+        "excluded_at": current_now.isoformat(),
+        "excluded_track": source_track,
+        "local_validation_status": "无有效内容已自动排除",
+    }
+
+    if existing is None:
+        stat_caliber = platform_default_stat_caliber(canonical_platform)
+        spec = PLATFORM_METRIC_SPECS.get(canonical_platform)
+        primary_unit = str(spec["primary"]["unit"]) if spec else stat_caliber
+        secondary_unit = str(spec["secondary"]["unit"]) if spec else "aux"
+        item = TopicRadarItem(
+            workspace_id=workspace_id,
+            profile_id=None,
+            platform=canonical_platform,
+            locale=locale,
+            category_line="mother_baby",
+            word_type="category",
+            keyword=compact_keyword[:300],
+            normalized_key=normalized_key[:300],
+            seed_keyword=(source_search_keyword or compact_keyword)[:300],
+            source_type=SOURCE_TYPE_DIRECT_INPUT,
+            status="archived",
+            auto_update_enabled=False,
+            primary_volume=0,
+            primary_unit=primary_unit,
+            secondary_volume=0,
+            secondary_unit=secondary_unit,
+            heat_score=0.0,
+            heat_delta=None,
+            raw_metrics=exclusion_meta,
+            last_collected_at=current_now,
+            next_scheduled_at=None,
+            last_collection_status="empty",
+            collection_revision=1,
+            query_max_results=20,
+            top_n=20,
+            product_line=resolved_line,
+            country_code=market,
+            stat_caliber=stat_caliber,
+            tag_type="品类词",
+            applicable_categories=applicable_categories,
+            target_audiences=[],
+            relevance_level="低",
+            usage_priority="不建议使用",
+            marketing_channels=[],
+            data_origin=DATA_ORIGIN_LIVE_MONID,
+            volume_caliber_note=reason[:500],
+            sample_posts=[],
+            scene_tag=resolved_scene,
+            discovery_track="cross_market_variant"
+            if source_track == "eu_variants"
+            else "tt_keyword_expansion",
+            source_search_keyword=(source_search_keyword or keyword)[:300],
+            source_video_count=0,
+            reference_market=None,
+            needs_market_variant=False,
+        )
+        session.add(item)
+        await session.flush()
+        return item.id, "created"
+
+    merged_metrics = dict(existing.raw_metrics or {})
+    merged_metrics.update(exclusion_meta)
+    existing.raw_metrics = merged_metrics
+    existing.status = "archived"
+    existing.auto_update_enabled = False
+    existing.next_scheduled_at = None
+    existing.usage_priority = "不建议使用"
+    existing.needs_market_variant = False
+    existing.last_collected_at = current_now
+    existing.last_collection_status = "empty"
+    existing.volume_caliber_note = reason[:500]
+    if source_search_keyword and not existing.source_search_keyword:
+        existing.source_search_keyword = source_search_keyword[:300]
     existing.collection_revision = int(existing.collection_revision or 0) + 1
     await session.flush()
     return existing.id, "updated"
@@ -1351,28 +1553,46 @@ async def expand_tk_2y_top_videos(
         top_samples = _merge_sample_posts([], bucket["sample_posts"], limit=3)
         primary_vol = int(bucket["cumulative_play_count"])
         secondary_vol = max(int(bucket["source_video_count"]), int(bucket["trends_publish_cnt"]))
+        compact_tag = ensure_compact_hashtag(bucket["hashtag"])
+        scene_info = infer_scenes_from_posts(top_samples)
         caliber_note = (
-            f"TT近{clamped_months}月爆款样本：{bucket['source_video_count']}条视频，"
-            f"累计播放{primary_vol:,}，中位播放{median_tag_play:,}"
+            f"TT样本累计播放量（近{clamped_months}月爆款 {bucket['source_video_count']} 条视频，"
+            f"累计播放 {primary_vol:,}，中位播放 {median_tag_play:,}，严禁跨平台混加）"
         )
-        raw_metrics = {
+        raw_metrics: dict[str, Any] = {
             "window_months": clamped_months,
             "region": normalized_region,
             "in_window_video_count": bucket["source_video_count"],
             "cumulative_play_count": primary_vol,
             "median_play_count": median_tag_play,
             "trends_90d_supplement": bool(bucket["trends_90d_supplement"]),
+            "increment_source": INCREMENT_SOURCE_TK_2Y,
+            "volume_caliber_type": "tt_sample_cumulative_plays",
+            "local_validation_status": (
+                "美国跨市场参考（需本土化变体）" if is_us_ref else "实网共现待业务复核"
+            ),
+            "inferred_scenes": scene_info["inferred_scenes"],
+            "scene_evidence_counts": scene_info["scene_evidence_counts"],
         }
+        if resolved_scene == "Working Moms" or "Working Moms" in scene_info["inferred_scenes"]:
+            wm_lines = set(scene_info["related_product_lines"]) | set(
+                infer_working_moms_related_product_lines(
+                    f"{bucket['source_search_keyword']} {compact_tag}"
+                )
+            )
+            raw_metrics["related_product_lines"] = [
+                ln for ln in PRODUCT_LINES if ln in wm_lines
+            ]
         item_id, action = await _upsert_expanded_item(
             session,
             workspace_id,
             platform="tiktok",
             locale=locale,
             country_code=target_mkt,
-            keyword=bucket["hashtag"],
+            keyword=compact_tag,
             product_line=resolved_line,
             applicable_categories=applicable_categories,
-            scene_tag=resolved_scene,
+            scene_tag=resolved_scene or scene_info["primary_scene"],
             discovery_track="tk_category_2y_top_videos",
             source_search_keyword=bucket["source_search_keyword"],
             source_video_count=int(bucket["source_video_count"]),
@@ -1386,6 +1606,7 @@ async def expand_tk_2y_top_videos(
             usage_priority=usage_priority,
             transport_used=last_transport,
             has_native_observation=not is_us_ref,
+            has_authoritative_primary_volume=True,
             now=current_now,
         )
         if action == "created":
@@ -1396,15 +1617,15 @@ async def expand_tk_2y_top_videos(
             {
                 "item_id": str(item_id),
                 "action": action,
-                "hashtag": bucket["hashtag"],
-                "keyword": bucket["hashtag"],
+                "hashtag": compact_tag,
+                "keyword": compact_tag,
                 "normalized_key": bucket["normalized_key"],
                 "platform": "tiktok",
                 "locale": locale,
                 "country_code": target_mkt,
                 "product_line": resolved_line,
                 "sub_category": applicable_categories[0] if applicable_categories else None,
-                "scene_tag": resolved_scene,
+                "scene_tag": resolved_scene or scene_info["primary_scene"],
                 "discovery_track": "tk_category_2y_top_videos",
                 "source_search_keyword": bucket["source_search_keyword"],
                 "source_video_count": int(bucket["source_video_count"]),
@@ -1413,6 +1634,8 @@ async def expand_tk_2y_top_videos(
                 "secondary_volume": secondary_vol,
                 "cumulative_play_count": primary_vol,
                 "median_play_count": median_tag_play,
+                "volume_caliber_type": "tt_sample_cumulative_plays",
+                "increment_source": INCREMENT_SOURCE_TK_2Y,
                 "reference_market": "US" if is_us_ref else None,
                 "needs_market_variant": is_us_ref,
                 "sample_posts": top_samples,
@@ -1493,7 +1716,10 @@ async def _load_seeds_from_db(
     default_platforms: list[str],
     max_batch_size: int,
 ) -> list[dict[str, Any]]:
-    stmt = select(TopicRadarItem).where(TopicRadarItem.workspace_id == workspace_id)
+    stmt = select(TopicRadarItem).where(
+        TopicRadarItem.workspace_id == workspace_id,
+        TopicRadarItem.status != "archived",
+    )
     if country_code:
         norm_country = _nfc(country_code).upper()
         if norm_country == "GB":
@@ -1519,6 +1745,13 @@ async def _load_seeds_from_db(
     seen_keys: set[tuple[str, str]] = set()
     seeds: list[dict[str, Any]] = []
     for row in rows:
+        if row.status == "archived":
+            continue
+        rm = row.raw_metrics or {}
+        if rm.get("out_of_scope_minor_line") is True:
+            continue
+        if rm.get("excluded_no_content") is True:
+            continue
         kw = _nfc(row.source_search_keyword or row.keyword)
         if not kw:
             continue
@@ -1682,6 +1915,75 @@ async def expand_keyword_cooccurrence(
         },
     }
 
+    def _build_wm_related_lines(
+        scene_label: str | None,
+        inferred_scenes: list[str],
+        inferred_lines: list[str],
+        fallback_text: str,
+    ) -> list[str]:
+        if scene_label != "Working Moms" and "Working Moms" not in inferred_scenes:
+            return []
+        combined = set(inferred_lines) | set(
+            infer_working_moms_related_product_lines(fallback_text)
+        )
+        return [ln for ln in PRODUCT_LINES if ln in combined]
+
+    async def _attach_seed_enrichment(
+        *,
+        platform_name: str,
+        locale_val: str,
+        search_phrase: str,
+        supp_phrases: list[str],
+        scene_info: dict[str, Any],
+    ) -> None:
+        if not supp_phrases and not scene_info["inferred_scenes"]:
+            return
+        seed_key = normalize_topic_key(search_phrase)
+        compact_seed_key = normalize_topic_key(derive_compact_hashtag(search_phrase))
+        candidate_keys = list({seed_key, compact_seed_key})
+        seed_rows = list(
+            (
+                await session.execute(
+                    select(TopicRadarItem).where(
+                        TopicRadarItem.workspace_id == workspace_id,
+                        TopicRadarItem.platform == platform_name,
+                        TopicRadarItem.locale == locale_val,
+                        TopicRadarItem.normalized_key.in_(candidate_keys),
+                        TopicRadarItem.status != "archived",
+                    )
+                )
+            ).scalars()
+        )
+        for s_row in seed_rows:
+            rm = dict(s_row.raw_metrics or {})
+            if rm.get("out_of_scope_minor_line") is True or rm.get("excluded_no_content") is True:
+                continue
+            if supp_phrases:
+                rm["supplemental_keywords"] = _merge_unique_strings(
+                    list(rm.get("supplemental_keywords") or []), supp_phrases
+                )
+            if scene_info["inferred_scenes"]:
+                rm["inferred_scenes"] = _merge_unique_strings(
+                    list(rm.get("inferred_scenes") or []), scene_info["inferred_scenes"]
+                )
+                prev_cnts = rm.get("scene_evidence_counts") or {}
+                merged_cnts = dict(prev_cnts) if isinstance(prev_cnts, dict) else {}
+                for sc, cnt in scene_info["scene_evidence_counts"].items():
+                    merged_cnts[sc] = max(_safe_int(merged_cnts.get(sc)), _safe_int(cnt))
+                rm["scene_evidence_counts"] = merged_cnts
+            wm_lines = _build_wm_related_lines(
+                s_row.scene_tag,
+                list(rm.get("inferred_scenes") or []),
+                scene_info["related_product_lines"],
+                f"{search_phrase} {s_row.keyword}",
+            )
+            if wm_lines:
+                merged_lines = set(rm.get("related_product_lines") or []) | set(wm_lines)
+                rm["related_product_lines"] = [ln for ln in PRODUCT_LINES if ln in merged_lines]
+            if not s_row.scene_tag and scene_info["primary_scene"]:
+                s_row.scene_tag = scene_info["primary_scene"]
+            s_row.raw_metrics = rm
+
     for seed in normalized_seeds:
         search_kw = seed["search_keyword"]
         target_market = seed["target_market"]
@@ -1721,21 +2023,24 @@ async def expand_keyword_cooccurrence(
                 warnings.append(f"IG 搜索失败（{search_kw}）：{ig_res.error_code or 'unknown'}")
             else:
                 ig_tags: dict[str, dict[str, Any]] = {}
+                ig_all_samples: list[dict[str, Any]] = []
                 for post in ig_res.items:
                     if not isinstance(post, dict):
                         continue
                     platform_stats["instagram"]["posts_fetched"] += 1
                     tags = extract_instagram_hashtags(post)
                     sample = _instagram_sample_post(post, tags)
+                    ig_all_samples.append(sample)
                     if sample["url"] is None:
                         platform_stats["instagram"]["code_missing_count"] += 1
                     engagement = int(sample["like_count"]) + int(sample["comment_count"])
                     for tag in tags:
-                        key = normalize_topic_key(tag)
+                        compact_tag = ensure_compact_hashtag(tag)
+                        key = normalize_topic_key(compact_tag)
                         bucket = ig_tags.setdefault(
                             key,
                             {
-                                "hashtag": tag,
+                                "hashtag": compact_tag,
                                 "count": 0,
                                 "engagements": [],
                                 "samples": [],
@@ -1744,6 +2049,14 @@ async def expand_keyword_cooccurrence(
                         bucket["count"] += 1
                         bucket["engagements"].append(engagement)
                         bucket["samples"].append(sample)
+                ig_seed_scene = infer_scenes_from_posts(ig_all_samples)
+                ig_supplements = extract_supplemental_keywords(
+                    ig_all_samples,
+                    existing_seed_phrases=[search_kw],
+                    market=target_market,
+                    max_phrases=8,
+                )
+                ig_supp_phrases = [str(s["phrase"]) for s in ig_supplements if s.get("phrase")]
                 platform_stats["instagram"]["unique_hashtags"] += len(ig_tags)
                 for key, bucket in sorted(
                     ig_tags.items(),
@@ -1756,6 +2069,26 @@ async def expand_keyword_cooccurrence(
                         else 0
                     )
                     top_samples = _merge_sample_posts([], bucket["samples"], limit=3)
+                    tag_scene = infer_scenes_from_posts(top_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene,
+                        tag_scene["inferred_scenes"],
+                        tag_scene["related_product_lines"],
+                        f"{search_kw} {bucket['hashtag']}",
+                    )
+                    ig_metrics: dict[str, Any] = {
+                        "source_search_keyword": search_kw,
+                        "sample_post_count": int(bucket["count"]),
+                        "avg_engagement": avg_eng,
+                        "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
+                        "local_validation_status": "实网共现待业务复核",
+                        "volume_caliber_type": "sample_window_cooccurrence",
+                        "supplemental_keywords": ig_supp_phrases,
+                        "inferred_scenes": tag_scene["inferred_scenes"],
+                        "scene_evidence_counts": tag_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        ig_metrics["related_product_lines"] = wm_lines
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -1765,24 +2098,23 @@ async def expand_keyword_cooccurrence(
                         keyword=bucket["hashtag"],
                         product_line=resolved_line,
                         applicable_categories=applicable_categories,
-                        scene_tag=resolved_scene,
+                        scene_tag=resolved_scene or tag_scene["primary_scene"],
                         discovery_track="ig_post_expansion",
                         source_search_keyword=search_kw,
                         source_video_count=int(bucket["count"]),
-                        primary_volume=int(bucket["count"]),
+                        primary_volume=0,
                         secondary_volume=avg_eng,
                         reference_market=None,
                         needs_market_variant=False,
                         sample_posts=top_samples,
-                        raw_metrics={
-                            "source_search_keyword": search_kw,
-                            "sample_post_count": int(bucket["count"]),
-                            "avg_engagement": avg_eng,
-                        },
-                        volume_caliber_note=f"IG共现样本帖：{bucket['count']}帖（非全网总量）",
+                        raw_metrics=ig_metrics,
+                        volume_caliber_note=(
+                            f"样本窗口共现（IG样本 {bucket['count']} 帖，未获取全站总帖量）"
+                        ),
                         usage_priority=usage_priority,
                         transport_used=ig_res.transport_used,
                         has_native_observation=True,
+                        has_authoritative_primary_volume=False,
                         now=current_now,
                     )
                     items_created += 1 if action == "created" else 0
@@ -1798,19 +2130,121 @@ async def expand_keyword_cooccurrence(
                             "locale": locale,
                             "country_code": target_market,
                             "product_line": resolved_line,
-                            "scene_tag": resolved_scene,
+                            "scene_tag": resolved_scene or tag_scene["primary_scene"],
                             "discovery_track": "ig_post_expansion",
                             "source_search_keyword": search_kw,
                             "source_video_count": int(bucket["count"]),
                             "native_video_count": int(bucket["count"]),
-                            "primary_volume": int(bucket["count"]),
-                            "volume_primary": int(bucket["count"]),
+                            "primary_volume": 0,
+                            "volume_primary": 0,
                             "secondary_volume": avg_eng,
+                            "volume_caliber_type": "sample_window_cooccurrence",
+                            "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
+                            "supplemental_keywords": ig_supp_phrases,
                             "reference_market": None,
                             "needs_market_variant": False,
                             "sample_posts": top_samples,
                         }
                     )
+                for supp in ig_supplements[:2]:
+                    supp_phrase = str(supp["phrase"])
+                    if not is_domain_relevant_phrase(supp_phrase):
+                        continue
+                    supp_tag = ensure_compact_hashtag(str(supp["compact_hashtag"]))
+                    supp_key = normalize_topic_key(supp_tag)
+                    if supp_key in ig_tags:
+                        continue
+                    supp_tokens = supp_phrase.split()
+                    matching_samples = [
+                        s
+                        for s in ig_all_samples
+                        if all(tok in s["title"].lower() for tok in supp_tokens)
+                    ]
+                    top_supp_samples = _merge_sample_posts([], matching_samples, limit=3)
+                    supp_scene = infer_scenes_from_posts(top_supp_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene or supp.get("inferred_scene"),
+                        supp_scene["inferred_scenes"],
+                        supp_scene["related_product_lines"],
+                        f"{search_kw} {supp_phrase}",
+                    )
+                    supp_metrics: dict[str, Any] = {
+                        "source_search_keyword": search_kw,
+                        "sample_post_count": int(supp["post_count"]),
+                        "supplemental_keywords": [supp_phrase],
+                        "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                        "is_scene_inferred_supplement": True,
+                        "local_validation_status": "实网共现待业务复核",
+                        "volume_caliber_type": "sample_window_cooccurrence",
+                        "inferred_scenes": supp_scene["inferred_scenes"],
+                        "scene_evidence_counts": supp_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        supp_metrics["related_product_lines"] = wm_lines
+                    s_id, s_action = await _upsert_expanded_item(
+                        session,
+                        workspace_id,
+                        platform="instagram",
+                        locale=locale,
+                        country_code=target_market,
+                        keyword=supp_tag,
+                        product_line=resolved_line,
+                        applicable_categories=applicable_categories,
+                        scene_tag=resolved_scene or supp.get("inferred_scene"),
+                        discovery_track="ig_post_expansion",
+                        source_search_keyword=search_kw,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=0,
+                        secondary_volume=int(supp["total_engagement"]),
+                        reference_market=None,
+                        needs_market_variant=False,
+                        sample_posts=top_supp_samples,
+                        raw_metrics=supp_metrics,
+                        volume_caliber_note=(
+                            f"样本窗口共现（IG样本 {supp['post_count']} 帖，未获取全站总帖量）"
+                        ),
+                        usage_priority=usage_priority,
+                        transport_used=ig_res.transport_used,
+                        has_native_observation=True,
+                        has_authoritative_primary_volume=False,
+                        now=current_now,
+                    )
+                    items_created += 1 if s_action == "created" else 0
+                    items_updated += 1 if s_action == "updated" else 0
+                    candidates.append(
+                        {
+                            "item_id": str(s_id),
+                            "action": s_action,
+                            "hashtag": supp_tag,
+                            "keyword": supp_tag,
+                            "normalized_key": supp_key,
+                            "platform": "instagram",
+                            "locale": locale,
+                            "country_code": target_market,
+                            "product_line": resolved_line,
+                            "scene_tag": resolved_scene or supp.get("inferred_scene"),
+                            "discovery_track": "ig_post_expansion",
+                            "source_search_keyword": search_kw,
+                            "source_video_count": int(supp["post_count"]),
+                            "native_video_count": int(supp["post_count"]),
+                            "primary_volume": 0,
+                            "volume_primary": 0,
+                            "secondary_volume": int(supp["total_engagement"]),
+                            "volume_caliber_type": "sample_window_cooccurrence",
+                            "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                            "supplemental_keywords": [supp_phrase],
+                            "reference_market": None,
+                            "needs_market_variant": False,
+                            "sample_posts": top_supp_samples,
+                        }
+                    )
+                await _attach_seed_enrichment(
+                    platform_name="instagram",
+                    locale_val=locale,
+                    search_phrase=search_kw,
+                    supp_phrases=ig_supp_phrases,
+                    scene_info=ig_seed_scene,
+                )
 
         # TT Channel (Soft-region & language purity guard)
         if "tiktok" in platforms:
@@ -1838,23 +2272,26 @@ async def expand_keyword_cooccurrence(
                 warnings.append(f"TT 搜索失败（{search_kw}）：{tt_res.error_code or 'unknown'}")
             else:
                 tt_tags: dict[str, dict[str, Any]] = {}
+                tt_native_samples: list[dict[str, Any]] = []
                 for video in tt_res.items:
                     if not isinstance(video, dict):
                         continue
                     platform_stats["tiktok"]["videos_fetched"] += 1
                     is_native, leak_region = classify_tiktok_market_purity(video, target_market)
-                    if is_native:
-                        platform_stats["tiktok"]["native_videos"] += 1
-                    else:
-                        platform_stats["tiktok"]["leak_videos"] += 1
                     tags = extract_tiktok_hashtags(video)
                     sample = _tiktok_sample_post(video, tags)
+                    if is_native:
+                        platform_stats["tiktok"]["native_videos"] += 1
+                        tt_native_samples.append(sample)
+                    else:
+                        platform_stats["tiktok"]["leak_videos"] += 1
                     for tag in tags:
-                        key = normalize_topic_key(tag)
+                        compact_tag = ensure_compact_hashtag(tag)
+                        key = normalize_topic_key(compact_tag)
                         bucket = tt_tags.setdefault(
                             key,
                             {
-                                "hashtag": tag,
+                                "hashtag": compact_tag,
                                 "video_count": 0,
                                 "native_video_count": 0,
                                 "leak_regions": Counter(),
@@ -1870,6 +2307,15 @@ async def expand_keyword_cooccurrence(
                         elif leak_region:
                             bucket["leak_regions"][leak_region] += 1
 
+                tt_seed_scene = infer_scenes_from_posts(tt_native_samples)
+                tt_supplements = extract_supplemental_keywords(
+                    tt_native_samples,
+                    existing_seed_phrases=[search_kw],
+                    market=target_market,
+                    max_phrases=8,
+                )
+                tt_supp_phrases = [str(s["phrase"]) for s in tt_supplements if s.get("phrase")]
+
                 for key, bucket in tt_tags.items():
                     is_isolated = int(bucket["native_video_count"]) == 0
                     if is_isolated:
@@ -1881,19 +2327,48 @@ async def expand_keyword_cooccurrence(
                         ref_market = top_leak or "US"
                         track = "cross_market_variant"
                         platform_stats["tiktok"]["isolated_variant_hashtags"] += 1
+                        val_status = (
+                            "美国跨市场参考（需本土化变体）"
+                            if ref_market == "US"
+                            else "待当地业务方校验"
+                        )
                     else:
                         ref_market = None
                         track = "tt_keyword_expansion"
                         platform_stats["tiktok"]["unique_native_hashtags"] += 1
+                        val_status = "实网共现待业务复核"
                     top_samples = _merge_sample_posts([], bucket["samples"], limit=3)
+                    tag_scene = infer_scenes_from_posts(top_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene,
+                        tag_scene["inferred_scenes"],
+                        tag_scene["related_product_lines"],
+                        f"{search_kw} {bucket['hashtag']}",
+                    )
                     caliber_note = (
-                        f"TT跨市场泄露隔离（参考{ref_market}，样本{bucket['video_count']}条）"
+                        f"TT样本累计播放量（跨市场泄露隔离，参考{ref_market}，"
+                        f"样本{bucket['video_count']}条，严禁跨平台混加）"
                         if is_isolated
                         else (
-                            f"TT原生样本：{bucket['native_video_count']}/{bucket['video_count']}条，"
-                            f"累计播放{bucket['cumulative_play']:,}"
+                            f"TT样本累计播放量（原生样本 {bucket['native_video_count']}/"
+                            f"{bucket['video_count']} 条，累计播放 {bucket['cumulative_play']:,}，"
+                            "严禁跨平台混加）"
                         )
                     )
+                    tt_metrics: dict[str, Any] = {
+                        "source_search_keyword": search_kw,
+                        "native_video_count": int(bucket["native_video_count"]),
+                        "total_video_count": int(bucket["video_count"]),
+                        "leak_regions": dict(bucket["leak_regions"]),
+                        "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
+                        "local_validation_status": val_status,
+                        "volume_caliber_type": "tt_sample_cumulative_plays",
+                        "supplemental_keywords": [] if is_isolated else tt_supp_phrases,
+                        "inferred_scenes": tag_scene["inferred_scenes"],
+                        "scene_evidence_counts": tag_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        tt_metrics["related_product_lines"] = wm_lines
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -1903,7 +2378,7 @@ async def expand_keyword_cooccurrence(
                         keyword=bucket["hashtag"],
                         product_line=resolved_line,
                         applicable_categories=applicable_categories,
-                        scene_tag=resolved_scene,
+                        scene_tag=resolved_scene or tag_scene["primary_scene"],
                         discovery_track=track,
                         source_search_keyword=search_kw,
                         source_video_count=int(bucket["video_count"]),
@@ -1912,16 +2387,12 @@ async def expand_keyword_cooccurrence(
                         reference_market=ref_market,
                         needs_market_variant=is_isolated,
                         sample_posts=top_samples,
-                        raw_metrics={
-                            "source_search_keyword": search_kw,
-                            "native_video_count": int(bucket["native_video_count"]),
-                            "total_video_count": int(bucket["video_count"]),
-                            "leak_regions": dict(bucket["leak_regions"]),
-                        },
+                        raw_metrics=tt_metrics,
                         volume_caliber_note=caliber_note,
                         usage_priority=usage_priority,
                         transport_used=tt_res.transport_used,
                         has_native_observation=not is_isolated,
+                        has_authoritative_primary_volume=True,
                         now=current_now,
                     )
                     items_created += 1 if action == "created" else 0
@@ -1936,7 +2407,7 @@ async def expand_keyword_cooccurrence(
                         "locale": locale,
                         "country_code": target_market,
                         "product_line": resolved_line,
-                        "scene_tag": resolved_scene,
+                        "scene_tag": resolved_scene or tag_scene["primary_scene"],
                         "discovery_track": track,
                         "source_search_keyword": search_kw,
                         "source_video_count": int(bucket["video_count"]),
@@ -1944,6 +2415,8 @@ async def expand_keyword_cooccurrence(
                         "primary_volume": int(bucket["cumulative_play"]),
                         "volume_primary": int(bucket["cumulative_play"]),
                         "secondary_volume": int(bucket["native_video_count"]),
+                        "volume_caliber_type": "tt_sample_cumulative_plays",
+                        "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
                         "reference_market": ref_market,
                         "needs_market_variant": is_isolated,
                         "sample_posts": top_samples,
@@ -1952,6 +2425,108 @@ async def expand_keyword_cooccurrence(
                         isolated_variant_candidates.append(cand_dict)
                     else:
                         candidates.append(cand_dict)
+                for supp in tt_supplements[:2]:
+                    supp_phrase = str(supp["phrase"])
+                    if not is_domain_relevant_phrase(supp_phrase):
+                        continue
+                    supp_tag = ensure_compact_hashtag(str(supp["compact_hashtag"]))
+                    supp_key = normalize_topic_key(supp_tag)
+                    if supp_key in tt_tags:
+                        continue
+                    supp_tokens = supp_phrase.split()
+                    matching_samples = [
+                        s
+                        for s in tt_native_samples
+                        if all(tok in s["title"].lower() for tok in supp_tokens)
+                    ]
+                    supp_plays = sum(int(s["view_count"]) for s in matching_samples)
+                    top_supp_samples = _merge_sample_posts([], matching_samples, limit=3)
+                    supp_scene = infer_scenes_from_posts(top_supp_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene or supp.get("inferred_scene"),
+                        supp_scene["inferred_scenes"],
+                        supp_scene["related_product_lines"],
+                        f"{search_kw} {supp_phrase}",
+                    )
+                    supp_metrics = {
+                        "source_search_keyword": search_kw,
+                        "native_video_count": int(supp["post_count"]),
+                        "total_video_count": int(supp["post_count"]),
+                        "supplemental_keywords": [supp_phrase],
+                        "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                        "is_scene_inferred_supplement": True,
+                        "local_validation_status": "实网共现待业务复核",
+                        "volume_caliber_type": "tt_sample_cumulative_plays",
+                        "inferred_scenes": supp_scene["inferred_scenes"],
+                        "scene_evidence_counts": supp_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        supp_metrics["related_product_lines"] = wm_lines
+                    s_id, s_action = await _upsert_expanded_item(
+                        session,
+                        workspace_id,
+                        platform="tiktok",
+                        locale=locale,
+                        country_code=target_market,
+                        keyword=supp_tag,
+                        product_line=resolved_line,
+                        applicable_categories=applicable_categories,
+                        scene_tag=resolved_scene or supp.get("inferred_scene"),
+                        discovery_track="tt_keyword_expansion",
+                        source_search_keyword=search_kw,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=supp_plays,
+                        secondary_volume=int(supp["post_count"]),
+                        reference_market=None,
+                        needs_market_variant=False,
+                        sample_posts=top_supp_samples,
+                        raw_metrics=supp_metrics,
+                        volume_caliber_note=(
+                            f"TT样本累计播放量（场景补充短语样本 {supp['post_count']} 条，"
+                            f"累计播放 {supp_plays:,}，严禁跨平台混加）"
+                        ),
+                        usage_priority=usage_priority,
+                        transport_used=tt_res.transport_used,
+                        has_native_observation=True,
+                        has_authoritative_primary_volume=True,
+                        now=current_now,
+                    )
+                    items_created += 1 if s_action == "created" else 0
+                    items_updated += 1 if s_action == "updated" else 0
+                    candidates.append(
+                        {
+                            "item_id": str(s_id),
+                            "action": s_action,
+                            "hashtag": supp_tag,
+                            "keyword": supp_tag,
+                            "normalized_key": supp_key,
+                            "platform": "tiktok",
+                            "locale": locale,
+                            "country_code": target_market,
+                            "product_line": resolved_line,
+                            "scene_tag": resolved_scene or supp.get("inferred_scene"),
+                            "discovery_track": "tt_keyword_expansion",
+                            "source_search_keyword": search_kw,
+                            "source_video_count": int(supp["post_count"]),
+                            "native_video_count": int(supp["post_count"]),
+                            "primary_volume": supp_plays,
+                            "volume_primary": supp_plays,
+                            "secondary_volume": int(supp["post_count"]),
+                            "volume_caliber_type": "tt_sample_cumulative_plays",
+                            "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                            "supplemental_keywords": [supp_phrase],
+                            "reference_market": None,
+                            "needs_market_variant": False,
+                            "sample_posts": top_supp_samples,
+                        }
+                    )
+                await _attach_seed_enrichment(
+                    platform_name="tiktok",
+                    locale_val=locale,
+                    search_phrase=search_kw,
+                    supp_phrases=tt_supp_phrases,
+                    scene_info=tt_seed_scene,
+                )
 
         # YT Channel (Multilingual viewCountText cleaner + P0 detail cap)
         if "youtube" in platforms:
@@ -2024,6 +2599,7 @@ async def expand_keyword_cooccurrence(
                             vid_rec["view_count"] = detail_views
 
                 yt_tags: dict[str, dict[str, Any]] = {}
+                yt_all_samples: list[dict[str, Any]] = []
                 for vid_rec in yt_videos:
                     tags = extract_youtube_hashtags(
                         (vid_rec["title"], vid_rec["snippet"], vid_rec["full_description"])
@@ -2037,14 +2613,18 @@ async def expand_keyword_cooccurrence(
                         "like_count": 0,
                         "comment_count": 0,
                         "published_at": vid_rec["published_at"],
+                        "snippet": vid_rec["snippet"],
+                        "full_description": vid_rec["full_description"],
                         "co_hashtags": tags[:12],
                     }
+                    yt_all_samples.append(sample)
                     for tag in tags:
-                        key = normalize_topic_key(tag)
+                        compact_tag = ensure_compact_hashtag(tag)
+                        key = normalize_topic_key(compact_tag)
                         bucket = yt_tags.setdefault(
                             key,
                             {
-                                "hashtag": tag,
+                                "hashtag": compact_tag,
                                 "video_count": 0,
                                 "total_views": 0,
                                 "samples": [],
@@ -2054,42 +2634,23 @@ async def expand_keyword_cooccurrence(
                         bucket["total_views"] += int(vid_rec["view_count"])
                         bucket["samples"].append(sample)
 
-                native_bigrams = _extract_native_bigrams(yt_videos)
-                if native_bigrams:
+                # Precision Fix A：不再将带空格 YT 标题 bigram 塞入 yt_tags / keyword，
+                # 统一经由场景推理提取为 non-# 自然短语写入 supplemental_keywords。
+                yt_seed_scene = infer_scenes_from_posts(yt_all_samples)
+                yt_supplements = extract_supplemental_keywords(
+                    yt_all_samples,
+                    existing_seed_phrases=[search_kw],
+                    market=target_market,
+                    max_phrases=8,
+                )
+                yt_supp_phrases = [str(s["phrase"]) for s in yt_supplements if s.get("phrase")]
+                if yt_supp_phrases:
                     existing_phrases = list(platform_stats["youtube"]["native_phrases"])
-                    for phrase, freq in native_bigrams[:8]:
-                        existing_phrases.append({"phrase": phrase, "freq": freq})
+                    for entry in yt_supplements[:8]:
+                        existing_phrases.append(
+                            {"phrase": entry["phrase"], "freq": entry["post_count"]}
+                        )
                     platform_stats["youtube"]["native_phrases"] = existing_phrases[:15]
-
-                # 标签稀缺时提取高频本土双词短语作为补充发现。
-                if len(yt_tags) < 5:
-                    for phrase, freq in native_bigrams[:5]:
-                        if freq < 2:
-                            continue
-                        key = normalize_topic_key(phrase)
-                        if key in yt_tags:
-                            continue
-                        matching_samples = [
-                            {
-                                "id": v["video_id"],
-                                "title": v["title"][:400],
-                                "author": v["author"][:120],
-                                "url": v["url"],
-                                "view_count": int(v["view_count"]),
-                                "like_count": 0,
-                                "comment_count": 0,
-                                "published_at": v["published_at"],
-                                "co_hashtags": [],
-                            }
-                            for v in yt_videos
-                            if all(w in v["title"].lower() for w in phrase.split())
-                        ]
-                        yt_tags[key] = {
-                            "hashtag": phrase,
-                            "video_count": freq,
-                            "total_views": sum(int(s["view_count"]) for s in matching_samples),
-                            "samples": matching_samples,
-                        }
 
                 platform_stats["youtube"]["unique_hashtags"] += len(yt_tags)
                 for key, bucket in sorted(
@@ -2098,6 +2659,26 @@ async def expand_keyword_cooccurrence(
                     reverse=True,
                 ):
                     top_samples = _merge_sample_posts([], bucket["samples"], limit=3)
+                    tag_scene = infer_scenes_from_posts(top_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene,
+                        tag_scene["inferred_scenes"],
+                        tag_scene["related_product_lines"],
+                        f"{search_kw} {bucket['hashtag']}",
+                    )
+                    yt_metrics: dict[str, Any] = {
+                        "source_search_keyword": search_kw,
+                        "sample_video_count": int(bucket["video_count"]),
+                        "sample_total_views": int(bucket["total_views"]),
+                        "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
+                        "local_validation_status": "实网共现待业务复核",
+                        "volume_caliber_type": "sample_window_cooccurrence",
+                        "supplemental_keywords": yt_supp_phrases,
+                        "inferred_scenes": tag_scene["inferred_scenes"],
+                        "scene_evidence_counts": tag_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        yt_metrics["related_product_lines"] = wm_lines
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2107,27 +2688,24 @@ async def expand_keyword_cooccurrence(
                         keyword=bucket["hashtag"],
                         product_line=resolved_line,
                         applicable_categories=applicable_categories,
-                        scene_tag=resolved_scene,
+                        scene_tag=resolved_scene or tag_scene["primary_scene"],
                         discovery_track="yt_video_expansion",
                         source_search_keyword=search_kw,
                         source_video_count=int(bucket["video_count"]),
-                        primary_volume=int(bucket["video_count"]),
+                        primary_volume=0,
                         secondary_volume=int(bucket["total_views"]),
                         reference_market=None,
                         needs_market_variant=False,
                         sample_posts=top_samples,
-                        raw_metrics={
-                            "source_search_keyword": search_kw,
-                            "sample_video_count": int(bucket["video_count"]),
-                            "sample_total_views": int(bucket["total_views"]),
-                        },
+                        raw_metrics=yt_metrics,
                         volume_caliber_note=(
-                            f"YT共现样本视频：{bucket['video_count']}条，"
-                            f"样本播放{bucket['total_views']:,}"
+                            f"样本窗口共现（YT样本 {bucket['video_count']} 条视频，"
+                            f"样本累计播放 {bucket['total_views']:,}，未获取全站总视频量）"
                         ),
                         usage_priority=usage_priority,
                         transport_used=yt_res.transport_used,
                         has_native_observation=True,
+                        has_authoritative_primary_volume=False,
                         now=current_now,
                     )
                     items_created += 1 if action == "created" else 0
@@ -2143,19 +2721,127 @@ async def expand_keyword_cooccurrence(
                             "locale": locale,
                             "country_code": target_market,
                             "product_line": resolved_line,
-                            "scene_tag": resolved_scene,
+                            "scene_tag": resolved_scene or tag_scene["primary_scene"],
                             "discovery_track": "yt_video_expansion",
                             "source_search_keyword": search_kw,
                             "source_video_count": int(bucket["video_count"]),
                             "native_video_count": int(bucket["video_count"]),
-                            "primary_volume": int(bucket["video_count"]),
-                            "volume_primary": int(bucket["video_count"]),
+                            "primary_volume": 0,
+                            "volume_primary": 0,
                             "secondary_volume": int(bucket["total_views"]),
+                            "volume_caliber_type": "sample_window_cooccurrence",
+                            "increment_source": INCREMENT_SOURCE_COOCCURRENCE,
+                            "supplemental_keywords": yt_supp_phrases,
                             "reference_market": None,
                             "needs_market_variant": False,
                             "sample_posts": top_samples,
                         }
                     )
+                for supp in yt_supplements[:2]:
+                    supp_phrase = str(supp["phrase"])
+                    if not is_domain_relevant_phrase(supp_phrase):
+                        continue
+                    supp_tag = ensure_compact_hashtag(str(supp["compact_hashtag"]))
+                    supp_key = normalize_topic_key(supp_tag)
+                    if supp_key in yt_tags:
+                        continue
+                    supp_tokens = supp_phrase.split()
+                    matching_samples = [
+                        s
+                        for s in yt_all_samples
+                        if all(
+                            tok in f"{s['title']} {s['snippet']} {s['full_description']}".lower()
+                            for tok in supp_tokens
+                        )
+                    ]
+                    supp_views = sum(int(s["view_count"]) for s in matching_samples)
+                    top_supp_samples = _merge_sample_posts([], matching_samples, limit=3)
+                    supp_scene = infer_scenes_from_posts(top_supp_samples)
+                    wm_lines = _build_wm_related_lines(
+                        resolved_scene or supp.get("inferred_scene"),
+                        supp_scene["inferred_scenes"],
+                        supp_scene["related_product_lines"],
+                        f"{search_kw} {supp_phrase}",
+                    )
+                    supp_metrics = {
+                        "source_search_keyword": search_kw,
+                        "sample_video_count": int(supp["post_count"]),
+                        "sample_total_views": supp_views,
+                        "supplemental_keywords": [supp_phrase],
+                        "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                        "is_scene_inferred_supplement": True,
+                        "local_validation_status": "实网共现待业务复核",
+                        "volume_caliber_type": "sample_window_cooccurrence",
+                        "inferred_scenes": supp_scene["inferred_scenes"],
+                        "scene_evidence_counts": supp_scene["scene_evidence_counts"],
+                    }
+                    if wm_lines:
+                        supp_metrics["related_product_lines"] = wm_lines
+                    s_id, s_action = await _upsert_expanded_item(
+                        session,
+                        workspace_id,
+                        platform="youtube",
+                        locale=locale,
+                        country_code=target_market,
+                        keyword=supp_tag,
+                        product_line=resolved_line,
+                        applicable_categories=applicable_categories,
+                        scene_tag=resolved_scene or supp.get("inferred_scene"),
+                        discovery_track="yt_video_expansion",
+                        source_search_keyword=search_kw,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=0,
+                        secondary_volume=supp_views,
+                        reference_market=None,
+                        needs_market_variant=False,
+                        sample_posts=top_supp_samples,
+                        raw_metrics=supp_metrics,
+                        volume_caliber_note=(
+                            f"样本窗口共现（YT样本 {supp['post_count']} 条视频，"
+                            f"样本累计播放 {supp_views:,}，未获取全站总视频量）"
+                        ),
+                        usage_priority=usage_priority,
+                        transport_used=yt_res.transport_used,
+                        has_native_observation=True,
+                        has_authoritative_primary_volume=False,
+                        now=current_now,
+                    )
+                    items_created += 1 if s_action == "created" else 0
+                    items_updated += 1 if s_action == "updated" else 0
+                    candidates.append(
+                        {
+                            "item_id": str(s_id),
+                            "action": s_action,
+                            "hashtag": supp_tag,
+                            "keyword": supp_tag,
+                            "normalized_key": supp_key,
+                            "platform": "youtube",
+                            "locale": locale,
+                            "country_code": target_market,
+                            "product_line": resolved_line,
+                            "scene_tag": resolved_scene or supp.get("inferred_scene"),
+                            "discovery_track": "yt_video_expansion",
+                            "source_search_keyword": search_kw,
+                            "source_video_count": int(supp["post_count"]),
+                            "native_video_count": int(supp["post_count"]),
+                            "primary_volume": 0,
+                            "volume_primary": 0,
+                            "secondary_volume": supp_views,
+                            "volume_caliber_type": "sample_window_cooccurrence",
+                            "increment_source": INCREMENT_SOURCE_SCENE_SUPPLEMENT,
+                            "supplemental_keywords": [supp_phrase],
+                            "reference_market": None,
+                            "needs_market_variant": False,
+                            "sample_posts": top_supp_samples,
+                        }
+                    )
+                await _attach_seed_enrichment(
+                    platform_name="youtube",
+                    locale_val=locale,
+                    search_phrase=search_kw,
+                    supp_phrases=yt_supp_phrases,
+                    scene_info=yt_seed_scene,
+                )
 
     candidates.sort(
         key=lambda c: (
@@ -2213,4 +2899,5 @@ __all__ = [
     "extract_instagram_hashtags",
     "extract_tiktok_hashtags",
     "extract_youtube_hashtags",
+    "mark_item_excluded_no_content",
 ]

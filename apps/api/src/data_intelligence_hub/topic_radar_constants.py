@@ -653,6 +653,180 @@ def derive_compact_hashtag(phrase: str) -> str:
         return f"#{tokens[0]}"
     return f"#{''.join(_pascal_compact_token(token) for token in tokens)}"
 
+
+CORE_FIVE_PRODUCT_LINES: Final[tuple[str, ...]] = PRODUCT_LINES
+
+INCREMENT_SOURCES_V5: Final[tuple[str, ...]] = (
+    "业务原表存量验证",
+    "三平台共现新发现",
+    "帖子场景推理补充",
+    "TK两年爆款聚合",
+    "欧站小语种变体",
+)
+
+FRENCH_WORKING_MOMS_EXPERT_SEEDS: Final[tuple[str, ...]] = (
+    "charge mentale",
+    "équilibre vie pro vie perso",
+    "culpabilité maternelle",
+    "tirer son lait au bureau",
+    "allaitement et reprise du travail",
+    "conservation lait maternel",
+    "stockage lait maternel",
+    "assistante maternelle",
+    "assmat",
+    "télétravail et bébé",
+    "routine du matin avec bébé",
+    "organisation familiale",
+)
+
+_WM_PUMPING_KEYWORDS: Final[tuple[str, ...]] = (
+    "tirer son lait",
+    "tire-lait",
+    "allaitement",
+    "lait maternel",
+    "conservation",
+    "stockage",
+    "pumping",
+    "breastmilk",
+    "abpumpen",
+    "tiralatte",
+    "sacaleches",
+    "banco de leche",
+    "laktator",
+    "odciąganie",
+    "pokarmu",
+)
+_WM_PUMP_RE: Final[re.Pattern[str]] = re.compile(r"pump(?!kin)")
+
+_WM_MORNING_COMMUTE_KEYWORDS: Final[tuple[str, ...]] = (
+    "crèche",
+    "creche",
+    "assistante maternelle",
+    "assmat",
+    "nounou",
+    "routine du matin",
+    "nursery",
+    "drop off",
+    "daycare",
+    "eingewöhnung",
+    "asilo nido",
+    "guardería",
+    "żłobek",
+    "zlobek",
+)
+_WM_MORNING_BOUNDARY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![a-zà-ÿœæ])(?:garde(?:r|s)?|matin(?:s|ée|ee)?|kita)(?![a-zà-ÿœæ])"
+)
+
+_WM_NIGHT_LOAD_KEYWORDS: Final[tuple[str, ...]] = (
+    "nuit",
+    "sommeil",
+    "fatigue",
+    "épuisée",
+    "débordée",
+    "surmenée",
+    "burn-out",
+    "burnout",
+    "charge mentale",
+    "culpabilité",
+    "mum guilt",
+    "mom guilt",
+    "réveil",
+)
+
+_WM_PREGNANCY_WORK_KEYWORDS: Final[tuple[str, ...]] = (
+    "grossesse",
+    "enceinte",
+    "congé maternité",
+    "conge maternite",
+    "maternity leave",
+    "pregnant",
+    "mutterschutz",
+    "elternzeit",
+    "gravidanza",
+    "embarazo",
+    "macierzyński",
+    "macierzyńskim",
+)
+
+_WM_GENERAL_BALANCE_KEYWORDS: Final[tuple[str, ...]] = (
+    "maman active",
+    "working mum",
+    "working mom",
+    "berufstätige mama",
+    "mamma lavoratrice",
+    "mamá trabajadora",
+    "pracująca mama",
+    "reprise du travail",
+    "équilibre vie pro vie perso",
+    "télétravail",
+    "organisation familiale",
+    "vereinbarkeit",
+    "conciliazione",
+    "conciliación",
+    "vuelta al trabajo",
+    "rientro al lavoro",
+    "return to work",
+)
+
+_WM_DEFAULT_LINES: Final[tuple[str, ...]] = (
+    "吸奶器(P0)",
+    "喂养(P0)",
+    "家纺与出行(P1)",
+)
+
+
+def is_compact_hashtag(value: str) -> bool:
+    """判断是否为紧凑单 ``#`` 话题标签（NFC 归一化后无空白、长度 >= 2）。"""
+    if not isinstance(value, str):
+        return False
+    normalized = unicodedata.normalize("NFC", value).strip()
+    return (
+        len(normalized) >= 2
+        and normalized.startswith("#")
+        and not normalized.startswith("##")
+        and not any(ch.isspace() for ch in normalized)
+    )
+
+
+def ensure_compact_hashtag(value: str) -> str:
+    """已是合法紧凑 Hashtag 时原样保留大小写与变音符，否则调用派生规则转换。"""
+    if not isinstance(value, str):
+        return "#"
+    normalized = unicodedata.normalize("NFC", value).strip()
+    if is_compact_hashtag(normalized):
+        return normalized
+    return derive_compact_hashtag(normalized)
+
+
+def infer_working_moms_related_product_lines(text: str) -> list[str]:
+    """按职场妈妈话题语义推理关联的 5 大核心品线（去重并按 PRODUCT_LINES 排序）。"""
+    normalized = unicodedata.normalize("NFC", text or "").lower()
+    spaced = re.sub(r"[\s_\-]+", " ", normalized)
+    matched: set[str] = set()
+
+    if (
+        any(kw in normalized or kw in spaced for kw in _WM_PUMPING_KEYWORDS)
+        or _WM_PUMP_RE.search(normalized)
+    ):
+        matched.update(("吸奶器(P0)", "喂养(P0)", "服纺(P1)"))
+    if (
+        any(kw in normalized or kw in spaced for kw in _WM_MORNING_COMMUTE_KEYWORDS)
+        or _WM_MORNING_BOUNDARY_RE.search(spaced)
+    ):
+        matched.update(("家纺与出行(P1)", "喂养(P0)"))
+    if any(kw in normalized or kw in spaced for kw in _WM_NIGHT_LOAD_KEYWORDS):
+        matched.update(("婴幼儿(P0)", "吸奶器(P0)"))
+    if any(kw in normalized or kw in spaced for kw in _WM_PREGNANCY_WORK_KEYWORDS):
+        matched.update(("服纺(P1)", "家纺与出行(P1)"))
+
+    if not matched:
+        if any(kw in normalized or kw in spaced for kw in _WM_GENERAL_BALANCE_KEYWORDS):
+            matched.update(_WM_DEFAULT_LINES)
+        else:
+            matched.update(_WM_DEFAULT_LINES)
+    return [line for line in PRODUCT_LINES if line in matched]
+
 # ------------------------------------------------------------------------------
 # 存量常量 (保持不变)
 # ------------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -1153,9 +1154,76 @@ def build_channel_coverage(
     }
 
 
+def _is_excluded_from_dedup(item: TopicRadarItem) -> bool:
+    if not is_active_topic_item(item):
+        return True
+    raw = getattr(item, "raw_metrics", None)
+    if isinstance(raw, dict):
+        if raw.get("out_of_scope_minor_line") is True:
+            return True
+        if raw.get("excluded_no_content") is True:
+            return True
+    return False
+
+
+def aggregate_deduped_cross_line_volume(
+    items: Sequence[TopicRadarItem],
+) -> dict[str, Any]:
+    """跨品线/跨场景去重声量聚合（按标签×平台×国家取最高主声量，严禁跨平台混加）。"""
+    eligible_count = 0
+    excluded_count = 0
+    deduped: dict[tuple[str, str, str], int] = {}
+
+    for item in items:
+        if _is_excluded_from_dedup(item):
+            excluded_count += 1
+            continue
+        eligible_count += 1
+        norm_kw = (
+            unicodedata.normalize("NFC", str(getattr(item, "keyword", "") or ""))
+            .lstrip("#")
+            .strip()
+            .lower()
+        )
+        platform = str(getattr(item, "platform", "") or "").strip().lower()
+        country = _item_country(item)
+        volume = max(0, int(getattr(item, "primary_volume", 0) or 0))
+        triple = (norm_kw, platform, country)
+        if triple not in deduped or volume > deduped[triple]:
+            deduped[triple] = volume
+
+    by_platform: dict[str, dict[str, Any]] = {}
+    for plat in ("instagram", "tiktok", "youtube"):
+        plat_vols = [vol for (_kw, p, _country), vol in deduped.items() if p == plat]
+        by_platform[plat] = {
+            "platform": plat,
+            "stat_caliber": platform_default_stat_caliber(plat),
+            "unique_tag_count": len(plat_vols),
+            "deduped_primary_volume_sum": sum(plat_vols),
+        }
+
+    unique_count = len(deduped)
+    return {
+        "deduped_total_unique_tuples": unique_count,
+        "raw_item_count": eligible_count,
+        "excluded_item_count": excluded_count,
+        "duplicate_rows_collapsed": eligible_count - unique_count,
+        "by_platform": by_platform,
+        "no_cross_line_double_count": True,
+        "note": (
+            "同一标签跨品线或跨场景复用时，仅按（标签、平台、国家）去重保留最高主声量，"
+            "不重复累加；各平台统计口径不同，严禁跨平台相加。"
+        ),
+    }
+
+
 def _build_product_line_aggregation(items: list[TopicRadarItem]) -> dict[str, Any]:
-    # Aggregation logic here
-    return {"counts": len(items)}
+    deduped = aggregate_deduped_cross_line_volume(items)
+    return {
+        "counts": deduped["deduped_total_unique_tuples"],
+        "raw_counts": len(items),
+        "deduped_cross_line_volume": deduped,
+    }
 
 
 def _build_v5_breakdowns(
@@ -1244,6 +1312,7 @@ def build_analytics_summary(
         "by_discovery_track": by_discovery_track,
         "by_scene_tag": by_scene_tag,
         "by_sub_category_v5": by_sub_category_v5,
+        "deduped_cross_line_volume": aggregate_deduped_cross_line_volume(items),
     }
     if product_line:
         summary["product_line_aggregation"] = _build_product_line_aggregation(

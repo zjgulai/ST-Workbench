@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Annotated, Any, NoReturn
+from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
@@ -34,7 +35,11 @@ from data_intelligence_hub.schemas.topic_radar import (
     BatchClassifyRequest,
     BatchClassifyResponse,
     BatchStatusRequest,
+    BotMutationBatchRequest,
+    BotMutationBatchResponse,
     CollectionRunResponse,
+    EuVariantsExpandRequest,
+    EuVariantsExpandResponse,
     ExaExpandRequest,
     ExaExpandResponse,
     ExplorationThemesResponse,
@@ -73,6 +78,9 @@ from data_intelligence_hub.services.live_quota_ledger import (
     ProviderQuotaExceededError,
     resolve_active_topic_provider,
 )
+from data_intelligence_hub.services.social_bot_mutations import (
+    apply_feishu_bot_mutations,
+)
 from data_intelligence_hub.services.social_expansion_engine import (
     expand_keyword_cooccurrence,
     expand_tk_2y_top_videos,
@@ -81,6 +89,12 @@ from data_intelligence_hub.services.social_seed_importer import (
     commit_social_seeds,
     estimate_social_seed_quota,
     parse_social_seeds,
+)
+from data_intelligence_hub.services.social_variant_verifier import (
+    expand_eu_locale_variants,
+)
+from data_intelligence_hub.services.social_wide_table_exporter import (
+    export_v5_candidate_pool_xlsx,
 )
 from data_intelligence_hub.services.topic_radar_metrics import (
     resolve_item_hashtag_display,
@@ -1613,3 +1627,90 @@ async def expand_keyword_cooccurrence_route(
     ) as exc:
         _raise_domain_error(exc)
     return KeywordCooccurrenceExpandResponse.model_validate(result)
+
+
+@router.post(
+    "/expand/eu-variants",
+    response_model=EuVariantsExpandResponse,
+)
+async def expand_eu_locale_variants_route(
+    payload: EuVariantsExpandRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> EuVariantsExpandResponse:
+    try:
+        result = await expand_eu_locale_variants(
+            session,
+            context.workspace.id,
+            variants=[item.model_dump() for item in payload.variants]
+            if payload.variants is not None
+            else None,
+            countries=payload.countries,
+            product_lines=payload.product_lines,
+            include_working_moms=payload.include_working_moms,
+            max_calls=payload.max_calls,
+            dry_run=payload.dry_run,
+            settings=get_settings(),
+        )
+    except (
+        TopicRadarError,
+        ProviderQuotaExceededError,
+        CollectionPolicyDenied,
+    ) as exc:
+        _raise_domain_error(exc)
+    return EuVariantsExpandResponse.model_validate(result)
+
+
+@router.get("/export/v5-candidate-pool.xlsx")
+async def export_v5_candidate_pool_xlsx_route(
+    session: SessionDep,
+    context: AuthContextDep,
+) -> Response:
+    try:
+        xlsx_bytes, _stats = await export_v5_candidate_pool_xlsx(
+            session, context.workspace.id
+        )
+    except TopicRadarError as exc:
+        _raise_domain_error(exc)
+    utf8_filename = quote("欧洲母婴Hashtag候选池大宽表_v5_wave3.xlsx")
+    return Response(
+        content=xlsx_bytes,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ),
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="v5-candidate-pool.xlsx"; '
+                f"filename*=UTF-8''{utf8_filename}"
+            )
+        },
+    )
+
+
+@router.post(
+    "/bot/mutations",
+    response_model=BotMutationBatchResponse,
+)
+async def apply_bot_mutations_route(
+    payload: BotMutationBatchRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+    x_idempotency_key: Annotated[str | None, Header(alias="X-Idempotency-Key")] = None,
+) -> BotMutationBatchResponse:
+    idem_key = _normalize_idempotency_key(payload.idempotency_key or x_idempotency_key)
+    try:
+        result = await apply_feishu_bot_mutations(
+            session,
+            context.workspace,
+            [item.model_dump(exclude_unset=True) for item in payload.mutations],
+            idempotency_key=idem_key,
+            requested_by=payload.requested_by,
+            source_channel=payload.source_channel,
+        )
+    except (
+        TopicRadarError,
+        ProviderQuotaExceededError,
+        CollectionPolicyDenied,
+    ) as exc:
+        _raise_domain_error(exc)
+    return BotMutationBatchResponse.model_validate(result)
