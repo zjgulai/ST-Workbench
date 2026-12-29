@@ -186,6 +186,8 @@ export type ExportModalProps = Readonly<{
   errorText?: string | null;
   onClose: () => void;
   onExport: (format: "xlsx" | "csv" | "json") => void;
+  onExportV5Wide?: () => void;
+  exportingV5Wide?: boolean;
 }>;
 
 export function ExportModal({
@@ -197,6 +199,8 @@ export function ExportModal({
   errorText,
   onClose,
   onExport,
+  onExportV5Wide,
+  exportingV5Wide = false,
 }: ExportModalProps) {
   const columns =
     meta?.standard_excel_columns &&
@@ -239,7 +243,7 @@ export function ExportModal({
             type="button"
             variant="primary"
             onClick={() => onExport("xlsx")}
-            disabled={exportingFormat !== null}
+            disabled={exportingFormat !== null || exportingV5Wide}
           >
             <Icon icon={Download} size={14} />
             {exportingFormat === "xlsx" ? "正在导出" : "导出标准 Excel"}
@@ -248,7 +252,7 @@ export function ExportModal({
             type="button"
             variant="secondary"
             onClick={() => onExport("csv")}
-            disabled={exportingFormat !== null}
+            disabled={exportingFormat !== null || exportingV5Wide}
           >
             <Icon icon={Download} size={14} />
             {exportingFormat === "csv" ? "正在导出" : "导出标准 CSV"}
@@ -257,12 +261,38 @@ export function ExportModal({
             type="button"
             variant="secondary"
             onClick={() => onExport("json")}
-            disabled={exportingFormat !== null}
+            disabled={exportingFormat !== null || exportingV5Wide}
           >
             <Icon icon={Download} size={14} />
             {exportingFormat === "json" ? "正在导出" : "导出 JSON 数据"}
           </Button>
         </section>
+
+        {onExportV5Wide ? (
+          <section className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-[var(--bg-subtle)] p-3">
+            <div className="min-w-0 flex-1 text-[12px] leading-[18px] text-[var(--text-secondary)]">
+              <p className="font-medium text-[var(--text-primary)]">
+                完整候选池大宽表（v5 全量多 Sheet）
+              </p>
+              <p className="mt-0.5 text-[var(--text-muted)]">
+                包含来源轨道、共现原帖、跨品线关联、职场妈妈专题与美国对标信号。
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="export-v5-wide-xlsx-btn"
+              onClick={onExportV5Wide}
+              disabled={exportingFormat !== null || exportingV5Wide}
+              className="shrink-0 disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+            >
+              <Icon icon={Download} size={14} />
+              {exportingV5Wide
+                ? "正在生成大宽表"
+                : "导出 v5 完整候选池大宽表 (.xlsx)"}
+            </Button>
+          </section>
+        ) : null}
 
         {errorText ? (
           <p

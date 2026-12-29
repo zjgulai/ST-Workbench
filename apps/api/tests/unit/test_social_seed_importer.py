@@ -981,10 +981,20 @@ async def test_fr_magnitude_and_tag_and_us_tk_20_col_benchmark_fidelity(
             .all()
         )
         by_norm_plat = {(r.normalized_key, r.platform): r for r in rows}
-        bib = by_norm_plat[("biberon", "tiktok")]
+        bib = by_norm_plat[("biberon", "instagram")]
         assert bib.primary_volume == 342_620
+        assert bib.raw_metrics["source_platform"] == "instagram"
         assert bib.raw_metrics["source_magnitude_raw"] == "342,620 帖（第三方）"
+        assert bib.raw_metrics["volume_caliber_type"] == "authoritative_seed_retained"
         assert bib.volume_caliber_note is not None
+        for derived_plat in ("youtube", "tiktok"):
+            bib_other = by_norm_plat[("biberon", derived_plat)]
+            assert bib_other.primary_volume == 0
+            assert bib_other.secondary_volume == 0
+            assert bib_other.volume_caliber_note == "未获取本平台声量，待实网采集"
+            assert bib_other.raw_metrics["source_platform"] == "instagram"
+            assert bib_other.raw_metrics["volume_caliber_type"] == "pending_platform_verify"
+            assert "source_magnitude_raw" not in bib_other.raw_metrics
 
         mom = by_norm_plat[("momcozylife", "tiktok")]
         assert mom.primary_volume == 236_750_643

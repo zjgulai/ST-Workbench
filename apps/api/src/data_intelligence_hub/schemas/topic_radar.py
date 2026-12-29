@@ -1040,6 +1040,7 @@ class SocialSeedCandidate(BaseModel):
     source_sheet: str = ""
     source_market: str = "FR"
     target_markets: list[str] = Field(default_factory=list)
+    source_platform: str | None = None
     target_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
     platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
     raw_product_line: str = ""
@@ -1079,6 +1080,7 @@ class SocialSeedParseRequest(BaseModel):
     file_base64: str | None = None
     filename: str | None = None
     source_market: str | None = None
+    source_platform: str | None = None
     target_markets: list[str] | None = None
     default_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
 
@@ -1136,6 +1138,7 @@ class SocialSeedCommitCandidate(BaseModel):
     priority_hint: str | None = None
     usage_priority: str | None = None
     applicable_categories: list[str] = Field(default_factory=list)
+    source_platform: str | None = None
     target_platforms: list[str] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
     primary_volume: int | None = None

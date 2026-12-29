@@ -22,11 +22,17 @@ import type { TopicRadarItemFilters } from "@/lib/api/topic-radar";
 import {
   COUNTRY_PRESET_VIEWS,
   DATA_ORIGIN_FILTER_OPTIONS,
+  DISCOVERY_TRACK_OPTIONS,
   FRESHNESS_FILTER_OPTIONS,
   PRODUCT_LINE_KEYS_SUFFIXED,
   SORT_OPTIONS,
   TOPIC_RADAR_PRESET_VIEWS,
+  WORKING_MOMS_SCENE_TAG,
 } from "@/lib/topic-radar";
+import {
+  V5_QUICK_FILTER_LABELS,
+  mergeV5SubcategoryOptions,
+} from "@/lib/topic-radar-v5";
 import { cn } from "@/lib/utils";
 import { Icon } from "@/components/ui/icon";
 import { Button } from "@/components/ui/button";
@@ -75,6 +81,8 @@ export type TopicRadarFiltersProps = Readonly<{
   onResetFilters: () => void;
   activePreset: string;
   onPresetChange: (presetKey: string) => void;
+  onToggleWorkingMoms?: () => void;
+  onToggleNeedsVariant?: () => void;
   presetCounts: Readonly<Record<string, number | undefined>>;
   summaryCounts?: Readonly<{
     total: number;
@@ -115,6 +123,7 @@ function countActiveAdvancedFilters(filters: TopicRadarItemFilters): number {
     "locale",
     "category_line",
     "applicable_category",
+    "discovery_track",
     "tag_type",
     "heat_trend",
     "stat_caliber",
@@ -181,6 +190,8 @@ export function TopicRadarFilters({
   onResetFilters,
   activePreset,
   onPresetChange,
+  onToggleWorkingMoms,
+  onToggleNeedsVariant,
   presetCounts,
   summaryCounts,
   viewMode,
@@ -218,6 +229,9 @@ export function TopicRadarFilters({
     canScrollRight: false,
   });
   const advancedCount = countActiveAdvancedFilters(filters);
+  const v5CategoryOptions = mergeV5SubcategoryOptions(categoryOptions);
+  const workingMomsActive = filters.scene_tag === WORKING_MOMS_SCENE_TAG;
+  const needsVariantActive = filters.needs_market_variant === true;
 
   const updateStripOverflow = useCallback(() => {
     const el = stripRef.current;
@@ -283,6 +297,38 @@ export function TopicRadarFilters({
               onPick={onPresetChange}
             />
           ))}
+          {onToggleWorkingMoms ? (
+            <button
+              type="button"
+              data-testid="preset-working-moms-btn"
+              aria-pressed={workingMomsActive}
+              onClick={onToggleWorkingMoms}
+              className={cn(
+                "inline-flex shrink-0 snap-start items-center gap-1 rounded-full px-[9px] py-[4px] text-[12px] leading-[18px] font-medium whitespace-nowrap transition-colors duration-[120ms]",
+                workingMomsActive
+                  ? "bg-[var(--brand-primary)] text-[var(--text-inverse)]"
+                  : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--border-subtle)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              <span>{V5_QUICK_FILTER_LABELS.workingMoms}</span>
+            </button>
+          ) : null}
+          {onToggleNeedsVariant ? (
+            <button
+              type="button"
+              data-testid="preset-needs-variant-btn"
+              aria-pressed={needsVariantActive}
+              onClick={onToggleNeedsVariant}
+              className={cn(
+                "inline-flex shrink-0 snap-start items-center gap-1 rounded-full px-[9px] py-[4px] text-[12px] leading-[18px] font-medium whitespace-nowrap transition-colors duration-[120ms]",
+                needsVariantActive
+                  ? "bg-[var(--brand-primary)] text-[var(--text-inverse)]"
+                  : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--border-subtle)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              <span>{V5_QUICK_FILTER_LABELS.needsMarketVariant}</span>
+            </button>
+          ) : null}
           <span
             aria-hidden="true"
             className="mx-1 h-4 w-px shrink-0 bg-[var(--border-hairline)]"
@@ -490,13 +536,22 @@ export function TopicRadarFilters({
                 placeholder="全部市场"
               />
               <SelectField
-                label="细分品类"
+                label="细分品类（21类）"
                 value={filters.applicable_category ?? ""}
                 onChange={(value) =>
                   onUpdateFilter("applicable_category", value)
                 }
-                options={categoryOptions}
+                options={v5CategoryOptions}
                 placeholder="全部细分品类"
+              />
+              <SelectField
+                label="来源轨道"
+                value={filters.discovery_track ?? ""}
+                onChange={(value) =>
+                  onUpdateFilter("discovery_track", value)
+                }
+                options={DISCOVERY_TRACK_OPTIONS}
+                placeholder="全部来源轨道"
               />
               <SelectField
                 label="语种"

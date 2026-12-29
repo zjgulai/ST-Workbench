@@ -7,7 +7,23 @@ import type {
   TopicRadarProfile,
 } from "./api/topic-radar";
 import type { MetricTileProps } from "./metric-display";
+import {
+  DISCOVERY_TRACK_OPTIONS,
+  VALID_DISCOVERY_TRACK_SET,
+  V5_PRODUCT_LINE_SUBCATEGORIES,
+  V5_SUBCATEGORIES,
+  WORKING_MOMS_SCENE_TAG,
+  formatDiscoveryTrack,
+} from "./topic-radar-v5.ts";
 import { isUUID } from "./utils.ts";
+
+export {
+  DISCOVERY_TRACK_OPTIONS,
+  V5_PRODUCT_LINE_SUBCATEGORIES,
+  V5_SUBCATEGORIES,
+  WORKING_MOMS_SCENE_TAG,
+  formatDiscoveryTrack,
+};
 
 /**
  * 15 列《欧洲社媒 Hashtag 地图及使用指南》纯逻辑工具。
@@ -848,6 +864,22 @@ export function resolveThreeStateVolumeDisplay(
           : "";
   const isLive = isLiveOriginItem(item);
   const explicitState = (item.live_verification_state ?? "").trim();
+  const rawSourceVideoCount = Number(item.source_video_count ?? 0);
+  const sourceVideoCount =
+    Number.isFinite(rawSourceVideoCount) && rawSourceVideoCount > 0
+      ? Math.floor(rawSourceVideoCount)
+      : 0;
+  const rawSamplePostCount = Number(item.raw_metrics?.sample_post_count ?? 0);
+  const samplePostCount =
+    Number.isFinite(rawSamplePostCount) && rawSamplePostCount > 0
+      ? Math.floor(rawSamplePostCount)
+      : 0;
+  const cooccurrenceCount =
+    sourceVideoCount > 0
+      ? sourceVideoCount
+      : samplePostCount > 0
+        ? samplePostCount
+        : samplePosts.length;
 
   if (isLive && primaryVolume > 0) {
     const primaryText =
@@ -875,19 +907,35 @@ export function resolveThreeStateVolumeDisplay(
     };
   }
 
+  const hasSampleEvidence =
+    explicitState === "live_sample_only" ||
+    sourceVideoCount > 0 ||
+    samplePosts.length > 0 ||
+    (isLive && secondaryVolume > 0);
   if (
-    isLive &&
     primaryVolume <= 0 &&
-    (samplePosts.length > 0 ||
-      secondaryVolume > 0 ||
-      explicitState === "live_sample_only")
+    (isLive
+      ? hasSampleEvidence
+      : explicitState === "live_sample_only" ||
+        sourceVideoCount > 0 ||
+        samplePosts.length > 0)
   ) {
+    const primaryText =
+      cooccurrenceCount > 0
+        ? `共现 ${formatCount(cooccurrenceCount) ?? cooccurrenceCount} 帖`
+        : eng > 0
+          ? `均互动 ${formatCount(eng) ?? eng}`
+          : "样本已采集";
+    const secondaryText =
+      cooccurrenceCount > 0 && eng > 0
+        ? `均互动 ${formatCount(eng) ?? eng} · 平台未公开总帖数`
+        : "平台未公开总帖数";
     return {
       state: "live_sample_only",
       dotVar: "var(--dot-info)",
       badgeLabel: "样本窗口",
-      primaryText: eng > 0 ? `均互动 ${formatCount(eng) ?? eng}` : "样本已采集",
-      secondaryText: "平台未公开总帖数",
+      primaryText,
+      secondaryText,
     };
   }
 
@@ -1346,7 +1394,7 @@ export function extractInitialFiltersFromSearch(search: string): {
   preset: string;
 } {
   const params = new URLSearchParams(search);
-  const filters: Record<string, string | number> = {};
+  const filters: Record<string, string | number | boolean> = {};
   const validLocales = new Set([
     ...Object.values(COUNTRY_LOCALE_MAP),
     "DE-de",
@@ -1413,6 +1461,7 @@ export function extractInitialFiltersFromSearch(search: string): {
     data_origin: (value) => validDataOrigins.has(value),
     freshness_status: (value) => validFreshness.has(value),
     product_line: (value) => normalizeProductLine(value).length > 0,
+    discovery_track: (value) => VALID_DISCOVERY_TRACK_SET.has(value.toLowerCase()),
     sort: (value) => validSorts.has(value),
     sort_by: (value) => validSortBys.has(value),
     sort_dir: (value) => validSortDirs.has(value),
@@ -1438,6 +1487,10 @@ export function extractInitialFiltersFromSearch(search: string): {
     "freshness_status",
     "data_origin",
     "product_line",
+    "scene_tag",
+    "discovery_track",
+    "reference_market",
+    "source_search_keyword",
     "sort",
     "sort_by",
     "sort_dir",
@@ -1460,8 +1513,18 @@ export function extractInitialFiltersFromSearch(search: string): {
         filters[key] = formatProductLineLabel(trimmed);
         continue;
       }
+      if (key === "discovery_track") {
+        filters[key] = trimmed.toLowerCase();
+        continue;
+      }
       filters[key] = trimmed;
     }
+  }
+  const rawVariantFlag = params.get("needs_market_variant")?.trim().toLowerCase();
+  if (rawVariantFlag === "true") {
+    filters.needs_market_variant = true;
+  } else if (rawVariantFlag === "false") {
+    filters.needs_market_variant = false;
   }
   if (!("country_code" in filters)) {
     const country = params.get("country")?.trim();

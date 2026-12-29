@@ -1427,6 +1427,39 @@ def _resolve_discovery_track(
     return "business_seed", raw_strategy or "three_platform_keyword_cooccurrence"
 
 
+_SINGLE_SOURCE_PLATFORM_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    ("instagram", re.compile(r"instagram|(?<![a-z0-9])ins(?![a-z0-9])", re.IGNORECASE)),
+    ("youtube", re.compile(r"youtube|(?<![a-z0-9])yt(?![a-z0-9])", re.IGNORECASE)),
+    ("tiktok", re.compile(r"tiktok|(?<![a-z0-9])(?:tk|tt)(?![a-z0-9])", re.IGNORECASE)),
+)
+
+
+def _infer_single_source_platform(
+    *,
+    explicit_source_platform: str | None = None,
+    filename: str | None = None,
+    source_dataset: str | None = None,
+    sheet_name: str | None = None,
+    is_us_tk_sheet: bool = False,
+) -> str | None:
+    if explicit_source_platform:
+        try:
+            normalized = normalize_platform(explicit_source_platform)
+        except ValueError:
+            normalized = ""
+        if normalized in AUTO_COLLECT_PLATFORMS:
+            return normalized
+    if is_us_tk_sheet:
+        return "tiktok"
+    combined = " ".join(part for part in (filename, source_dataset, sheet_name) if part)
+    if not combined:
+        return None
+    hits = [plat for plat, pattern in _SINGLE_SOURCE_PLATFORM_PATTERNS if pattern.search(combined)]
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
 def _parse_sheet_rows(
     *,
     sheet_name: str,
@@ -1436,6 +1469,7 @@ def _parse_sheet_rows(
     explicit_source_market: str | None,
     explicit_target_markets: list[str] | None,
     default_platforms: list[str],
+    explicit_source_platform: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
     warnings: list[str] = []
     non_empty_rows = [row for row in rows if row and any(_nfc(cell) for cell in row)]
@@ -1738,6 +1772,16 @@ def _parse_sheet_rows(
             raw_metrics.setdefault("increment_source", "业务原表存量验证")
             raw_metrics.setdefault("local_validation_status", "法国业务原表已核验")
 
+        detected_source_platform = _infer_single_source_platform(
+            explicit_source_platform=explicit_source_platform,
+            filename=filename,
+            source_dataset=row_dataset,
+            sheet_name=row_source_sheet,
+            is_us_tk_sheet=is_us_tk_sheet,
+        )
+        if detected_source_platform is not None:
+            raw_metrics.setdefault("source_platform", detected_source_platform)
+
         if scene_tag == "Working Moms":
             raw_metrics.setdefault(
                 "related_product_lines",
@@ -1759,6 +1803,7 @@ def _parse_sheet_rows(
                 "source_dataset": row_dataset,
                 "source_sheet": row_source_sheet,
                 "source_market": row_market,
+                "source_platform": detected_source_platform,
                 "target_markets": row_targets,
                 "target_platforms": row_platforms,
                 "platforms": row_platforms,
@@ -1816,6 +1861,7 @@ def parse_social_seeds(
     source_market: str | None = None,
     target_markets: list[str] | None = None,
     default_platforms: list[str] | None = None,
+    source_platform: str | None = None,
 ) -> dict[str, Any]:
     """解析多 Sheet .xlsx / .csv / TSV 社媒业务种子词库，返回预览响应字典。"""
     warnings: list[str] = []
@@ -1872,6 +1918,7 @@ def parse_social_seeds(
             explicit_source_market=source_market,
             explicit_target_markets=normalized_targets,
             default_platforms=resolved_platforms,
+            explicit_source_platform=source_platform,
         )
         all_candidates.extend(candidates)
         sheet_summaries.append(summary)
@@ -2167,6 +2214,22 @@ async def _upsert_social_seed_item(
         return 0, 0, 1, []
 
     is_us_tk_benchmark = bool(incoming_raw_metrics.get("us_tk_benchmark"))
+    raw_source_platform = _nfc(
+        candidate.get("source_platform") or incoming_raw_metrics.get("source_platform")
+    )
+    detected_source_platform: str | None = None
+    if raw_source_platform:
+        try:
+            normalized_sp = normalize_platform(raw_source_platform)
+        except ValueError:
+            normalized_sp = ""
+        if normalized_sp in AUTO_COLLECT_PLATFORMS:
+            detected_source_platform = normalized_sp
+    is_single_source_volume = (
+        not is_us_tk_benchmark
+        and detected_source_platform in {"instagram", "youtube", "tiktok"}
+        and (incoming_primary_volume > 0 or "source_magnitude_raw" in incoming_raw_metrics)
+    )
 
     live_origins = {DATA_ORIGIN_LIVE_HYBRID, DATA_ORIGIN_LIVE_TIKHUB, DATA_ORIGIN_LIVE_MONID}
     created = 0
@@ -2189,6 +2252,27 @@ async def _upsert_social_seed_item(
                 platform_caliber_note = "未获取本平台声量（见TT行）"
                 platform_raw_metrics = dict(incoming_raw_metrics)
                 platform_raw_metrics.pop("volume_caliber_type", None)
+        elif is_single_source_volume and detected_source_platform is not None:
+            if platform == detected_source_platform:
+                platform_primary_volume = incoming_primary_volume
+                platform_secondary_volume = incoming_secondary_volume
+                platform_caliber_note = volume_caliber_note
+                platform_raw_metrics = {
+                    **incoming_raw_metrics,
+                    "source_platform": detected_source_platform,
+                }
+                if incoming_primary_volume > 0:
+                    platform_raw_metrics["volume_caliber_type"] = "authoritative_seed_retained"
+            else:
+                platform_primary_volume = 0
+                platform_secondary_volume = 0
+                platform_caliber_note = "未获取本平台声量，待实网采集"
+                platform_raw_metrics = {
+                    **incoming_raw_metrics,
+                    "source_platform": detected_source_platform,
+                    "volume_caliber_type": "pending_platform_verify",
+                }
+                platform_raw_metrics.pop("source_magnitude_raw", None)
         else:
             platform_primary_volume = incoming_primary_volume
             platform_secondary_volume = incoming_secondary_volume
@@ -2333,6 +2417,11 @@ async def _upsert_social_seed_item(
                     existing.primary_volume = 0
                     existing.secondary_volume = 0
                     existing.volume_caliber_note = "未获取本平台声量（见TT行）"
+            elif is_single_source_volume and platform != detected_source_platform:
+                if existing.data_origin not in live_origins:
+                    existing.primary_volume = 0
+                    existing.secondary_volume = 0
+                    existing.volume_caliber_note = "未获取本平台声量，待实网采集"
             else:
                 existing_primary = int(existing.primary_volume or 0)
                 if platform_primary_volume > 0 and (
@@ -2353,7 +2442,25 @@ async def _upsert_social_seed_item(
             if platform_raw_metrics:
                 merged_metrics = dict(existing.raw_metrics or {})
                 existing_related = merged_metrics.get("related_product_lines")
-                merged_metrics.update(platform_raw_metrics)
+                if (
+                    is_single_source_volume
+                    and platform != detected_source_platform
+                    and existing.data_origin in live_origins
+                ):
+                    # 保护已实网采集的非来源平台声量与口径不被重导种子覆写。
+                    existing_caliber_type = merged_metrics.get("volume_caliber_type")
+                    existing_mag_raw = merged_metrics.get("source_magnitude_raw")
+                    merged_metrics.update(platform_raw_metrics)
+                    if existing_caliber_type is not None:
+                        merged_metrics["volume_caliber_type"] = existing_caliber_type
+                    else:
+                        merged_metrics.pop("volume_caliber_type", None)
+                    if existing_mag_raw is not None:
+                        merged_metrics["source_magnitude_raw"] = existing_mag_raw
+                else:
+                    merged_metrics.update(platform_raw_metrics)
+                    if is_single_source_volume and platform != detected_source_platform:
+                        merged_metrics.pop("source_magnitude_raw", None)
                 if is_us_tk_benchmark and platform != "tiktok":
                     merged_metrics.pop("volume_caliber_type", None)
                 if (

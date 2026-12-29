@@ -18,8 +18,10 @@ import {
   RefreshCw,
 } from "lucide-react";
 import {
+  applyTopicRadarBotMutations,
   buildTopicRadarItemQuery,
   downloadTopicRadarExport,
+  downloadV5CandidatePoolXlsx,
   fetchTopicRadarAnalytics,
   fetchTopicRadarItems,
   fetchTopicRadarMeta,
@@ -49,6 +51,7 @@ import {
   TAG_TYPES,
   TARGET_AUDIENCE_OPTIONS,
   USAGE_PRIORITIES,
+  WORKING_MOMS_SCENE_TAG,
   applyPresetViewFilter,
   buildHashtagClipboardText,
   buildHashtagGuideClipboardText,
@@ -58,6 +61,7 @@ import {
   extractPresetFromSearch,
   extractSeoImportActionFromSearch,
   formatDataOrigin,
+  formatDiscoveryTrack,
   formatHashtag,
   formatMeaning,
   formatPrimaryVolume,
@@ -99,7 +103,11 @@ import {
   ImportModal,
 } from "@/components/topic-radar/import-export-modals";
 import { KeywordBatchModal } from "@/components/topic-radar/keyword-batch-modal";
-import { SeoImportModal } from "@/components/topic-radar/seo-import-modal";
+import {
+  SeoImportModal,
+  type SeoImportModalMode,
+} from "@/components/topic-radar/seo-import-modal";
+import { SocialExpandModal } from "@/components/topic-radar/social-expand-modal";
 import {
   TopicRadarFilters,
   type TableViewMode,
@@ -185,7 +193,12 @@ function hasAnyUserFilter(filters: TopicRadarItemFilters): boolean {
     "freshness_status",
     "data_origin",
     "product_line",
+    "scene_tag",
+    "discovery_track",
+    "reference_market",
+    "source_search_keyword",
   ];
+  if (typeof filters.needs_market_variant === "boolean") return true;
   return filterKeys.some((key) => {
     const val = filters[key];
     return typeof val === "string" && val.trim().length > 0;
@@ -449,6 +462,7 @@ function TopicRadarPageContent() {
   const [exportingFormat, setExportingFormat] = useState<
     "xlsx" | "csv" | "json" | null
   >(null);
+  const [exportingV5Wide, setExportingV5Wide] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportIncludeSeoCols, setExportIncludeSeoCols] = useState(false);
@@ -463,6 +477,11 @@ function TopicRadarPageContent() {
   const [showSeoImport, setShowSeoImport] = useState(
     initialState.seoAction.open,
   );
+  const [seoImportMode, setSeoImportMode] = useState<SeoImportModalMode>(
+    initialState.seoAction.open ? "seo" : "social",
+  );
+  const [showSocialExpand, setShowSocialExpand] = useState(false);
+  const [verifyingLocal, setVerifyingLocal] = useState(false);
   const [seoImportPrefill, setSeoImportPrefill] = useState<{
     countryCode?: string;
     productLine?: string;
@@ -530,6 +549,7 @@ function TopicRadarPageContent() {
         countryCode: seoAction.countryCode,
         productLine: seoAction.productLine,
       });
+      setSeoImportMode("seo");
       setShowSeoImport(true);
     }
   }, [searchKey]);
@@ -984,9 +1004,10 @@ function TopicRadarPageContent() {
     setExploreState({ open: true, countryCode: undefined });
   }
 
-  function openSeoImportModal(): void {
+  function openSeoImportModal(mode: SeoImportModalMode = "seo"): void {
     setChooserOpen(false);
     setSeoImportPrefill({});
+    setSeoImportMode(mode);
     setShowSeoImport(true);
   }
 
@@ -996,7 +1017,107 @@ function TopicRadarPageContent() {
       countryCode: prefill.countryCode,
       productLine: prefill.productLine,
     });
+    setSeoImportMode("seo");
     setShowSeoImport(true);
+  }
+
+  function handleToggleWorkingMoms(): void {
+    setRecentlyAddedNotice(null);
+    setFilters((previous) => ({
+      ...previous,
+      scene_tag:
+        previous.scene_tag === WORKING_MOMS_SCENE_TAG
+          ? undefined
+          : WORKING_MOMS_SCENE_TAG,
+      offset: 0,
+    }));
+  }
+
+  function handleToggleNeedsVariant(): void {
+    setRecentlyAddedNotice(null);
+    setFilters((previous) => ({
+      ...previous,
+      needs_market_variant:
+        previous.needs_market_variant === true ? undefined : true,
+      offset: 0,
+    }));
+  }
+
+  async function handleExportV5Wide(): Promise<void> {
+    setExportingV5Wide(true);
+    setExportError(null);
+    setExportFeedback(null);
+    try {
+      const outcome = await downloadV5CandidatePoolXlsx();
+      setExportFeedback(
+        `已导出 ${outcome.filename}（${outcome.byteLength} 字节）`,
+      );
+    } catch (error) {
+      setExportError(getErrorMessage(error));
+    } finally {
+      setExportingV5Wide(false);
+    }
+  }
+
+  async function handleVerifyLocalItem(item: TopicRadarItem): Promise<void> {
+    setVerifyingLocal(true);
+    setDrawerError(null);
+    setDrawerFeedback(null);
+    try {
+      const response = await applyTopicRadarBotMutations({
+        mutations: [
+          {
+            action: "approve_local_variant",
+            hashtag: formatHashtag(item.hashtag_display ?? item.keyword),
+            country_code: resolveCountry(item),
+            platform: item.platform,
+          },
+        ],
+        requested_by: "mc_workbench",
+        source_channel: "mc_drawer",
+      });
+      const receipt = response.receipts[0];
+      if (!receipt || !receipt.ok) {
+        throw new Error(receipt?.message ?? "标记本地已核验失败，请稍后重试。");
+      }
+      setDrawerItem({
+        ...item,
+        status: "monitored",
+        needs_market_variant: false,
+        raw_metrics: {
+          ...item.raw_metrics,
+          local_validation_status: "当地业务方已校验转正",
+        },
+      });
+      setDrawerFeedback("已标记为本地已核验，并转入重点监测。");
+      invalidateAll();
+    } catch (error) {
+      setDrawerError(getErrorMessage(error));
+    } finally {
+      setVerifyingLocal(false);
+    }
+  }
+
+  async function handleMarkNeedsVariantItem(
+    item: TopicRadarItem,
+  ): Promise<void> {
+    setVerifyingLocal(true);
+    setDrawerError(null);
+    setDrawerFeedback(null);
+    try {
+      const updated = await updateTopicRadarItem(item.id, {
+        status: "candidate",
+      });
+      setDrawerItem(updated);
+      setDrawerFeedback(
+        "已退回候选待筛队列供当地业务方复核（当前更新接口暂未开放独立当地校验标记直写）。",
+      );
+      invalidateAll();
+    } catch (error) {
+      setDrawerError(getErrorMessage(error));
+    } finally {
+      setVerifyingLocal(false);
+    }
   }
 
   async function handleCopyPackage(): Promise<void> {
@@ -1211,6 +1332,17 @@ function TopicRadarPageContent() {
     if (filters.data_origin) {
       entries.push(`数据来源 ${dataOriginFilterLabel(filters.data_origin)}`);
     }
+    if (filters.scene_tag) {
+      entries.push(
+        `场景 ${filters.scene_tag === WORKING_MOMS_SCENE_TAG ? "职场妈妈" : filters.scene_tag}`,
+      );
+    }
+    if (filters.discovery_track) {
+      entries.push(`来源轨道 ${formatDiscoveryTrack(filters.discovery_track)}`);
+    }
+    if (filters.needs_market_variant === true) {
+      entries.push("待当地校验");
+    }
     if (filters.q) entries.push(`关键词 ${filters.q}`);
     return entries.length > 0
       ? `当前筛选：${entries.join(" · ")}`
@@ -1293,7 +1425,8 @@ function TopicRadarPageContent() {
     showImport ||
     showExport ||
     exploreState.open ||
-    showSeoImport;
+    showSeoImport ||
+    showSocialExpand;
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
@@ -1360,6 +1493,18 @@ function TopicRadarPageContent() {
                   >
                     导出标准 Excel
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="menu-export-v5-wide-xlsx-btn"
+                    className="flex w-full items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    onClick={() => {
+                      setIoMenuOpen(false);
+                      void handleExportV5Wide();
+                    }}
+                  >
+                    导出 v5 完整候选池大宽表 (.xlsx)
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -1367,9 +1512,19 @@ function TopicRadarPageContent() {
               type="button"
               variant="secondary"
               size="sm"
-              onClick={openSeoImportModal}
+              data-testid="open-social-expand-btn"
+              onClick={() => setShowSocialExpand(true)}
             >
-              从 SEO 词表生成
+              实时扩词
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="open-social-import-btn"
+              onClick={() => openSeoImportModal("social")}
+            >
+              导入社媒词表
             </Button>
             <div ref={chooserRef} className="relative">
               <Button
@@ -1414,7 +1569,7 @@ function TopicRadarPageContent() {
                     type="button"
                     role="menuitem"
                     className="flex w-full items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[13px] leading-[18px] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                    onClick={openSeoImportModal}
+                    onClick={() => openSeoImportModal("seo")}
                   >
                     从 SEO 词表生成标签
                   </button>
@@ -1449,6 +1604,8 @@ function TopicRadarPageContent() {
             onResetFilters={resetFilters}
             activePreset={activePreset}
             onPresetChange={handlePresetChange}
+            onToggleWorkingMoms={handleToggleWorkingMoms}
+            onToggleNeedsVariant={handleToggleNeedsVariant}
             presetCounts={presetCounts}
             summaryCounts={{
               total: activeTotal ?? total,
@@ -1748,6 +1905,9 @@ function TopicRadarPageContent() {
           setDrawerItem(null);
           router.push(`/briefs?item_id=${item.id}`);
         }}
+        onVerifyLocal={(item) => void handleVerifyLocalItem(item)}
+        onMarkNeedsVariant={(item) => void handleMarkNeedsVariantItem(item)}
+        verifyingLocal={verifyingLocal}
       />
 
       <KeywordBatchModal
@@ -1777,10 +1937,12 @@ function TopicRadarPageContent() {
         meta={meta}
         filterSummary={activeFilterSummary}
         exportingFormat={exportingFormat}
+        exportingV5Wide={exportingV5Wide}
         feedback={exportFeedback}
         errorText={exportError}
         onClose={() => setShowExport(false)}
         onExport={(format) => void handleExport(format)}
+        onExportV5Wide={() => void handleExportV5Wide()}
       />
 
       <ExploreModal
@@ -1797,17 +1959,24 @@ function TopicRadarPageContent() {
 
       <SeoImportModal
         open={showSeoImport}
+        initialMode={seoImportMode}
         onClose={handleCloseSeoImport}
         onCommitted={() => {
           if (hasAnyUserFilter(filters)) {
             setRecentlyAddedNotice(
-              "SEO 词表已提交，当前筛选条件可能隐藏了部分新增候选词。",
+              "词表已提交，当前筛选条件可能隐藏了部分新增候选词。",
             );
           }
           invalidateAll();
         }}
         initialCountryCode={seoImportPrefill.countryCode}
         initialProductLine={seoImportPrefill.productLine}
+      />
+
+      <SocialExpandModal
+        open={showSocialExpand}
+        onClose={() => setShowSocialExpand(false)}
+        onExpanded={invalidateAll}
       />
     </div>
   );

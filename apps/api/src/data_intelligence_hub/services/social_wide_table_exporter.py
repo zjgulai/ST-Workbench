@@ -92,6 +92,7 @@ FORBIDDEN_ENGINEERING_JARGON: Final[tuple[str, ...]] = (
     "offline_fixture", "live_monid", "live_tikhub", "manual_import", "monid_proxy",
     "out_of_scope_minor_line", "excluded_no_content", "sample_window_cooccurrence",
     "authoritative_seed_retained", "tt_sample_cumulative_plays", "us_tk_platform_total",
+    "pending_platform_verify",
 )
 
 _JARGON_REPLACEMENTS: Final[tuple[tuple[str, str], ...]] = (
@@ -100,6 +101,7 @@ _JARGON_REPLACEMENTS: Final[tuple[tuple[str, str], ...]] = (
     ("sample_window_cooccurrence", "样本窗口共现统计"),
     ("tt_sample_cumulative_plays", "实网样本视频累计播放"),
     ("out_of_scope_minor_line", "非核心小品线"),
+    ("pending_platform_verify", "未获取本平台声量，待实网采集"),
     ("us_tk_platform_total", "美国TK平台累计基准"),
     ("cross_market_variant", "欧站小语种变体"),
     ("tt_keyword_expansion", "三平台共现扩词"),
@@ -135,6 +137,7 @@ _CALIBER_TYPE_TO_ZH: Final[dict[str, str]] = {
     "sample_window_cooccurrence": "样本窗口共现统计（非全网累计总量）",
     "tt_sample_cumulative_plays": "实网样本视频累计播放量（非全网累计总量）",
     "us_tk_platform_total": "美国TK平台累计基准（需欧站本土化验证）",
+    "pending_platform_verify": "未获取本平台声量，待实网采集",
 }
 
 _BANNED_SHEET3_TAGS: Final[frozenset[str]] = frozenset({"#kidscartoon", "#reborn"})

@@ -160,6 +160,12 @@ export type TopicRadarItem = Readonly<{
   sub_scenario?: string | null;
   english_ref?: string | null;
   seo_seed_keyword?: string | null;
+  scene_tag?: string | null;
+  discovery_track?: string | null;
+  source_search_keyword?: string | null;
+  source_video_count?: number | null;
+  reference_market?: string | null;
+  needs_market_variant?: boolean | null;
   created_at: string;
   updated_at: string;
 }>;
@@ -202,6 +208,11 @@ export type TopicRadarItemFilters = Readonly<{
   page?: number;
   page_size?: number;
   product_line?: string;
+  scene_tag?: string;
+  discovery_track?: string;
+  needs_market_variant?: boolean;
+  reference_market?: string;
+  source_search_keyword?: string;
   include_seo_cols?: boolean;
 }>;
 
@@ -630,18 +641,41 @@ export type McTriageProgress = Readonly<{
   pending_count: number;
 }>;
 
+export type DedupedCrossLinePlatformBucket = Readonly<{
+  platform: string;
+  stat_caliber: string;
+  unique_tag_count: number;
+  deduped_primary_volume_sum: number;
+}>;
+
+export type DedupedCrossLineVolume = Readonly<{
+  deduped_total_unique_tuples: number;
+  raw_item_count: number;
+  excluded_item_count: number;
+  duplicate_rows_collapsed: number;
+  by_platform?: Record<string, DedupedCrossLinePlatformBucket>;
+  no_cross_line_double_count?: boolean;
+  note?: string;
+}>;
+
 export type AnalyticsSummary = Readonly<{
   generated_at: string;
   total: number;
   min_n: number;
   network_mode: string;
+  product_line?: string | null;
   topic_counts?: WorkspaceTopicCounts | null;
+  product_line_aggregation?: Record<string, unknown> | null;
   country_category_matrix: CountryCategoryMatrix;
   product_line_country_matrix?: ProductLineCountryMatrix | null;
   mc_triage_progress?: McTriageProgress | null;
   platform_caliber_breakdown: PlatformCaliberBreakdown;
   tag_type_priority_matrix: TagTypePriorityMatrix;
   channel_coverage: ChannelCoverage;
+  by_discovery_track?: Record<string, number> | null;
+  by_scene_tag?: Record<string, number> | null;
+  by_sub_category_v5?: Record<string, number> | null;
+  deduped_cross_line_volume?: DedupedCrossLineVolume | null;
 }>;
 
 const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [
@@ -665,6 +699,10 @@ const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [
   "freshness_status",
   "data_origin",
   "product_line",
+  "scene_tag",
+  "discovery_track",
+  "reference_market",
+  "source_search_keyword",
   "sort",
   "sort_by",
   "sort_dir",
@@ -680,6 +718,12 @@ export function buildTopicRadarItemQuery(
       const trimmed = raw.trim();
       if (trimmed.length > 0) params.set(key, trimmed);
     }
+  }
+  if (typeof filters.needs_market_variant === "boolean") {
+    params.set(
+      "needs_market_variant",
+      filters.needs_market_variant ? "true" : "false",
+    );
   }
   if (typeof filters.exclude_rejected === "boolean") {
     params.set("exclude_rejected", filters.exclude_rejected ? "true" : "false");
@@ -1084,5 +1128,362 @@ export function fetchTopicRadarAnalytics(
   params.set("min_n", String(minN));
   return apiFetch<AnalyticsSummary>(
     `/api/topic-radar/analytics/summary?${params.toString()}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Wave 4 (v5): Social Seeds dual-mode import, expansion & wide table export
+// ---------------------------------------------------------------------------
+
+export type SocialSeedSheetSummary = Readonly<{
+  sheet_name: string;
+  detected_header_row?: number | null;
+  detected_headers?: string[];
+  total_rows: number;
+  parsed_count: number;
+  skipped_count: number;
+  skipped?: boolean;
+  skip_reason?: string | null;
+}>;
+
+export type SocialSeedCandidate = Readonly<{
+  source_dataset?: string;
+  source_sheet?: string;
+  source_market?: string;
+  target_markets?: string[];
+  target_platforms?: string[];
+  platforms?: string[];
+  raw_product_line?: string;
+  product_line?: string | null;
+  canonical_product_line?: string | null;
+  sub_category?: string | null;
+  sub_scenario?: string | null;
+  scene_tag?: string | null;
+  word_category?: string | null;
+  tag_type?: string | null;
+  word_type?: string | null;
+  search_keyword?: string;
+  source_search_keyword?: string | null;
+  keyword?: string;
+  hashtag?: string;
+  native_language?: string;
+  needs_market_variant?: boolean;
+  reference_market?: string | null;
+  discovery_track?: string;
+  collection_strategy?: string;
+  priority_hint?: string;
+  usage_priority?: string | null;
+  source_video_count?: number;
+  country_code?: string | null;
+  locale?: string | null;
+  meaning_zh?: string | null;
+  english_ref?: string | null;
+  applicable_categories?: string[];
+  primary_volume?: number | null;
+  secondary_volume?: number | null;
+  volume_caliber_note?: string | null;
+  raw_metrics?: Record<string, unknown> | null;
+}>;
+
+export type SocialSeedQuotaEstimate = SeoQuotaEstimate;
+
+export type SocialSeedParsePayload = Readonly<{
+  raw_text?: string;
+  file_base64?: string;
+  filename?: string;
+  source_market?: string;
+  target_markets?: string[];
+  default_platforms?: string[];
+}>;
+
+export type SocialSeedParseResponse = Readonly<{
+  candidates: SocialSeedCandidate[];
+  sheet_summaries: SocialSeedSheetSummary[];
+  total_rows: number;
+  parsed_count: number;
+  skipped_count: number;
+  warnings: string[];
+  detected_headers: string[];
+  source_format: string;
+  default_platforms?: string[];
+  quota_estimate?: SocialSeedQuotaEstimate | null;
+}>;
+
+export type SocialSeedCommitPayload = Readonly<{
+  candidates: SocialSeedCandidate[];
+  platforms?: string[];
+  collect_mode?: SeoCollectMode;
+  top_n?: number;
+  auto_update_enabled?: boolean;
+  max_results?: number;
+}>;
+
+export type SocialSeedCommitResponse = Readonly<{
+  items_created: number;
+  items_updated: number;
+  items_skipped: number;
+  runs: CollectionRunResponse[];
+  collect_mode: string;
+  live_batch_capped: boolean;
+  max_live_batch_limit: number;
+}>;
+
+export function parseSocialSeeds(
+  payload: SocialSeedParsePayload | FormData,
+): Promise<SocialSeedParseResponse> {
+  if (payload instanceof FormData) {
+    return apiFetch<SocialSeedParseResponse>(
+      "/api/topic-radar/social-seeds/parse",
+      { method: "POST", body: payload },
+    );
+  }
+  return apiFetch<SocialSeedParseResponse>(
+    "/api/topic-radar/social-seeds/parse",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function commitSocialSeeds(
+  payload: SocialSeedCommitPayload,
+): Promise<SocialSeedCommitResponse> {
+  return apiFetch<SocialSeedCommitResponse>(
+    "/api/topic-radar/social-seeds/commit",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export async function downloadV5CandidatePoolXlsx(): Promise<DownloadOutcome> {
+  const path = "/api/topic-radar/export/v5-candidate-pool.xlsx";
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      method: "GET",
+      credentials: "include",
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : "网络错误";
+    throw new ApiError(0, `无法连接后端服务：${reason}`, "network_error");
+  }
+  if (!response.ok) {
+    let message = `导出失败（HTTP ${response.status}）`;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (typeof body.detail === "string" && body.detail.trim().length > 0) {
+        message = body.detail;
+      }
+    } catch {
+      // keep fallback message
+    }
+    throw new ApiError(
+      response.status,
+      message,
+      classifyApiStatus(response.status),
+    );
+  }
+  const blob = await response.blob();
+  const filename = parseFilenameFromDisposition(
+    response.headers.get("content-disposition"),
+    "v5-candidate-pool.xlsx",
+  );
+  if (typeof window !== "undefined") {
+    const objectUrl = window.URL.createObjectURL(blob);
+    const anchor = window.document.createElement("a");
+    anchor.href = objectUrl;
+    anchor.download = filename;
+    window.document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(objectUrl);
+  }
+  return { filename, byteLength: blob.size, format: "xlsx" };
+}
+
+export type Tk2yTopVideosExpandPayload = Readonly<{
+  keywords: string[];
+  region?: string;
+  target_country?: string;
+  product_line?: string;
+  sub_category?: string;
+  scene_tag?: string;
+  window_months?: number;
+  max_pages?: number;
+  include_90d_trends?: boolean;
+  dry_run?: boolean;
+}>;
+
+export type Tk2yTopVideosExpandResponse = Readonly<{
+  dry_run: boolean;
+  estimated_calls: number;
+  estimated_cost_usd: number;
+  actual_calls: number;
+  actual_cost_usd: number;
+  remaining_daily_calls: number;
+  remaining_daily_budget_usd: number;
+  transport_mode: string;
+  total_videos_fetched: number;
+  in_window_video_count: number;
+  median_play_count: number | null;
+  items_created: number;
+  items_updated: number;
+  candidates: Record<string, unknown>[];
+  warnings: string[];
+}>;
+
+export type KeywordCooccurrenceSeedInput = Readonly<{
+  search_keyword: string;
+  target_market?: string;
+  target_platforms?: string[];
+  product_line?: string;
+  sub_category?: string;
+  scene_tag?: string;
+  priority_hint?: string;
+  usage_priority?: string;
+}>;
+
+export type KeywordCooccurrenceExpandPayload = Readonly<{
+  items?: KeywordCooccurrenceSeedInput[];
+  product_line?: string;
+  country?: string;
+  country_code?: string;
+  priority?: string;
+  scene_tag?: string;
+  target_platforms?: string[];
+  enrich_yt_details?: boolean;
+  enrich_yt_p0_top_n?: number;
+  max_batch_size?: number;
+  dry_run?: boolean;
+}>;
+
+export type KeywordCooccurrenceExpandResponse = Readonly<{
+  dry_run: boolean;
+  estimated_calls: number;
+  estimated_cost_usd: number;
+  actual_calls: number;
+  actual_cost_usd: number;
+  remaining_daily_calls: number;
+  remaining_daily_budget_usd: number;
+  transport_mode: string;
+  seeds_processed: number;
+  items_created: number;
+  items_updated: number;
+  candidates: Record<string, unknown>[];
+  isolated_variant_candidates: Record<string, unknown>[];
+  per_platform_stats: Record<string, unknown>;
+  warnings: string[];
+}>;
+
+export type EuVariantSeedInput = Readonly<{
+  country_code: string;
+  native_phrase: string;
+  product_line?: string;
+  sub_category?: string;
+  scene_tag?: string;
+}>;
+
+export type EuVariantsExpandPayload = Readonly<{
+  variants?: EuVariantSeedInput[];
+  countries?: string[];
+  product_lines?: string[];
+  include_working_moms?: boolean;
+  max_calls?: number;
+  dry_run?: boolean;
+}>;
+
+export type EuVariantsExpandResponse = Readonly<{
+  dry_run: boolean;
+  variants_planned: number;
+  variants_processed: number;
+  estimated_calls: number;
+  estimated_cost_usd: number;
+  actual_calls: number;
+  actual_cost_usd: number;
+  remaining_daily_calls: number;
+  remaining_daily_budget_usd: number;
+  transport_mode: string;
+  items_created: number;
+  items_updated: number;
+  items_excluded: number;
+  verified_items: Record<string, unknown>[];
+  excluded_items: Record<string, unknown>[];
+  failed_items: Record<string, unknown>[];
+  warnings: string[];
+}>;
+
+export function expandTk2yTopVideos(
+  payload: Tk2yTopVideosExpandPayload,
+): Promise<Tk2yTopVideosExpandResponse> {
+  return apiFetch<Tk2yTopVideosExpandResponse>(
+    "/api/topic-radar/expand/tk-2y-top-videos",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function expandKeywordCooccurrence(
+  payload: KeywordCooccurrenceExpandPayload,
+): Promise<KeywordCooccurrenceExpandResponse> {
+  return apiFetch<KeywordCooccurrenceExpandResponse>(
+    "/api/topic-radar/expand/keyword-cooccurrence",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function expandEuVariants(
+  payload: EuVariantsExpandPayload,
+): Promise<EuVariantsExpandResponse> {
+  return apiFetch<EuVariantsExpandResponse>(
+    "/api/topic-radar/expand/eu-variants",
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export type BotMutationInstruction = Readonly<{
+  action: "approve_local_variant" | "update_priority" | "exclude" | "assign_scene_tag" | "add";
+  hashtag: string;
+  country_code?: string;
+  locale?: string;
+  platform?: string;
+  platforms?: string[];
+  product_line?: string;
+  sub_category?: string;
+  scene_tag?: string;
+  usage_priority?: string;
+  reason?: string;
+}>;
+
+export type BotMutationReceipt = Readonly<{
+  index: number;
+  ok: boolean;
+  action: string;
+  hashtag: string;
+  error_code?: string | null;
+  message?: string | null;
+  item_ids?: string[];
+  applied_at?: string | null;
+}>;
+
+export type BotMutationBatchPayload = Readonly<{
+  mutations: BotMutationInstruction[];
+  idempotency_key?: string;
+  requested_by?: string;
+  source_channel?: string;
+}>;
+
+export type BotMutationBatchResponse = Readonly<{
+  idempotency_key?: string | null;
+  requested_by: string;
+  source_channel: string;
+  deduped: boolean;
+  total: number;
+  succeeded: number;
+  failed: number;
+  receipts: BotMutationReceipt[];
+}>;
+
+export function applyTopicRadarBotMutations(
+  payload: BotMutationBatchPayload,
+): Promise<BotMutationBatchResponse> {
+  return apiFetch<BotMutationBatchResponse>(
+    "/api/topic-radar/bot/mutations",
+    { method: "POST", body: JSON.stringify(payload) },
   );
 }

@@ -489,12 +489,22 @@ class MonidTikhubProxyTelemetryResponse(BaseModel):
     max_cost_per_call_usd: float
 
 
+class TikhubDirectTelemetryResponse(BaseModel):
+    total_calls: int
+    succeeded_calls: int
+    failed_calls: int
+    success_rate_pct: float | None = None
+    avg_latency_ms: int | None = None
+    total_cost_usd: float
+
+
 class SourcesTelemetryResponse(BaseModel):
     workspace_id: str
     window_days: int
     generated_at: str
     tikhub_transport_mode: str
     tikhub_transport_label: str
+    tikhub_direct: TikhubDirectTelemetryResponse | None = None
     monid_tikhub_proxy: MonidTikhubProxyTelemetryResponse
     hero_kpis: TelemetryHeroKpisResponse
     usage_heatmap: list[TelemetryHeatmapCellResponse]

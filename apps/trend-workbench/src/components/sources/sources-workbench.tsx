@@ -29,6 +29,7 @@ import {
   HEATMAP_MODE_OPTIONS,
   HEATMAP_SPAN_OPTIONS,
   TELEMETRY_WINDOW_OPTIONS,
+  buildDualChannelSummary,
   buildHealthTimelineRows,
   buildProviderDonutModel,
   buildUsageHeatmapModel,
@@ -81,6 +82,11 @@ export function SourcesWorkbench() {
     () =>
       computeTotalBalanceSummary(phase2Engines, probeMutation.data?.checked_at),
     [phase2Engines, probeMutation.data?.checked_at],
+  );
+
+  const dualChannelSummary = useMemo(
+    () => buildDualChannelSummary(telemetry, phase2Engines),
+    [telemetry, phase2Engines],
   );
 
   const heatmapModel = useMemo(
@@ -354,6 +360,115 @@ export function SourcesWorkbench() {
             )
           }
         />
+      </section>
+
+      <section
+        aria-label="双通道运行与余额对比"
+        data-testid="sources-dual-channel-card"
+        className="powertools-card flex min-w-0 flex-col gap-3 p-[var(--density-card-pad)]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+              双通道运行与余额对比
+            </h2>
+            <p className="mt-0.5 text-[12px] leading-[18px] text-[var(--text-muted)]">
+              {dualChannelSummary.summaryNote}
+            </p>
+          </div>
+          <span
+            data-testid="sources-dual-channel-mode"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-[9999px] bg-[var(--bg-subtle)] px-3 py-1 text-[12px] leading-[18px] font-medium text-[var(--text-primary)]"
+          >
+            <span
+              aria-hidden="true"
+              className="status-dot"
+              style={{ backgroundColor: dualChannelSummary.modeDotColorVar }}
+            />
+            <span>{dualChannelSummary.modeLabel}</span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {dualChannelSummary.channels.map((channel) => (
+            <div
+              key={channel.channelId}
+              data-testid={`dual-channel-item-${channel.channelId}`}
+              className="flex min-w-0 flex-col gap-3 rounded-[10px] bg-[var(--bg-subtle)] p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="status-dot"
+                    style={{ backgroundColor: channel.dotColorVar }}
+                  />
+                  <span className="truncate text-[13px] leading-[20px] font-semibold text-[var(--text-primary)]">
+                    {channel.label}
+                  </span>
+                </span>
+                <span className="shrink-0 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                  {channel.roleLabel}
+                </span>
+              </div>
+
+              <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    调用次数
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-primary)]">
+                    {channel.totalCallsText}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    成功率
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-primary)]">
+                    {channel.successRateText}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    平均耗时
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-primary)]">
+                    {channel.avgLatencyText}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    累计费用
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-primary)]">
+                    {channel.totalCostText}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    实时余额
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-primary)]">
+                    {channel.balanceText}
+                  </dd>
+                </div>
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <dt className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                    成功 / 失败
+                  </dt>
+                  <dd className="m-0 text-[13px] leading-[20px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                    {channel.succeededText} / {channel.failedText}
+                  </dd>
+                </div>
+              </dl>
+
+              <p className="m-0 text-[12px] leading-[18px] text-[var(--text-muted)]">
+                {channel.noteText}
+              </p>
+            </div>
+          ))}
+        </div>
       </section>
 
       <section

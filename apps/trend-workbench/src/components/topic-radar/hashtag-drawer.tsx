@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Archive, Plus, RefreshCw, Save } from "lucide-react";
+import { CheckCircle2, HelpCircle, Archive, Plus, RefreshCw, Save } from "lucide-react";
 import type {
   ItemUpdatePayload,
   TopicRadarItem,
@@ -49,6 +49,10 @@ import {
 } from "@/lib/topic-radar";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import { sanitizeSamplePosts } from "@/lib/topic-radar-phase2";
+import {
+  resolveV5DrawerDetails,
+  sanitizeSamplePostLink,
+} from "@/lib/topic-radar-v5";
 import { VolumeDeltaPulse } from "@/components/powertools";
 import { ResizableDrawer } from "@/components/ui/ResizableDrawer";
 import { Button } from "@/components/ui/button";
@@ -103,6 +107,9 @@ export type HashtagDrawerProps = Readonly<{
   onSave: (item: TopicRadarItem, payload: ItemUpdatePayload) => void;
   onRefresh: (item: TopicRadarItem) => void;
   onCreateBrief?: (item: TopicRadarItem) => void;
+  onVerifyLocal?: (item: TopicRadarItem) => void;
+  onMarkNeedsVariant?: (item: TopicRadarItem) => void;
+  verifyingLocal?: boolean;
 }>;
 
 export function HashtagDrawer({
@@ -118,6 +125,9 @@ export function HashtagDrawer({
   onSave,
   onRefresh,
   onCreateBrief,
+  onVerifyLocal,
+  onMarkNeedsVariant,
+  verifyingLocal = false,
 }: HashtagDrawerProps) {
   const [meaningZh, setMeaningZh] = useState("");
   const [productLine, setProductLine] = useState("");
@@ -206,7 +216,15 @@ export function HashtagDrawer({
     [meta, selectedChannels],
   );
   const samplePosts = useMemo(
-    () => sanitizeSamplePosts(item?.sample_posts ?? [], 3),
+    () =>
+      sanitizeSamplePosts(item?.sample_posts ?? [], 3).map((post) => ({
+        ...post,
+        url: sanitizeSamplePostLink(post.url),
+      })),
+    [item],
+  );
+  const v5Details = useMemo(
+    () => (item ? resolveV5DrawerDetails(item) : null),
     [item],
   );
 
@@ -416,7 +434,11 @@ export function HashtagDrawer({
                       <span className="whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-muted)]">
                         查看原帖
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className="whitespace-nowrap text-[12px] leading-[18px] text-[var(--text-muted)]">
+                        原帖链接暂无
+                      </span>
+                    )}
                   </div>
                   <p className="tabular-nums text-[var(--text-muted)]">
                     作者：{post.author.length > 0 ? `@${post.author}` : "未标注作者"}
@@ -561,6 +583,161 @@ export function HashtagDrawer({
             {caliberNote ? ` · ${caliberNote}` : ""}
           </p>
         </section>
+
+        {v5Details ? (
+          <section
+            aria-label="词条溯源与本地校验"
+            data-testid="drawer-v5-decision-section"
+            className="flex flex-col gap-3 rounded-[12px] bg-[var(--bg-subtle)] p-3.5 text-[12px] leading-[18px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+                词条溯源与本地校验
+              </h3>
+              <StatusBadge variant="neutral">
+                {v5Details.discoveryTrackLabel}
+              </StatusBadge>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <div>
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  来源业务搜索词
+                </p>
+                <p className="break-words font-medium text-[var(--text-primary)]">
+                  {v5Details.sourceSearchKeyword}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  共现原帖数
+                </p>
+                <p className="tabular-nums font-medium text-[var(--text-primary)]">
+                  {v5Details.cooccurrenceCount > 0
+                    ? `${formatCount(v5Details.cooccurrenceCount) ?? v5Details.cooccurrenceCount} 帖`
+                    : "暂无"}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  人群与场景
+                </p>
+                <div className="mt-0.5 flex flex-wrap gap-1">
+                  {v5Details.isWorkingMoms ? (
+                    <StatusBadge variant="info">职场妈妈</StatusBadge>
+                  ) : v5Details.sceneTag ? (
+                    <StatusBadge variant="neutral">{v5Details.sceneTag}</StatusBadge>
+                  ) : null}
+                  {v5Details.inferredScenes.map((scene) => (
+                    <span
+                      key={scene.label}
+                      className="rounded-full bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                    >
+                      {scene.evidenceCount > 0
+                        ? `${scene.label}（${scene.evidenceCount}帖）`
+                        : scene.label}
+                    </span>
+                  ))}
+                  {!v5Details.sceneTag && v5Details.inferredScenes.length === 0 ? (
+                    <span className="text-[var(--text-secondary)]">未标注</span>
+                  ) : null}
+                </div>
+              </div>
+              <div>
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  关联核心品线（跨品线复用，量级不累加）
+                </p>
+                <p className="text-[var(--text-primary)]">
+                  {v5Details.relatedProductLines.length > 0
+                    ? v5Details.relatedProductLines.join("、")
+                    : "暂无跨品线关联"}
+                </p>
+              </div>
+            </div>
+
+            {v5Details.supplementalKeywords.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  帖子补充自然短语
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {v5Details.supplementalKeywords.map((phrase) => (
+                    <span
+                      key={phrase}
+                      className="rounded-full bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                    >
+                      {phrase}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {v5Details.usBenchmark.hasSignal ? (
+              <div className="flex flex-col gap-1 rounded-[8px] bg-[var(--bg-canvas)] px-3 py-2">
+                <p className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  美国打法参考信号
+                </p>
+                <p className="tabular-nums text-[var(--text-primary)]">
+                  两年回填视频：
+                  {v5Details.usBenchmark.backfillVideoCount !== null
+                    ? `${formatCount(v5Details.usBenchmark.backfillVideoCount) ?? v5Details.usBenchmark.backfillVideoCount} 条`
+                    : "暂无"}
+                  {v5Details.usBenchmark.totalViews !== null
+                    ? ` · 参考播放 ${formatCount(v5Details.usBenchmark.totalViews) ?? v5Details.usBenchmark.totalViews}`
+                    : ""}
+                </p>
+                <p className="text-[var(--text-secondary)]">
+                  广告生态判定：{v5Details.usBenchmark.adEcologyLabel ?? "暂无"}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+                  本地校验状态：
+                </span>
+                <StatusBadge variant={v5Details.localValidation.tone}>
+                  {v5Details.localValidation.label}
+                </StatusBadge>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="drawer-mark-local-verified-btn"
+                  disabled={
+                    saving ||
+                    verifyingLocal ||
+                    !onVerifyLocal ||
+                    (v5Details.localValidation.isVerified &&
+                      item.status === "monitored")
+                  }
+                  onClick={() => onVerifyLocal?.(item)}
+                  className="px-2 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                >
+                  <Icon icon={CheckCircle2} size={13} />
+                  标记本地已核验
+                </Button>
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  size="sm"
+                  data-testid="drawer-mark-needs-variant-btn"
+                  disabled={saving || verifyingLocal || !onMarkNeedsVariant}
+                  onClick={() => onMarkNeedsVariant?.(item)}
+                  title="将词条退回候选待筛队列，便于当地业务方复核"
+                  className="px-2 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
+                >
+                  <Icon icon={HelpCircle} size={13} />
+                  标记需本地确认
+                </Button>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         <section className="grid gap-3 sm:grid-cols-2">
           <InputField

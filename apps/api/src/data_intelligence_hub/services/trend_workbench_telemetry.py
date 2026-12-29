@@ -594,6 +594,42 @@ def _is_tikhub_402_row(row: TrendProviderUsageLedger) -> bool:
     return err == "http_402" or err.startswith("http_402_")
 
 
+def _build_tikhub_direct_telemetry(
+    window_rows: list[TrendProviderUsageLedger],
+) -> dict[str, Any]:
+    direct_rows = [
+        row
+        for row in window_rows
+        if (row.provider or "").strip().lower() == PROVIDER_TIKHUB
+        and (row.operation or "").strip().lower() != "probe_balance"
+    ]
+    total_calls = len(direct_rows)
+    succeeded_calls = sum(1 for row in direct_rows if row.succeeded)
+    failed_calls = total_calls - succeeded_calls
+    success_rate_pct = (
+        round((succeeded_calls / total_calls) * 100.0, 1)
+        if total_calls > 0
+        else None
+    )
+    latencies = [
+        max(0, int(row.latency_ms))
+        for row in direct_rows
+        if row.latency_ms is not None
+    ]
+    avg_latency_ms = (
+        int(round(sum(latencies) / len(latencies))) if latencies else None
+    )
+    total_cost_usd = round(sum(_safe_cost(row.cost_usd) for row in direct_rows), 6)
+    return {
+        "total_calls": total_calls,
+        "succeeded_calls": succeeded_calls,
+        "failed_calls": failed_calls,
+        "success_rate_pct": success_rate_pct,
+        "avg_latency_ms": avg_latency_ms,
+        "total_cost_usd": total_cost_usd,
+    }
+
+
 def _build_monid_tikhub_proxy_telemetry(
     window_rows: list[TrendProviderUsageLedger],
 ) -> tuple[dict[str, Any], bool]:
@@ -659,6 +695,7 @@ async def build_sources_telemetry(
         )
     )
     rows = list((await session.execute(stmt)).scalars().all())
+    direct_telemetry = _build_tikhub_direct_telemetry(rows)
     proxy_telemetry, has_ledger_402_fallback = _build_monid_tikhub_proxy_telemetry(rows)
     transport_mode = effective_tikhub_transport_state(
         resolved_settings,
@@ -672,6 +709,7 @@ async def build_sources_telemetry(
         "generated_at": now_utc.isoformat(),
         "tikhub_transport_mode": transport_mode,
         "tikhub_transport_label": transport_label,
+        "tikhub_direct": direct_telemetry,
         "monid_tikhub_proxy": proxy_telemetry,
         "hero_kpis": _build_hero_kpis(
             rows, now_utc=now_utc, settings=resolved_settings

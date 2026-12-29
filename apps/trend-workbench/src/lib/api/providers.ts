@@ -93,10 +93,33 @@ export type TelemetryEventRow = Readonly<{
   error_code: string | null;
 }>;
 
+export type TikHubDirectTelemetry = Readonly<{
+  total_calls: number;
+  succeeded_calls: number;
+  failed_calls: number;
+  success_rate_pct: number | null;
+  avg_latency_ms: number | null;
+  total_cost_usd: number;
+}>;
+
+export type MonidTikHubProxyTelemetry = Readonly<{
+  total_calls: number;
+  succeeded_calls: number;
+  failed_calls: number;
+  direct_402_fallback_count: number;
+  avg_latency_ms: number | null;
+  total_cost_usd: number;
+  max_cost_per_call_usd: number;
+}>;
+
 export type SourcesTelemetryResponse = Readonly<{
   workspace_id: string;
   window_days: number;
   generated_at: string;
+  tikhub_transport_mode?: string;
+  tikhub_transport_label?: string;
+  tikhub_direct?: TikHubDirectTelemetry;
+  monid_tikhub_proxy?: MonidTikHubProxyTelemetry;
   hero_kpis: TelemetryHeroKpis;
   usage_heatmap: TelemetryHeatmapCell[];
   channel_health_timeline: ChannelHealthRow[];

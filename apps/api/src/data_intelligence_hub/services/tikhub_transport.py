@@ -41,6 +41,8 @@ from data_intelligence_hub.services.monid_client import run_monid
 
 _TIKHUB_TIMEOUT_SECONDS = 30.0
 _TIKHUB_USER_AGENT = "DataIntelligenceHub-TrendWorkbench/1.0"
+_TRANSIENT_RETRY_BACKOFF_SECONDS = 2.0
+_TRANSIENT_RETRY_STATUS_CODES = frozenset({502, 503, 504})
 _MONID_PROXY_HARD_MAX_COST_USD = 0.005
 _MIN_PROXY_CONCURRENCY = 2
 _MAX_PROXY_CONCURRENCY = 4
@@ -578,6 +580,7 @@ async def _call_direct_tikhub(
     json_body: dict[str, Any] | None,
     platform: str | None,
     operation: str,
+    estimated_cost_usd: float = 0.0,
     settings: Settings,
 ) -> TikHubTransportResult:
     api_key = provider_api_key(PROVIDER_TIKHUB, settings)
@@ -596,44 +599,66 @@ async def _call_direct_tikhub(
     error_message: str | None = None
     parsed_payload: Any = None
     cleaned_params = _clean_query_params(query_params)
-    try:
-        async with build_live_http_client(
-            settings,
-            base_url=TIKHUB_BASE_URL,
-            headers=_tikhub_headers(api_key),
-            timeout=_TIKHUB_TIMEOUT_SECONDS,
-        ) as client:
-            if method == "POST":
-                response = await client.post(
-                    endpoint,
-                    params=cleaned_params or None,
-                    json=json_body or {},
-                )
+
+    for attempt in range(2):
+        http_status = None
+        error_code = None
+        error_message = None
+        parsed_payload = None
+        should_retry = False
+        try:
+            async with build_live_http_client(
+                settings,
+                base_url=TIKHUB_BASE_URL,
+                headers=_tikhub_headers(api_key),
+                timeout=_TIKHUB_TIMEOUT_SECONDS,
+            ) as client:
+                if method == "POST":
+                    response = await client.post(
+                        endpoint,
+                        params=cleaned_params or None,
+                        json=json_body or {},
+                    )
+                else:
+                    response = await client.get(
+                        endpoint,
+                        params=cleaned_params or None,
+                    )
+            http_status = response.status_code
+            if response.status_code != 200:
+                error_code = f"http_{response.status_code}"
+                error_message = f"TikHub 直连返回 HTTP {response.status_code}"
+                should_retry = response.status_code in _TRANSIENT_RETRY_STATUS_CODES
             else:
-                response = await client.get(
-                    endpoint,
-                    params=cleaned_params or None,
-                )
-        http_status = response.status_code
-        if response.status_code != 200:
-            error_code = f"http_{response.status_code}"
-            error_message = f"TikHub 直连返回 HTTP {response.status_code}"
-        else:
-            try:
-                parsed = response.json()
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, dict):
-                parsed_payload = parsed
-            else:
-                error_code = "invalid_json"
-                error_message = "TikHub 直连返回非法 JSON"
-    except httpx.HTTPError as exc:
-        error_code = f"network_error:{exc.__class__.__name__}"[:100]
-        error_message = f"TikHub 直连网络异常：{exc.__class__.__name__}"
+                try:
+                    parsed = response.json()
+                except ValueError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    parsed_payload = parsed
+                else:
+                    error_code = "invalid_json"
+                    error_message = "TikHub 直连返回非法 JSON"
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            error_code = f"network_error:{exc.__class__.__name__}"[:100]
+            error_message = f"TikHub 直连网络异常：{exc.__class__.__name__}"
+            should_retry = True
+        except httpx.HTTPError as exc:
+            error_code = f"network_error:{exc.__class__.__name__}"[:100]
+            error_message = f"TikHub 直连网络异常：{exc.__class__.__name__}"
+
+        if parsed_payload is not None or not should_retry or attempt == 1:
+            break
+        if _TRANSIENT_RETRY_BACKOFF_SECONDS > 0:
+            await asyncio.sleep(_TRANSIENT_RETRY_BACKOFF_SECONDS)
 
     latency_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
     succeeded = parsed_payload is not None
+    actual_cost = (
+        round(max(0.0, float(estimated_cost_usd)), 6)
+        if (succeeded and operation != "probe_balance")
+        else 0.0
+    )
     await record_provider_usage(
         provider=PROVIDER_TIKHUB,
         operation=operation,
@@ -641,7 +666,7 @@ async def _call_direct_tikhub(
         endpoint=endpoint,
         http_status=http_status,
         succeeded=succeeded,
-        cost_usd=0.0,
+        cost_usd=actual_cost,
         latency_ms=latency_ms,
         error_code=error_code,
     )
@@ -666,7 +691,7 @@ async def _call_direct_tikhub(
         pagination_token=normalized["pagination_token"],
         cursor=normalized["cursor"],
         has_more=normalized["has_more"],
-        cost_usd=0.0,
+        cost_usd=actual_cost,
         latency_ms=latency_ms,
         direct_402_fallback=False,
         error_code=None,
@@ -722,6 +747,7 @@ async def call_tikhub_endpoint(
                 json_body=json_body,
                 platform=platform,
                 operation=operation,
+                estimated_cost_usd=estimated_cost_usd,
                 settings=resolved,
             )
 
@@ -770,6 +796,7 @@ async def call_tikhub_endpoint(
             json_body=json_body,
             platform=platform,
             operation=operation,
+            estimated_cost_usd=estimated_cost_usd,
             settings=resolved,
         )
         if direct_result.http_status == 402:

@@ -1,6 +1,7 @@
 import type {
   ChannelHealthRow,
   ProviderDistributionRow,
+  SourcesTelemetryResponse,
   TelemetryEventRow,
   TelemetryHeatmapCell,
 } from "@/lib/api/providers";
@@ -740,4 +741,210 @@ export function formatEventOperation(
     return `${inferPlatformPrefixFromOp(raw)}话题数据采集`;
   }
   return sanitizeTelemetryText(raw, "话题数据采集");
+}
+
+export type DualChannelCardItem = Readonly<{
+  channelId: "tikhub_direct" | "monid_tikhub_proxy";
+  label: string;
+  roleLabel: string;
+  dotColorVar: string;
+  totalCallsText: string;
+  succeededText: string;
+  failedText: string;
+  successRateText: string;
+  avgLatencyText: string;
+  totalCostText: string;
+  balanceText: string;
+  noteText: string;
+}>;
+
+export type DualChannelSummary = Readonly<{
+  modeLabel: string;
+  modeDotColorVar: string;
+  fallbackCount: number;
+  summaryNote: string;
+  channels: readonly DualChannelCardItem[];
+}>;
+
+const TRANSPORT_MODE_DIRECT = new Set<string>(["auto_direct", "direct_only"]);
+const TRANSPORT_MODE_PROXY = new Set<string>([
+  "auto_fallback_monid",
+  "monid_proxy_first",
+]);
+const ENV_SECRET_NAME_REGEX =
+  /\b(?:TIKHUB|MONID|EXA)_(?:API_KEY|TOKEN|SECRET)\b/i;
+
+function resolveEngineBalanceText(
+  phase2Engines: Phase2LiveEngines | null | undefined,
+  provider: string,
+): string {
+  const engine = (phase2Engines?.engines ?? []).find(
+    (entry) => entry.provider.trim().toLowerCase() === provider,
+  );
+  if (
+    engine &&
+    typeof engine.balance_usd === "number" &&
+    Number.isFinite(engine.balance_usd)
+  ) {
+    return formatUsdAmount(engine.balance_usd);
+  }
+  return "待刷新核查";
+}
+
+function resolveTransportDisplay(
+  telemetry: SourcesTelemetryResponse | null | undefined,
+  fallbackCount: number,
+): Readonly<{
+  modeLabel: string;
+  modeDotColorVar: string;
+  summaryNote: string;
+  isProxyActive: boolean;
+}> {
+  if (!telemetry) {
+    return {
+      modeLabel: "待查询",
+      modeDotColorVar: "var(--dot-neutral)",
+      summaryNote: "等待读取通道调用统计与账户余额。",
+      isProxyActive: false,
+    };
+  }
+
+  const rawMode = (telemetry.tikhub_transport_mode ?? "").trim().toLowerCase();
+  if (TRANSPORT_MODE_PROXY.has(rawMode)) {
+    return {
+      modeLabel: "备用代理运行中",
+      modeDotColorVar: "var(--dot-warning)",
+      summaryNote:
+        fallbackCount > 0
+          ? `近期已触发 ${formatCount(fallbackCount)} 次直连 402 切换，由备用代理持续承接请求。`
+          : "当前由备用代理通道承接采集请求，持续追踪可用余额与单次费用。",
+      isProxyActive: true,
+    };
+  }
+
+  if (TRANSPORT_MODE_DIRECT.has(rawMode)) {
+    return {
+      modeLabel: "TikHub 直连优先 · 备用代理热备",
+      modeDotColorVar: "var(--dot-healthy)",
+      summaryNote:
+        fallbackCount > 0
+          ? `主通道优先直连，统计窗口内曾触发 ${formatCount(fallbackCount)} 次备用代理切换。`
+          : "主通道优先直连承接采集请求，备用代理通道保持热备。",
+      isProxyActive: false,
+    };
+  }
+
+  const rawLabel = (telemetry.tikhub_transport_label ?? "").trim();
+  const safeLabel =
+    rawLabel.length > 0 &&
+    !SNAKE_CASE_TOKEN_REGEX.test(rawLabel) &&
+    !ENV_SECRET_NAME_REGEX.test(rawLabel) &&
+    !TRANSPORT_MODE_DIRECT.has(rawLabel.toLowerCase()) &&
+    !TRANSPORT_MODE_PROXY.has(rawLabel.toLowerCase())
+      ? sanitizeTelemetryText(rawLabel, "")
+      : "";
+
+  return {
+    modeLabel: safeLabel || "通道模式待确认",
+    modeDotColorVar: "var(--dot-neutral)",
+    summaryNote: "按统计窗口汇总主通道与备用代理的调用、耗时、费用及余额。",
+    isProxyActive: false,
+  };
+}
+
+function formatSuccessRate(
+  totalCalls: number,
+  succeededCalls: number,
+  explicitRatePct?: number | null,
+): string {
+  if (
+    typeof explicitRatePct === "number" &&
+    Number.isFinite(explicitRatePct)
+  ) {
+    return formatQuotaPercent(explicitRatePct);
+  }
+  if (totalCalls <= 0) return "暂无请求";
+  return formatQuotaPercent((succeededCalls / totalCalls) * 100);
+}
+
+export function buildDualChannelSummary(
+  telemetry: SourcesTelemetryResponse | null | undefined,
+  phase2Engines: Phase2LiveEngines | null | undefined,
+): DualChannelSummary {
+  const direct = telemetry?.tikhub_direct;
+  const proxy = telemetry?.monid_tikhub_proxy;
+  const fallbackCount =
+    proxy &&
+    typeof proxy.direct_402_fallback_count === "number" &&
+    Number.isFinite(proxy.direct_402_fallback_count)
+      ? Math.max(0, Math.round(proxy.direct_402_fallback_count))
+      : 0;
+
+  const mode = resolveTransportDisplay(telemetry, fallbackCount);
+
+  const directChannel: DualChannelCardItem = {
+    channelId: "tikhub_direct",
+    label: "TikHub 直连通道",
+    roleLabel: mode.isProxyActive ? "主通道待恢复" : "主通道",
+    dotColorVar: mode.isProxyActive
+      ? "var(--dot-neutral)"
+      : direct && direct.failed_calls > 0 && direct.succeeded_calls === 0
+        ? "var(--dot-danger)"
+        : "var(--dot-healthy)",
+    totalCallsText: direct ? `${formatCount(direct.total_calls)} 次` : "待查询",
+    succeededText: direct
+      ? `${formatCount(direct.succeeded_calls)} 次`
+      : "待查询",
+    failedText: direct ? `${formatCount(direct.failed_calls)} 次` : "待查询",
+    successRateText: direct
+      ? formatSuccessRate(
+          direct.total_calls,
+          direct.succeeded_calls,
+          direct.success_rate_pct,
+        )
+      : "待查询",
+    avgLatencyText: direct ? formatLatencyMs(direct.avg_latency_ms) : "待查询",
+    totalCostText: direct ? formatUsdFixed(direct.total_cost_usd, 4) : "待查询",
+    balanceText: resolveEngineBalanceText(phase2Engines, "tikhub"),
+    noteText:
+      direct && direct.failed_calls > 0
+        ? "含未完成或余额受限请求，按成功调用计费"
+        : "主用直连链路，按成功调用计费",
+  };
+
+  const proxyChannel: DualChannelCardItem = {
+    channelId: "monid_tikhub_proxy",
+    label: "Monid 备用代理通道",
+    roleLabel: mode.isProxyActive ? "承接中" : "备用热备",
+    dotColorVar: mode.isProxyActive
+      ? "var(--dot-warning)"
+      : proxy && proxy.total_calls > 0
+        ? "var(--dot-info)"
+        : "var(--dot-neutral)",
+    totalCallsText: proxy ? `${formatCount(proxy.total_calls)} 次` : "待查询",
+    succeededText: proxy
+      ? `${formatCount(proxy.succeeded_calls)} 次`
+      : "待查询",
+    failedText: proxy ? `${formatCount(proxy.failed_calls)} 次` : "待查询",
+    successRateText: proxy
+      ? formatSuccessRate(proxy.total_calls, proxy.succeeded_calls)
+      : "待查询",
+    avgLatencyText: proxy ? formatLatencyMs(proxy.avg_latency_ms) : "待查询",
+    totalCostText: proxy ? formatUsdFixed(proxy.total_cost_usd, 4) : "待查询",
+    balanceText: resolveEngineBalanceText(phase2Engines, "monid"),
+    noteText:
+      fallbackCount > 0
+        ? `已承接 ${formatCount(fallbackCount)} 次直连 402 切换请求`
+        : proxy && proxy.max_cost_per_call_usd > 0
+          ? `单次最高费用 ${formatUsdFixed(proxy.max_cost_per_call_usd, 4)}`
+          : "主通道受限时自动热备接管",
+  };
+
+  return {
+    modeLabel: mode.modeLabel,
+    modeDotColorVar: mode.modeDotColorVar,
+    fallbackCount,
+    summaryNote: mode.summaryNote,
+    channels: [directChannel, proxyChannel],
+  };
 }

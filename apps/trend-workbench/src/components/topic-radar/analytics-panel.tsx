@@ -14,6 +14,11 @@ import {
   formatCaliberMetric,
   platformNativeTitle,
 } from "@/lib/topic-radar-analytics";
+import {
+  V5_SUBCATEGORIES,
+  WORKING_MOMS_SCENE_TAG,
+  formatDiscoveryTrack,
+} from "@/lib/topic-radar-v5";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 import {
   DiscreteMatrixHeatmap,
@@ -623,6 +628,88 @@ export function AnalyticsPanel({
           </p>
         </section>
       </div>
+
+      <section
+        aria-label="细分品类、职场妈妈专题与去重口径"
+        data-testid="analytics-v5-breakdown-card"
+        className="flex flex-col gap-3 rounded-[12px] bg-[var(--bg-subtle)] p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[13px] leading-[18px] font-semibold text-[var(--text-primary)]">
+            21 细分品类、职场妈妈专题与来源轨道分布
+          </p>
+          <span className="text-[12px] leading-[18px] text-[var(--text-secondary)]">
+            同一标签跨品线可复用，汇总声量已去重不累加
+          </span>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+              21 细分品类覆盖
+            </span>
+            <span className="tabular-nums text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+              {analytics.by_sub_category_v5
+                ? `${V5_SUBCATEGORIES.filter((sub) => (analytics.by_sub_category_v5?.[sub] ?? 0) > 0).length} / ${V5_SUBCATEGORIES.length} 类已备词`
+                : "待汇总"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+              职场妈妈专题
+            </span>
+            <span className="tabular-nums text-[15px] leading-[22px] font-semibold text-[var(--brand-primary)]">
+              {typeof analytics.by_scene_tag?.[WORKING_MOMS_SCENE_TAG] === "number"
+                ? `${formatCount(analytics.by_scene_tag[WORKING_MOMS_SCENE_TAG]) ?? "0"} 条`
+                : "待汇总"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] leading-[16px] text-[var(--text-muted)]">
+              跨品线去重唯一组
+            </span>
+            <span className="tabular-nums text-[15px] leading-[22px] font-semibold text-[var(--text-primary)]">
+              {analytics.deduped_cross_line_volume
+                ? `${formatCount(analytics.deduped_cross_line_volume.deduped_total_unique_tuples) ?? "0"} 组（已折叠 ${formatCount(analytics.deduped_cross_line_volume.duplicate_rows_collapsed) ?? "0"} 条复用）`
+                : "待汇总"}
+            </span>
+          </div>
+        </div>
+
+        {analytics.by_discovery_track &&
+        Object.keys(analytics.by_discovery_track).length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5 text-[12px] leading-[18px]">
+            <span className="text-[var(--text-muted)]">来源轨道：</span>
+            {Object.entries(analytics.by_discovery_track)
+              .filter(([, count]) => count > 0)
+              .map(([track, count]) => (
+                <span
+                  key={track}
+                  className="rounded-full bg-[var(--bg-canvas)] px-2 py-0.5 tabular-nums text-[11px] text-[var(--text-secondary)]"
+                >
+                  {formatDiscoveryTrack(track)} {formatCount(count) ?? count}
+                </span>
+              ))}
+          </div>
+        ) : null}
+
+        {analytics.by_sub_category_v5 ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5 text-[11px] leading-[16px]">
+            <span className="text-[var(--text-muted)]">细分品类词数：</span>
+            {V5_SUBCATEGORIES.map((sub) => {
+              const cnt = analytics.by_sub_category_v5?.[sub] ?? 0;
+              return (
+                <span
+                  key={sub}
+                  className="rounded-full bg-[var(--bg-canvas)] px-2 py-0.5 tabular-nums text-[var(--text-secondary)]"
+                >
+                  {sub} {formatCount(cnt) ?? cnt}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+      </section>
     </div>
   );
 }
