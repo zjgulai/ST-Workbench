@@ -124,6 +124,8 @@ services:
       NEXT_TELEMETRY_DISABLED: "1"
       PORT: "3000"
       NEXT_PUBLIC_BASE_PATH: ""
+      # middleware 真实验签需要与 api 使用同一签名密钥。
+      JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET is required}
     healthcheck:
       # 前缀为空，探针直接探 /tasks。用运行时变量拼路径，与生产探针同源逻辑。
       test:

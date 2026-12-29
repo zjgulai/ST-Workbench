@@ -92,7 +92,7 @@ async def db_env() -> AsyncIterator[tuple[async_sessionmaker[AsyncSession], uuid
 
 
 def test_scene_inference_multilingual_five_scenes() -> None:
-    posts = [
+    posts: list[dict[str, Any]] = [
         {
             "title": "Reprise du travail et pumping at work avec crèche",
             "desc": "Mon organisation de la charge mentale #allaitement",

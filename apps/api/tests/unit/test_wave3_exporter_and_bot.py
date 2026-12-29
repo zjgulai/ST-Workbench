@@ -594,7 +594,7 @@ async def test_feishu_bot_mutations_all_actions_validation_and_idempotency(
 ) -> None:
     session, workspace = db_session
 
-    batch = [
+    batch: list[dict[str, Any]] = [
         # 1. Valid add: French Working Moms cross-line
         {
             "action": "add",

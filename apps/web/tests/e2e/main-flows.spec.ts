@@ -1229,6 +1229,10 @@ test.describe("MVP workspace routes", () => {
     await reportDetail
       .getByRole("button", { name: "发送报告", exact: true })
       .click();
+    await page
+      .getByRole("dialog", { name: "确认发送报告" })
+      .getByRole("button", { name: "确认发送", exact: true })
+      .click();
     await expect(
       reportDetail.getByRole("button", { name: "已发送", exact: true }),
     ).toBeDisabled();
@@ -1316,7 +1320,10 @@ test.describe("MVP workspace routes", () => {
     await page
       .getByLabel("Description")
       .fill("生产 E2E 创建的竞品采集项目，用于验证项目页、筛选和业务域跳转。");
-    await page.getByRole("button", { name: "创建" }).click();
+    await page
+      .getByRole("dialog", { name: "创建项目" })
+      .getByRole("button", { name: "创建", exact: true })
+      .click();
     await expect(page.getByText(`${projectName}已创建。`)).toBeVisible();
     await page.getByPlaceholder("搜索项目、域、状态").fill(projectName);
     const projectCard = visibleArticleByText(page, projectName);
@@ -1531,10 +1538,10 @@ test.describe("MVP workspace routes", () => {
     await page.goto("/automation");
     await page.getByRole("button", { name: "结构预检", exact: true }).click();
     await expect(page.getByRole("heading", { name: "浏览器诊断与执行器边界" })).toBeVisible();
+    await page.getByLabel("公开网页 URL").fill("https://example.com/app");
     await page
       .getByLabel("我确认目标为公开可访问页面或公开 API，采集分析不涉及登录态、验证码绕过或未授权数据访问。")
       .check();
-    await page.getByLabel("公开网页 URL").fill("https://example.com/app");
     await page.getByRole("button", { name: "生成结构预检" }).click();
     await expect(
       page.getByRole("heading", { name: "公开网页结构预检结果" }),
@@ -1673,6 +1680,10 @@ test.describe("MVP workspace routes", () => {
     await page.getByRole("button", { name: "生成告警事件" }).last().click();
     await expect(page.getByText("已创建告警事件 1 条")).toBeVisible();
     await page.getByRole("button", { name: "发送邮件告警" }).last().click();
+    await page
+      .getByRole("dialog", { name: "确认发送邮件告警" })
+      .getByRole("button", { name: "确认发送邮件告警", exact: true })
+      .click();
     await expect(page.getByText("已发送邮件告警")).toBeVisible();
   });
 
@@ -1923,9 +1934,12 @@ test.describe("MVP workspace routes", () => {
     await inbox.locator("select").selectOption("all");
     await inbox.getByRole("button", { name: "Unread", exact: true }).click();
 
-    await page.getByLabel("报告 站内通知").click();
+    await expect(page.getByLabel("报告 站内通知")).toBeDisabled();
+    await page.getByLabel("免打扰时段").click();
     await page.getByRole("button", { name: "保存偏好" }).click();
-    await expect(page.getByText("通知偏好已保存")).toBeVisible();
+    await expect(
+      page.getByText("本机界面偏好已保存，站内和邮件投递未改变。"),
+    ).toBeVisible();
 
     const notificationCard = page
       .locator("article")
@@ -2118,6 +2132,7 @@ test.describe("workflow planner local mock acceptance", () => {
     await page.getByRole("button", { name: "上一步" }).click();
     await page.getByRole("button", { name: "上一步" }).click();
     await page.getByRole("button", { name: "上一步" }).click();
+    page.once("dialog", (dialog) => void dialog.accept());
     await page.locator("#planner-mode-periodic_monitoring").check();
     await expect(
       page.locator('[data-project-filter-applied="false"]'),

@@ -4288,7 +4288,7 @@ function withEvidenceTrace(
   };
 }
 
-export function getMockReports(): Report[] {
+function buildDefaultMockReport(): Report {
   const intelligence = getMockIntelligence();
   const content = [
     "# AI Scrapy Tools 日报 — 2026-06-11",
@@ -4310,25 +4310,29 @@ export function getMockReports(): Report[] {
     `   情报 ID：${intelligence[1].id}`,
     `   证据数：${intelligence[1].evidenceCount}`,
   ].join("\n");
-  return [
-    {
-      id: "report_daily_20260611",
-      workspaceId: "workspace_mock",
-      projectId: "project_osint",
-      reportType: "daily",
-      title: "AI Scrapy Tools 日报 — 2026-06-11",
-      content,
-      status: "generated",
-      periodStart: "2026-06-11T00:00:00.000Z",
-      periodEnd: "2026-06-11T08:30:00.000Z",
-      createdAt: "2026-06-11T08:30:00.000Z",
-      deliveredChannels: [],
-      skippedChannels: {},
-      idempotencyReplayed: false,
-      idempotencyScope: null,
-      idempotencyKeyHash: null,
-    },
-  ];
+  return {
+    id: "report_daily_20260611",
+    workspaceId: "workspace_mock",
+    projectId: "project_osint",
+    reportType: "daily",
+    title: "AI Scrapy Tools 日报 — 2026-06-11",
+    content,
+    status: "generated",
+    periodStart: "2026-06-11T00:00:00.000Z",
+    periodEnd: "2026-06-11T08:30:00.000Z",
+    createdAt: "2026-06-11T08:30:00.000Z",
+    deliveredChannels: [],
+    skippedChannels: {},
+    idempotencyReplayed: false,
+    idempotencyScope: null,
+    idempotencyKeyHash: null,
+  };
+}
+
+const mockGeneratedReports: Report[] = [];
+
+export function getMockReports(): Report[] {
+  return [buildDefaultMockReport(), ...mockGeneratedReports];
 }
 
 const mockReportAuditEvents: ReportAuditEvent[] = [
@@ -4367,14 +4371,14 @@ const mockReportSubscriptions: ReportSubscription[] = [
 const mockReportSubscriptionRuns: ReportSubscriptionRun[] = [];
 
 export function createMockGeneratedReport(input: ReportGenerateInput): Report {
-  const base = getMockReports()[0];
+  const base = buildDefaultMockReport();
   const project = input.projectId
     ? getMockProjects().find((item) => item.id === input.projectId)
     : null;
   const periodEnd = input.periodEnd ?? new Date().toISOString();
   const periodStart = input.periodStart ?? base.periodStart;
   const titlePrefix = project?.name ?? "全局";
-  const report = {
+  const report: Report = {
     ...base,
     id: `report_daily_${Date.now()}`,
     projectId: input.projectId ?? null,
@@ -4384,6 +4388,7 @@ export function createMockGeneratedReport(input: ReportGenerateInput): Report {
     periodStart,
     createdAt: new Date().toISOString(),
   };
+  mockGeneratedReports.push(report);
   mockReportAuditEvents.push({
     id: `audit_${report.id}_generated`,
     workspaceId: report.workspaceId,
@@ -4440,6 +4445,12 @@ export function createMockReportAuditEvent(
     createdAt: new Date().toISOString(),
   };
   mockReportAuditEvents.push(event);
+  if (eventType === "sent") {
+    const generated = mockGeneratedReports.find((item) => item.id === reportId);
+    if (generated) {
+      generated.status = "sent";
+    }
+  }
   return event;
 }
 
