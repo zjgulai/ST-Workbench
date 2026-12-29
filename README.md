@@ -1,6 +1,6 @@
 ---
 name: data-intelligence-hub-readme
-description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒工作台 apps/trend-workbench :3002 / geo.luteos.com，v4.2 Powertools Craft 64px 五项顶栏胶囊壳层 + 双原型布局纪律 + Crisp Light/Slate Dark 单调蓝阶双主题 + 双密度；工程采集控制台 apps/scraper-console :3001 + FastAPI 后端 apps/api :8000），覆盖社媒 SEO 选词、欧洲 6 国 + Global × 5 大品线 15 细分品类、紧凑 #Hashtag 与飞书《欧洲SEO关键词》FSM 三档自主导入、MC 键盘极速分拣与外置底栏可调宽抽屉、/sources 分时遥测仪表盘、TikHub + Monid + Exa 三引擎实网采集与配额熔断账本、内容洞察四页 Wave R2/R3 精修，以及本地启动、PostgreSQL 迁移、质量检查命令与文档导航。"
+description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒工作台 apps/trend-workbench :3002 / geo.luteos.com，v5.0 社媒原生双轨扩词 + 5 大核心品线 21 细分品类 + 职场妈妈跨品线人群池 + 双通道直连/代理热备；Powertools Craft 64px 五项顶栏胶囊壳层 + Crisp Light/Slate Dark 单调蓝阶双主题；工程采集控制台 apps/scraper-console :3001 + FastAPI 后端 apps/api :8000），覆盖多 Sheet 社媒种子导入与 4-Sheet 业务大宽表导出、跨界高播噪音护栏、飞书机器人幂等变更、幂等生产快照融合、TikHub + Monid + Exa 三引擎与配额熔断账本、本地启动、PostgreSQL 迁移、质量检查命令与文档导航。"
 ---
 
 # ST-Workbench（Social Trend Workbench）
@@ -14,7 +14,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 | **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.2 Powertools Craft (Surgical Polish) 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；采用双原型布局纪律（概览/档案/遥测看板页 3 `HeroKpiCard` vs 高频表格与作业页无大 KPI 卡的紧凑摘要条），支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
 | **工程采集控制台** | `apps/scraper-console` | `:3001` | 研发 / 运维 / 采集治理：平台目录、任务与运行记录、Provider 状态与通道运维 |
 | **统一后端 API** | `apps/api` | `:8000` | FastAPI、collector 抽象层、话题雷达服务、三引擎 Provider 与配额熔断账本 |
-| **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612290077` |
+| **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612290077`（含 v5.0 社媒原生扩词与跨市场变体字段） |
 
 两个前端共享同一个 FastAPI 后端与 PostgreSQL 数据库。`apps/trend-workbench` 的浏览器请求统一走同源相对路径 `/api/*`，由运行时 Route Handler 代理到 `API_INTERNAL_URL`。
 
@@ -25,20 +25,21 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 - **抢占搜索入口**：围绕欧洲 6 国（`UK` / `FR` / `DE` / `IT` / `ES` / `PL`）+ `Global` 的母婴原生搜索词与社媒标签，统一服务红人营销、社媒广告、官方社媒、UGC、Campaign 与 PR 传播六大渠道。
 - **不做跨语言机翻——“翻译了就变味了”**：机器直译不符合当地用户的真实搜索与打标习惯。系统原样保留母语原生变音字符（德语 `ä ö ü ß`、法语/西语 `é è ê ñ ç`、波兰语 `ł ą ę ś ć ó ż ź` 等），禁止把自动机翻文本写回 `Hashtag`；最终选词由各品线 MC 结合原帖语境人工核对。
 
-### 市场 × 品线 × 15 细分品类
+### 市场 × 品线 × 21 细分品类与「职场妈妈」人群池
 
-- **7 个市场口径**：`UK` 英国、`FR` 法国、`DE` 德国、`IT` 意大利、`ES` 西班牙、`PL` 波兰、`Global` 全球。
-- **5 大品线（P0 / P1）× 15 细分品类**：
+- **7 个市场口径 + 美国打法参考**：`UK` 英国、`FR` 法国、`DE` 德国、`IT` 意大利、`ES` 西班牙、`PL` 波兰、`Global` 全球（另保留 `US` 美国 TikTok 两年爆款参考信号，不混入欧站本土声量）。
+- **5 大核心品线（P0 / P1）× 21 细分品类**（v5.0 扩展，兼容既有 15 类 `meta` 字典）：
 
-| 品线 | 优先级 | 细分品类（共 15 个） |
+| 品线 | 优先级 | 细分品类（共 21 个） |
 |---|---|---|
 | **吸奶器(P0)** | P0 | 吸奶器、乳房按摩仪 |
-| **喂养(P0)** | P0 | 奶瓶清洗机、奶瓶消毒机、暖奶器 |
-| **婴幼儿(P0)** | P0 | 婴儿监视器、白噪音机、吸鼻器 |
-| **服纺(P1)** | P1 | 哺乳内衣、吸奶器内衣、托腹带、瑜伽球 |
-| **家纺与出行(P1)** | P1 | 婴儿背带、孕妇枕、婴儿推车 |
+| **喂养(P0)** | P0 | 奶瓶清洗机、奶瓶消毒机、暖奶器、冻奶壶与储奶、餐椅 |
+| **婴幼儿(P0)** | P0 | 婴儿监视器、白噪音机、吸鼻器、体温贴与体温计 |
+| **服纺(P1)** | P1 | 哺乳内衣、吸奶器内衣、托腹带、瑜伽球、家纺与孕产织物 |
+| **家纺与出行(P1)** | P1 | 婴儿背带、孕妇枕、婴儿推车、尿布桶与换尿布、摇椅与安抚椅 |
 
-- **紧凑 `#Hashtag` 零空格展示与导出（不改写原语与 `seo_seed_keyword`）**：`Hashtag` 展示与 15/19 列 Excel 首列统一去除内部空格与连字符（保留全部欧洲原生变音字符，如 `#mouchebébé`、`#KarmieniePiersią`），Instagram 检索使用紧凑词干对接 Monid/TikHub/Apify，同时在 `来源SEO关键词` 列原样保留原始带空格的 `seo_seed_keyword`；并提供幂等库内紧缩工具 `compact_spaced_topic_items`。
+- **「职场妈妈」（`Working Moms`）跨品线超级人群池**：同一标签可关联多条核心品线复用（`related_product_lines`），**跨品线汇总时声量严格按 `(keyword, platform, country)` 去重，绝不重复累加**；非核心小品线（如玩具早教）及跨界高播噪音词由护栏自动拦截隔离。
+- **紧凑 `#Hashtag` 零空格展示与导出（不改写原语与 `seo_seed_keyword`）**：`Hashtag` 展示与 Excel 首列统一去除内部空格与连字符（保留全部欧洲原生变音字符，如 `#mouchebébé`、`#KarmieniePiersią`），NFC 变音双拼（如 `#mamanorganisee` 与 `#mamanorganisée`）独立共存；来源业务词原样保留，并提供幂等库内紧缩工具 `compact_spaced_topic_items`。
 
 ### v4.2 Powertools Craft 界面与交互架构
 
@@ -49,18 +50,20 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 
 ### 核心业务闭环
 
-1. **飞书《欧洲SEO关键词》框选粘贴转 Hashtag（`seoImportMachine` 三档自主权）**
-   - 在飞书只读表《欧洲SEO关键词》中框选多行直接复制粘贴，或上传 `.xlsx` / `.csv` / `.tsv`；自动识别中文表头或无表头列位，并经 `seoImportMachine` 有限状态机管理草稿持久化、解析校验与 HTTP `429` 无损降级。
-   - 自动派生紧凑 `#Hashtag`（零内部空格/连字符，保留原生变音字符与大小写；`/` 复合词拆分；本地语缺失时按英语参考回退），`POST /api/topic-radar/seo-keywords/parse` 返回 `quota_estimate`（总平台对数、P0 对数、库内已有数、当日剩余额度与网络模式）。
+1. **双模式「导入社媒词表」与飞书《欧洲SEO关键词》粘贴转 Hashtag（`seoImportMachine` 三档自主权）**
+   - 支持直接上传多 Sheet 社媒种子词表（`.xlsx` / `.csv`，自动识别品线/品类拆解、`职场妈妈` 专题标记、单来源平台声量防串台与 `待当地校验` 词条），或保留原飞书《欧洲SEO关键词》框选粘贴导入；自动经 `seoImportMachine` 有限状态机管理草稿持久化、解析校验与 HTTP `429` 无损降级。
+   - 自动派生紧凑 `#Hashtag`（零内部空格/连字符，保留原生变音字符与大小写；`/` 复合词拆分；本地语缺失时按英语参考回退），返回 `quota_estimate`（总平台对数、P0 对数、库内已有数、当日剩余额度与网络模式）。
    - 三档入库自主权：**`defer` 仅存待筛（0 额度）**，零外呼进入各品线 MC 待筛候选池；**`live_p0_only` 仅查核心词（默认推荐）**，仅对 P0 核心词条执行实时查询；**`live_now` 立即全量查询**，按单批上限落库并查实时热度，失败或配额不足如实报错、不伪造成功。
+   - **v5.0 社媒原生双轨扩词与噪音护栏**：`/topic-radar` 提供「实时扩词」两步弹窗（先 `dry_run: true` 预估调用次数与预计费用，再解锁执行），覆盖 **美国 TK 两年常青爆款聚合**、**业务词三平台关键词共现泛化** 与 **欧站 6 国本土变体校验**；内置跨界高播噪音护栏（拦截宠物/游戏/美妆/娱乐高频词及非种子单视频 500 万+ 跨界噪音，同时保护母婴与欧站小语种词根）。
+   - **4-Sheet 业务交付大宽表导出**：`GET /api/topic-radar/export/v5-candidate-pool.xlsx` 一键导出《01_法国完整候选池大宽表》、《02_职场妈妈_WorkingMoms专题池》、《03_TK两年爆款与欧站变体验证池》与《04_无有效内容自动排除清单》（全量紧凑 `#Hashtag`、零 IG 纯数字死链、零工程黑话、自动防公式注入），同时保留原有 15/19 列标准 Excel 导出。
 2. **11 大预设业务视图与超净无竖线词库表**
    - 在默认「欧洲总地图」全量视图之外，提供 4 个主题快捷视图（必带与重点推荐、高热与上升趋势、按国家分组、按品类分组）+ 7 个市场快捷视图（`UK / FR / DE / IT / ES / PL / Global`），一键切换筛选与分组视角；主表采用零竖向边框 + 水平发丝线排版，单条刷新提供 `VolumeDeltaPulse` 体量增量脉动与 `X-Idempotency-Key` + 8 秒进程内并发合并去重锁。
 3. **各品线 MC 键盘极速分拣与可调宽语境抽屉**
    - 在《各品线 MC 待筛候选池》支持鼠标与键盘极速分拣（`J/K` 切行、`1` 保留+监测、`2` 仅保留、`3` 剔除、`Z` 撤销），搭配 FIFO 异步命令队列与 **5 秒 `UndoToastBar`** 精确幂等还原分拣前状态，并支持批量指派 `品线 MC 负责人`。
    - 点击候选行滑出 **`ResizableDrawer` 可调宽语境核对抽屉**（默认 `460px`，支持 `380–680px` 指针拖拽、`4px` 启动迟滞、`440px / 580px` 磁吸停靠、拖拽中 `Escape` 回滚及滚动容器外置底栏操作区），候选池支持服务端分页，顶部优先展示核心话题量与净化后的 **热门原帖参考**（标题、作者、互动数据、共现标签、原帖链接），帮助 MC 快速核对母语语境。
 4. **词库统计总览（`/overview`）与全景热力仪表盘**
-   - `/overview` 展示 3 张 `HeroKpiCard`、欧洲 7 市场 × 15 细分品类 `DiscreteMatrixHeatmap`（`保留词量` / `实时热度` / `重点监测` 切换与单元格钻取）、五大品线 `DonutDistributionCard` 及原生口径平台对比表；上升趋势榜经真实性校准（`live_*` 实网已验词条优先，剔除负增量离线种子）。
-   - `/topic-radar?view=analytics` 保留《欧洲 7 市场 × 5 大品线(P0/P1)》离散热力缺口矩阵（0 词空白格一键预填直达 SEO 导入）、MC 分拣进度环图与平台原生口径统计。
+   - `/overview` 展示 3 张 `HeroKpiCard`、欧洲 7 市场 × 21 细分品类 `DiscreteMatrixHeatmap`（消费服务端全量 `overview_v5_summary`，默认 `全量覆盖` 并按对数分档呈现高密蓝阶，支持 `保留词量` / `实时热度` / `重点监测` 切换与钻取）、五大品线 `DonutDistributionCard` 及原生口径平台对比表。
+   - `/topic-radar?view=analytics` 保留《欧洲 7 市场 × 5 大品线(P0/P1)》离散热力缺口矩阵（0 词空白格一键预填直达导入）、MC 分拣进度环图、平台原生口径统计及 21 细分品类/职场妈妈专题/来源轨道分布（显式标注跨品线去重不累加）。
 5. **平台原生统计口径，绝不跨平台混加不同量纲**
    - **IG**：主口径 `帖子量`（辅：样本平均互动量；检索采用紧凑词干）。
    - **TT**：主口径 `浏览量`（辅：关联作品发布总量）。
@@ -69,11 +72,11 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
    - 跨平台只允许汇总“条目数”，严禁把帖子量、浏览量、视频量直接相加。
 6. **重点监测日更职责（`/watchlist`）与品线词根档案（`/profiles`）**
    - `/profiles` 顶部保留 3 张 `HeroKpiCard`，支持 5 大品线联动与 Exa 母语社区拓词（附来源域名锚点核验）；`/watchlist` 收敛为无大 KPI 卡的单行紧凑统计摘要条 + 零竖线监测主表（首行 `Y <= 270px`，默认支持 `4 条（快速批）` 补采），仅 `重点监测 + 已开启自动更新 + 非 FB` 词条进入每日更新队列。
-7. **TikHub + Monid + Exa 三引擎实网采集、分时遥测（`/sources`）与配额熔断账本**
-   - 通过 collector 抽象层与 `TopicDataProvider` 协议实现 TikHub、Monid、Exa 三引擎受控实网采集（`live_hybrid`），离线模式或密钥缺失时安全回退 `offline`。
-   - 所有外呼统一记入 PostgreSQL 账本表 `trend_provider_usage_ledger`，并由只读遥测接口 `GET /api/trend-workbench/sources/telemetry` 驱动 `/sources` 分时仪表盘（3 张 `HeroKpiCard` 含 12 桶迷你趋势线、7×24 分时用量热力图、5 通道 × 28 槽健康时间线、TikHub/Monid/Exa 双联调用与费用分布环图、近期请求事件表及默认折叠的底层诊断区，零密钥泄漏）。
+7. **TikHub 直连优先 + Monid 代理热备、分时遥测（`/sources`）与配额熔断账本**
+   - 通过 collector 抽象层与 `TopicDataProvider` 协议实现 TikHub、Monid、Exa 三引擎受控采集，默认配置 **`TIKHUB_TRANSPORT_MODE=auto`**（**TikHub 直连优先 · 备用代理热备**；直连余额不足 HTTP 402 时自动无缝降级 Monid 代理，瞬态 502/503/504/超时自动重试 1 次）。
+   - 所有外呼统一记入 PostgreSQL 账本表 `trend_provider_usage_ledger`，并由只读遥测接口 `GET /api/trend-workbench/sources/telemetry` 驱动 `/sources` 分时仪表盘（含 **双通道运行与余额对比卡片**：并排展示 TikHub 直连通道与 Monid 备用代理通道的调用数、成功率、平均耗时、累计费用与实时余额，以及 3 张 `HeroKpiCard`、7×24 用量热力图、5 通道 × 28 槽健康时间线、分布环图与近期请求事件表，零密钥与枚举泄漏）。
    - 外呼前按 `TIKHUB_DAILY_CALL_LIMIT`、`EXA_DAILY_CALL_LIMIT`、`MONID_DAILY_CALL_LIMIT`、`MONID_DAILY_BUDGET_USD`、`MONID_MAX_COST_PER_CALL_USD` 硬熔断，触发时返回 HTTP `429 daily_quota_reached`。
-   - **幂等种子保护**：`seed_topic_radar` 重跑时绝不覆盖 `live_hybrid` / `live_*` 实网词条的声量、原帖样本、来源与人工决策字段，仅回填缺失的 SEO 扩展元数据。
+   - **幂等变更、快照融合与种子保护**：提供飞书机器人幂等变更接口 `POST /api/topic-radar/bot/mutations`（支持转正核验、优先级调整、归档排除、场景打标与新增，按 `idempotency_key` 幂等重放）；`seed_topic_radar` 与生产融合脚本 `scripts/sync_v5_snapshot_to_db.py` 均保护既有人工决策、`live_*` 实网声量与监测配置不被覆盖。
 8. **内容洞察四页 v4.2 精修（Wave R2 / R3：`/voc`、`/virals`、`/briefs`、`/drafts`）**
    - 四页统一采用 `36px` 单行紧凑摘要条（0 `.num-hero`）与扁平单层边框（`maxBorderDepth <= 1`）：
    - **`/voc`**：服务端 `20` 条/页分页 + 双列高密度卡片（`scrollHeight <= 2800px`）+ 前后端统一 `婴幼儿(P0)` 品线口径 + 无边框口播开场白条 `<16ms` 即时复制；
@@ -183,10 +186,11 @@ python3 scripts/check_migration_numbers.py --expect-head 202612290077
 - `202612240076_seo_mapping_and_product_lines` 为 `topic_radar_items` 增加 4 个可空 SEO 治理列：`product_line`、`sub_scenario`、`english_ref`、`seo_seed_keyword`；升级回填仅匹配已知品类规范别名，未知/空/非法品类保持 `NULL`，不伪造默认品线。
 - 生产升级前必须完成数据库备份并核对 `/api/health` 的 `schema_head`；具体操作见 [欧洲母婴社媒工作台 v4.2 操作手册](docs/workflows/workflow-social-trend-workbench.md)。
 
-### 生产部署与验收
+### 生产部署、快照融合与零付费验收
 
-- 独立生产栈编排：`configs/deploy/trend-workbench/docker-compose.prod.yml`（`st_trend_workbench`，Postgres 16 独立数据卷 + `api` + `trend-workbench`）。
-- 公网验收脚本：`scripts/verify-prod-geo.mjs`，凭据仅从临时环境变量注入，不硬编码任何账号或密钥；覆盖 TLS、`/icon.svg` 零渐变矢量图标、未登录 `/login` 净室检查（零 `seed-topic-radar.sh` 开发提示泄漏）、四端点词库真值口径一致性（`active_total == retained + pending`）、9 路由 SSR 零工程黑话、`GET /api/trend-workbench/sources/telemetry?window_days=7` 遥测契约与事件文案卫生/零密钥泄漏、`GET /api/trend-workbench/voc/summary` 品线枚举一致性（不含 `婴幼儿护理(P1)`，含 `婴幼儿(P0)`）、`POST /api/topic-radar/seo-keywords/parse` `quota_estimate` 与紧凑 Hashtag、15/19 列 `.xlsx` 下拉校验与首列紧凑 Hashtag 零空格、以及离线/受限实网自适应验收。
+- 独立生产栈编排：`configs/deploy/trend-workbench/docker-compose.prod.yml`（`st_trend_workbench`，Postgres 16 独立数据卷 + `api` + `trend-workbench`，显式透传 `TIKHUB_TRANSPORT_MODE` 默认 `auto`）。
+- 幂等生产快照融合工具：`scripts/sync_v5_snapshot_to_db.py`（`export` 导出净室 `.jsonl.gz` 剥离用户/密钥/内部 ID，`import --dry-run` / 实导增量融合并 100% 保护生产既有保留状态、自动监测与负责人）。
+- 公网零付费验收脚本：`scripts/verify-prod-geo.mjs`，凭据仅从临时环境变量注入，全程零付费外呼；在保留全部 37 项既有检查（TLS、`/icon.svg`、`/login` 净室、四端点真值一致性、9 路由 SSR 零黑话、15/19 列导出、VOC/Virals/Briefs/Drafts、离线/受限自适应门禁）基础上，新增 5 项 v5 校验（`overview_v5_summary` 21 品类 × 147 格与去重声量、`职场妈妈` 活跃池、`待当地校验` 池、4-Sheet 大宽表结构/零死链/零跨界噪音/零黑话、`/sources` 双通道遥测与零密钥泄漏）。
 - 生产地址、容器状态、schema 与分支等易变事实统一以 [生产环境基线](docs/【运维手册】生产环境基线.md) 与现场 `/api/health` 返回为准。
 
 ## 文档导航

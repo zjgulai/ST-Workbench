@@ -59,6 +59,7 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-data_intel}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-data_intel}
       COLLECTION_NETWORK_MODE: ${COLLECTION_NETWORK_MODE:-offline}
       TOPIC_RADAR_PROVIDER: ${TOPIC_RADAR_PROVIDER:-offline}
+      TIKHUB_TRANSPORT_MODE: ${TIKHUB_TRANSPORT_MODE:-auto}
       TIKHUB_API_KEY: ${TIKHUB_API_KEY:-}
       TIKHUB_BASE_URL: ${TIKHUB_BASE_URL:-https://api.tikhub.io}
       EXA_API_KEY: ${EXA_API_KEY:-}

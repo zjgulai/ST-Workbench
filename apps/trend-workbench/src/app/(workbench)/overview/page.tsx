@@ -135,7 +135,7 @@ export default function OverviewPage() {
     <div className="flex min-w-0 flex-col gap-5">
       <PageHeader
         title="词库统计总览"
-        subtitle="全局检视欧洲 7 市场 × 15 细分品类覆盖密度、五大品线梳理进度与各平台原生口径"
+        subtitle="覆盖 5 大核心品线 21 个细分品类与职场妈妈专题"
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -391,7 +391,7 @@ export default function OverviewPage() {
             )}
           </section>
 
-          {/* Layer 2: 7 Markets x 15 Subcategories Discrete Matrix Heatmap */}
+          {/* Layer 2: 7 Markets x 21 Subcategories Discrete Matrix Heatmap */}
           <OverviewHeatmapSection
             analytics={analyticsQuery.data}
             itemsList={overviewItemsQuery.data}

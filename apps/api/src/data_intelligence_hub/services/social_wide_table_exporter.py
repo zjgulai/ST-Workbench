@@ -40,6 +40,7 @@ from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.topic_radar_constants import (
     CORE_FIVE_PRODUCT_LINES,
     PRODUCT_LINES,
+    classify_cross_domain_viral_noise,
     ensure_compact_hashtag,
     is_compact_hashtag,
     locale_to_country,
@@ -92,7 +93,7 @@ FORBIDDEN_ENGINEERING_JARGON: Final[tuple[str, ...]] = (
     "offline_fixture", "live_monid", "live_tikhub", "manual_import", "monid_proxy",
     "out_of_scope_minor_line", "excluded_no_content", "sample_window_cooccurrence",
     "authoritative_seed_retained", "tt_sample_cumulative_plays", "us_tk_platform_total",
-    "pending_platform_verify",
+    "pending_platform_verify", "out_of_scope_cross_domain_noise", "cross_domain_viral_noise",
 )
 
 _JARGON_REPLACEMENTS: Final[tuple[tuple[str, str], ...]] = (
@@ -100,6 +101,8 @@ _JARGON_REPLACEMENTS: Final[tuple[tuple[str, str], ...]] = (
     ("authoritative_seed_retained", "业务原表权威声量保留"),
     ("sample_window_cooccurrence", "样本窗口共现统计"),
     ("tt_sample_cumulative_plays", "实网样本视频累计播放"),
+    ("out_of_scope_cross_domain_noise", "跨界噪音已排除"),
+    ("cross_domain_viral_noise", "跨界高播噪音"),
     ("out_of_scope_minor_line", "非核心小品线"),
     ("pending_platform_verify", "未获取本平台声量，待实网采集"),
     ("us_tk_platform_total", "美国TK平台累计基准"),
@@ -202,6 +205,14 @@ def _is_excluded(item: TopicRadarItem) -> bool:
 
 def _is_minor_line(item: TopicRadarItem) -> bool:
     return _raw_metrics(item).get("out_of_scope_minor_line") is True
+
+
+def _is_cross_domain_noise(item: TopicRadarItem) -> bool:
+    m = _raw_metrics(item)
+    return (
+        m.get("out_of_scope_cross_domain_noise") is True
+        or m.get("cross_domain_viral_noise") is True
+    )
 
 
 def _item_country(item: TopicRadarItem) -> str:
@@ -482,7 +493,7 @@ def _compute_twin_notes(pool1_items: Sequence[TopicRadarItem]) -> dict[str, str]
 
 
 def _is_sheet3_minor_or_noise(item: TopicRadarItem) -> bool:
-    if _is_excluded(item) or _is_minor_line(item):
+    if _is_excluded(item) or _is_minor_line(item) or _is_cross_domain_noise(item):
         return True
     if _format_compact_tag(item).lower() in _BANNED_SHEET3_TAGS:
         return True
@@ -568,6 +579,8 @@ def _build_sheet1_rows(
     pool1 = [
         it for it in items
         if _is_fr_item(it) and not _is_excluded(it) and not _is_minor_line(it)
+        and not _is_cross_domain_noise(it)
+        and _format_compact_tag(it).lower() not in _BANNED_SHEET3_TAGS
     ]
     pool1.sort(
         key=lambda it: (
@@ -601,7 +614,9 @@ def _build_sheet1_rows(
 def _build_sheet2_rows(items: Sequence[TopicRadarItem]) -> list[list[Any]]:
     wm_items = [
         it for it in items
-        if not _is_excluded(it) and not _is_minor_line(it) and _is_working_moms_item(it)
+        if not _is_excluded(it) and not _is_minor_line(it)
+        and not _is_cross_domain_noise(it) and _is_working_moms_item(it)
+        and _format_compact_tag(it).lower() not in _BANNED_SHEET3_TAGS
     ]
     wm_items.sort(
         key=lambda it: (
@@ -747,6 +762,7 @@ def audit_v5_wide_table_xlsx(source: bytes | str | Path) -> dict[str, Any]:
     spaced_hashtag_count = 0
     broken_numeric_ig_links = 0
     minor_line_leak_count = 0
+    cross_domain_pet_noise_count = 0
     engineering_jargon_hits: list[dict[str, str]] = []
     sheet1_tags_lower: set[str] = set()
     working_moms_countries: set[str] = set()
@@ -790,6 +806,8 @@ def audit_v5_wide_table_xlsx(source: bytes | str | Path) -> dict[str, Any]:
                         spaced_hashtag_count += 1
                     elif name == SHEET_1_FR_POOL:
                         sheet1_tags_lower.add(tag_val.lower())
+                    if classify_cross_domain_viral_noise(tag_val)[0]:
+                        cross_domain_pet_noise_count += 1
             if name == SHEET_2_WORKING_MOMS:
                 c_col = headers.index("适用国家") if "适用国家" in headers else 4
                 working_moms_countries.update(
@@ -824,6 +842,7 @@ def audit_v5_wide_table_xlsx(source: bytes | str | Path) -> dict[str, Any]:
         "nfc_twin_pairs_found": nfc_twin_pairs_found,
         "working_moms_countries": sorted(working_moms_countries),
         "minor_line_leak_count": minor_line_leak_count,
+        "cross_domain_pet_noise_count": cross_domain_pet_noise_count,
         "excluded_sheet_rows": excluded_sheet_rows,
         "engineering_jargon_hits": engineering_jargon_hits,
         "engineering_jargon_hit_count": len(engineering_jargon_hits),

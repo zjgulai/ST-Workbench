@@ -7,6 +7,7 @@ import ts from "typescript";
 
 import {
   buildTopicRadarItemQuery,
+  type AnalyticsSummary,
   type SocialSeedParseResponse,
   type TopicRadarItem,
 } from "../lib/api/topic-radar.ts";
@@ -587,4 +588,135 @@ test("Wave 4 v5: /sources buildDualChannelSummary maps modes and balances with z
   assert.equal(/dual-channel-item-[\s\S]{0,160}\bborder\b/.test(sourcesSrc), false);
   const sourcesNoImports = sourcesSrc.replace(/^\s*import[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm, "");
   assertNoForbiddenUiLeak(sourcesNoImports, "sources-workbench.tsx");
+});
+
+test("Wave 5: /overview 21 subcategories, overview_v5_summary consumption, log ramp, and drawer direct write", async () => {
+  const overviewPage = readSrc("app", "(workbench)", "overview", "page.tsx");
+  assert.ok(overviewPage.includes('subtitle="覆盖 5 大核心品线 21 个细分品类与职场妈妈专题"'));
+  assert.ok(overviewPage.includes('title="词库统计总览"'));
+
+  const heatmapSrc = readSrc("components", "overview", "OverviewHeatmapSection.tsx");
+  assert.ok(heatmapSrc.includes('useState<HeatmapMode>("all")'));
+  assert.ok(heatmapSrc.includes("欧洲 7 市场 × 21 细分品类词库热力矩阵"));
+  assert.ok(heatmapSrc.includes("正在汇总 7 个市场与 21 个细分品类的分布情况"));
+
+  const drawerSrc = readSrc("components", "topic-radar", "hashtag-drawer.tsx");
+  assert.ok(drawerSrc.includes("{ needs_market_variant: true }"));
+  assert.equal(drawerSrc.includes("暂未开放直写"), false);
+
+  const apiSrc = readSrc("lib", "api", "topic-radar.ts");
+  assert.ok(apiSrc.includes("needs_market_variant?: boolean | null;"));
+  assert.ok(apiSrc.includes("overview_v5_summary?: OverviewV5Summary | null;"));
+
+  const modelPath = path.join(SRC_DIR, "components", "overview", "overview-model.ts");
+  const modelTranspiled = ts.transpileModule(readFileSync(modelPath, "utf8"), {
+    fileName: modelPath,
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, verbatimModuleSyntax: false },
+  }).outputText;
+  const rewriteModel = (spec: string, rel: string, text: string): string =>
+    text.replaceAll(`"${spec}"`, `"${pathToFileURL(path.join(SRC_DIR, rel)).href}"`);
+  let rewritten = rewriteModel("@/lib/topic-radar-analytics", "lib/topic-radar-analytics.ts", modelTranspiled);
+  rewritten = rewriteModel("@/lib/topic-radar", "lib/topic-radar.ts", rewritten);
+  rewritten = rewriteModel("@/lib/metric-display", "lib/metric-display.ts", rewritten);
+  rewritten = rewriteModel("@/lib/text-sanitize", "lib/text-sanitize.ts", rewritten);
+  const overviewModel = (await import(`data:text/javascript;base64,${Buffer.from(rewritten, "utf8").toString("base64")}`)) as {
+    OVERVIEW_SUBCATEGORIES: readonly string[];
+    HEATMAP_MODE_TABS: readonly { id: string; label: string }[];
+    computeDiscreteLevel: (value: number | null | undefined, maxValue: number) => 0 | 1 | 2 | 3 | 4;
+    buildOverviewHeatmapView: (input: { mode: string; itemsList: unknown; analytics: AnalyticsSummary }) => {
+      cells: Array<{ colLabel: string; rowLabel: string; value: number; level: number }>;
+      isSamplePartial: boolean;
+      activeCellCount: number;
+      totalCells: number;
+      summaryText: string;
+    };
+    buildOverviewViewModel: (input: { analytics: AnalyticsSummary; itemsList: unknown; overview: undefined; meta: undefined }) => {
+      total: number | null;
+      retained: number | null;
+      pending: number | null;
+      p0Count: number | null;
+      p1Count: number | null;
+      fresh24hCount: number | null;
+      manualCount: number | null;
+      fbManualCount: number | null;
+      samplePostCount: number | null;
+      liveLineCoverage: number | null;
+      isItemsTruncated: boolean;
+      scopeLabel: string;
+    };
+  };
+
+  assert.equal(overviewModel.OVERVIEW_SUBCATEGORIES.length, 21);
+  assert.deepEqual(overviewModel.HEATMAP_MODE_TABS.map((t) => t.id), ["all", "retained", "heat", "monitored"]);
+  assert.equal(overviewModel.HEATMAP_MODE_TABS[0].label, "全量覆盖");
+
+  assert.equal(overviewModel.computeDiscreteLevel(0, 5000), 0);
+  assert.equal(overviewModel.computeDiscreteLevel(50, 5000), 2);
+  assert.equal(overviewModel.computeDiscreteLevel(500, 5000), 3);
+  assert.equal(overviewModel.computeDiscreteLevel(5000, 5000), 4);
+  assert.equal(overviewModel.computeDiscreteLevel(1, 20), 1);
+  assert.equal(overviewModel.computeDiscreteLevel(10, 20), 2);
+
+  const analytics = {
+    generated_at: "2026-12-29T12:00:00Z",
+    total: 8967,
+    min_n: 3,
+    network_mode: "offline",
+    topic_counts: {
+      active_total: 8967,
+      retained_count: 1200,
+      pending_candidate_count: 7767,
+      monitored_count: 800,
+      archived_rejected_count: 2242,
+      live_with_volume_count: 5058,
+      live_sample_only_count: 400,
+      pending_live_count: 3509,
+      gap_cell_count: 0,
+    },
+    country_category_matrix: { dataset: "country_category_matrix", total: 0, min_n: 3, network_mode: "offline", countries: [], core_eu_countries: [], categories: [], rows: [], total_cells: 0, covered_cells: 0, thin_cells: 0, gap_cells: 0, core_total_cells: 0, core_covered_cells: 0, core_no_gap_cells: 0 },
+    platform_caliber_breakdown: { dataset: "platform_caliber_breakdown", total: 0, min_n: 3, network_mode: "offline", groups: [], caliber_boundary_note: "" },
+    tag_type_priority_matrix: { dataset: "tag_type_priority_matrix", total: 0, min_n: 3, network_mode: "offline", tag_types: [], priorities: [], rows: [], column_totals: {} },
+    channel_coverage: { dataset: "channel_coverage", total: 0, min_n: 3, network_mode: "offline", channels: [], core_tag_types: [] },
+    overview_v5_summary: {
+      markets: ["UK", "FR", "DE", "IT", "ES", "PL", "Global"],
+      sub_categories_v5: [...overviewModel.OVERVIEW_SUBCATEGORIES],
+      working_moms_active_count: 3353,
+      p0_count: 1111,
+      p1_count: 2222,
+      fresh_24h_count: 4444,
+      manual_count: 123,
+      fb_manual_count: 12,
+      sample_post_count: 9876,
+      live_line_coverage: 5,
+      latest_collected_at: "2026-12-29T11:30:00Z",
+      heatmap_cells: [
+        { country_code: "FR", sub_category: "吸奶器", active_count: 5000, retained_count: 100, monitored_count: 60, avg_heat_score: 82.4, heat_sample_count: 100, live_count: 3000 },
+        { country_code: "DE", sub_category: "体温贴与体温计", active_count: 50, retained_count: 10, monitored_count: 5, avg_heat_score: 64.0, heat_sample_count: 10, live_count: 30 },
+      ],
+    },
+  } as AnalyticsSummary;
+
+  const partialItems = { items: [makeTopicItem()], total: 8967, limit: 500, offset: 0 };
+  const heatmap = overviewModel.buildOverviewHeatmapView({ mode: "all", itemsList: partialItems, analytics });
+  assert.equal(heatmap.isSamplePartial, false);
+  assert.equal(heatmap.totalCells, 147);
+  assert.equal(heatmap.activeCellCount, 2);
+  const deCell = heatmap.cells.find((c) => c.rowLabel.includes("DE") && c.colLabel === "体温贴与体温计");
+  assert.equal(deCell?.value, 50);
+  assert.equal(deCell?.level, 2);
+  assert.match(heatmap.summaryText, /全量覆盖视图：7 个市场 × 21 个细分品类，共 147 格/);
+
+  const vm = overviewModel.buildOverviewViewModel({ analytics, itemsList: partialItems, overview: undefined, meta: undefined });
+  assert.equal(vm.total, 8967);
+  assert.equal(vm.total, (vm.retained ?? 0) + (vm.pending ?? 0));
+  assert.equal(vm.isItemsTruncated, false);
+  assert.equal(vm.p0Count, 1111);
+  assert.equal(vm.p1Count, 2222);
+  assert.equal(vm.fresh24hCount, 4444);
+  assert.equal(vm.manualCount, 123);
+  assert.equal(vm.fbManualCount, 12);
+  assert.equal(vm.samplePostCount, 9876);
+  assert.equal(vm.liveLineCoverage, 5);
+  assert.match(vm.scopeLabel, /21 细分品类/);
+  assert.match(vm.scopeLabel, /职场妈妈 3,353 条/);
 });

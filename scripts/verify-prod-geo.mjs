@@ -835,6 +835,348 @@ function assertXlsxTop15AuthenticMotherBaby(
   };
 }
 
+const EXPECTED_V5_SUBCATEGORIES_COUNT = 21;
+const EXPECTED_V5_HEATMAP_CELLS_COUNT = 147;
+const EXPECTED_V5_WIDE_SHEETS = [
+  "01_法国完整候选池大宽表",
+  "02_职场妈妈_WorkingMoms专题池",
+  "03_TK两年爆款与欧站变体验证池",
+  "04_无有效内容自动排除清单",
+];
+const V5_FORBIDDEN_WIDE_JARGON = [
+  "business_seed",
+  "tk_category_2y_top_videos",
+  "ig_post_expansion",
+  "yt_video_expansion",
+  "tt_keyword_expansion",
+  "cross_market_variant",
+  "offline_fixture",
+  "live_monid",
+  "live_tikhub",
+  "manual_import",
+  "monid_proxy",
+  "out_of_scope_minor_line",
+  "excluded_no_content",
+  "sample_window_cooccurrence",
+  "authoritative_seed_retained",
+  "tt_sample_cumulative_plays",
+  "us_tk_platform_total",
+  "pending_platform_verify",
+  "out_of_scope_cross_domain_noise",
+  "cross_domain_viral_noise",
+  "cross_domain_pet_or_entertainment_noise",
+];
+const V5_FORBIDDEN_CORE_TAGS = new Set([
+  "#kidscartoon",
+  "#reborn",
+  "#kitty",
+  "#meow",
+  "#catsoftiktok",
+]);
+const V5_BROKEN_IG_NUMERIC_RE =
+  /https?:\/\/(?:www\.)?instagram\.com\/p\/\d+(?:\/|$|\?|#)/i;
+const V5_FORBIDDEN_ENV_KEYS_RE =
+  /\b(?:TIKHUB_API_KEY|MONID_API_KEY|EXA_API_KEY|APIFY_API_TOKEN|JWT_SECRET|POSTGRES_PASSWORD)\b/;
+
+function parseWorkbookSheetsMap(buf) {
+  const wbXml = extractZipEntry(buf, "xl/workbook.xml").data.toString("utf8");
+  const relsXml = extractZipEntry(buf, "xl/_rels/workbook.xml.rels").data.toString("utf8");
+  const relMap = new Map();
+  for (const match of relsXml.matchAll(/<Relationship\b([^>]+)\/?\s*>/g)) {
+    const attrs = match[1];
+    const idMatch = attrs.match(/\bId="([^"]+)"/);
+    const targetMatch = attrs.match(/\bTarget="([^"]+)"/);
+    if (idMatch && targetMatch) {
+      const target = targetMatch[1].replace(/^\/+/, "");
+      relMap.set(idMatch[1], target.startsWith("xl/") ? target : `xl/${target}`);
+    }
+  }
+  const sheets = [];
+  for (const match of wbXml.matchAll(/<sheet\b([^>]+)\/?\s*>/g)) {
+    const attrs = match[1];
+    const nameMatch = attrs.match(/\bname="([^"]+)"/);
+    const ridMatch = attrs.match(/\br:id="([^"]+)"/);
+    if (nameMatch && ridMatch && relMap.has(ridMatch[1])) {
+      sheets.push({
+        name: decodeXmlEntities(nameMatch[1]),
+        entryPath: relMap.get(ridMatch[1]),
+      });
+    }
+  }
+  return sheets;
+}
+
+function parseSheetRows(buf, entryPath, sharedStrings) {
+  const xml = extractZipEntry(buf, entryPath).data.toString("utf8");
+  const rows = [];
+  for (const rowMatch of xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
+    const rAttr = rowMatch[1].match(/\br="(\d+)"/);
+    const rowNum = rAttr ? Number(rAttr[1]) : rows.length + 1;
+    const cells = new Map();
+    const cellRe = /<c\b([^>]*\br="([A-Z]+)\d+"[^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    for (const cMatch of rowMatch[2].matchAll(cellRe)) {
+      cells.set(cMatch[2], resolveXlsxCellValue(cMatch[1], cMatch[3] || "", sharedStrings));
+    }
+    rows.push({ rowNum, cells });
+  }
+  return rows;
+}
+
+function auditV5WideTableBuffer(buf) {
+  assert(buf.length > 5000, `v5 wide xlsx payload too small: ${buf.length}`);
+  assert(buf[0] === 0x50 && buf[1] === 0x4b, "v5 wide xlsx missing PK zip header");
+  const sharedStrings = parseSharedStrings(buf);
+  const sheets = parseWorkbookSheetsMap(buf);
+  const actualNames = sheets.map((s) => s.name);
+  assert(
+    JSON.stringify(actualNames) === JSON.stringify(EXPECTED_V5_WIDE_SHEETS),
+    `v5 wide xlsx sheets mismatch: ${actualNames.join(", ")}`,
+  );
+
+  const rowCounts = {};
+  const badHashtags = [];
+  const brokenLinks = [];
+  const forbiddenTags = [];
+  const jargonHits = [];
+  const minorLineLeaks = [];
+
+  for (const sheet of sheets) {
+    const isSheet2 = sheet.name === EXPECTED_V5_WIDE_SHEETS[1];
+    const isSheet4 = sheet.name === EXPECTED_V5_WIDE_SHEETS[3];
+    const dataStartRow = isSheet2 ? 3 : 2;
+    const parsedRows = parseSheetRows(buf, sheet.entryPath, sharedStrings);
+    let dataCount = 0;
+    for (const row of parsedRows) {
+      const values = [...row.cells.values()];
+      const isDataRow =
+        row.rowNum >= dataStartRow &&
+        values.some((v) => String(v || "").trim().length > 0);
+      if (isDataRow) {
+        dataCount += 1;
+        if (!isSheet4) {
+          const tag = String(row.cells.get("A") || "").trim();
+          if (!tag.startsWith("#") || tag.length < 2 || /\s/.test(tag)) {
+            badHashtags.push(`${sheet.name}!A${row.rowNum}=${JSON.stringify(tag)}`);
+          }
+          if (V5_FORBIDDEN_CORE_TAGS.has(tag.toLowerCase())) {
+            forbiddenTags.push(`${sheet.name}!A${row.rowNum}=${tag}`);
+          }
+        }
+      }
+      for (const [col, raw] of row.cells.entries()) {
+        const text = String(raw || "");
+        if (!text) continue;
+        if (V5_BROKEN_IG_NUMERIC_RE.test(text)) {
+          brokenLinks.push(`${sheet.name}!${col}${row.rowNum}`);
+        }
+        if (!isSheet4 && text.includes("玩具早教")) {
+          minorLineLeaks.push(`${sheet.name}!${col}${row.rowNum}`);
+        }
+        const lower = text.toLowerCase();
+        for (const token of V5_FORBIDDEN_WIDE_JARGON) {
+          if (lower.includes(token)) {
+            jargonHits.push(`${sheet.name}!${col}${row.rowNum}:${token}`);
+            break;
+          }
+        }
+      }
+    }
+    rowCounts[sheet.name] = dataCount;
+  }
+
+  assert(
+    badHashtags.length === 0,
+    `v5 wide xlsx has non-compact Col A hashtags: ${badHashtags.slice(0, 5).join("; ")}`,
+  );
+  assert(
+    brokenLinks.length === 0,
+    `v5 wide xlsx has broken numeric IG links: ${brokenLinks.slice(0, 5).join("; ")}`,
+  );
+  assert(
+    forbiddenTags.length === 0,
+    `v5 wide xlsx leaked forbidden/noise tags: ${forbiddenTags.slice(0, 5).join("; ")}`,
+  );
+  assert(
+    minorLineLeaks.length === 0,
+    `v5 wide xlsx leaked 玩具早教: ${minorLineLeaks.slice(0, 5).join("; ")}`,
+  );
+  assert(
+    jargonHits.length === 0,
+    `v5 wide xlsx leaked engineering jargon: ${jargonHits.slice(0, 5).join("; ")}`,
+  );
+  return rowCounts;
+}
+
+async function checkV5Endpoints(cookieHeader) {
+  await check(
+    "v5: GET /api/topic-radar/analytics/summary -> overview_v5_summary (21 品类 + 147 热力格 + Working Moms > 0 + 去重声量)",
+    async () => {
+      const res = await fetch(`${BASE_URL}/api/topic-radar/analytics/summary`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const data = await res.json();
+      const v5 = data.overview_v5_summary;
+      assert(v5 && typeof v5 === "object", "overview_v5_summary missing");
+      const subs = Array.isArray(v5.sub_categories_v5) ? v5.sub_categories_v5 : [];
+      assert(
+        subs.length === EXPECTED_V5_SUBCATEGORIES_COUNT && new Set(subs).size === EXPECTED_V5_SUBCATEGORIES_COUNT,
+        `expected ${EXPECTED_V5_SUBCATEGORIES_COUNT} unique sub_categories_v5, got ${subs.length}`,
+      );
+      const markets = Array.isArray(v5.markets) ? v5.markets : [];
+      assert(markets.length >= 7, `expected >=7 overview_v5_summary.markets, got ${markets.length}`);
+      const cells = Array.isArray(v5.heatmap_cells) ? v5.heatmap_cells : [];
+      assert(
+        cells.length === EXPECTED_V5_HEATMAP_CELLS_COUNT,
+        `expected ${EXPECTED_V5_HEATMAP_CELLS_COUNT} heatmap_cells, got ${cells.length}`,
+      );
+      assert(
+        typeof v5.working_moms_active_count === "number" && v5.working_moms_active_count > 0,
+        `expected working_moms_active_count > 0, got ${JSON.stringify(v5.working_moms_active_count)}`,
+      );
+      const deduped = data.deduped_cross_line_volume;
+      assert(deduped && typeof deduped === "object", "deduped_cross_line_volume missing");
+      assert(
+        typeof deduped.deduped_total_unique_tuples === "number" && deduped.deduped_total_unique_tuples > 0,
+        `deduped_total_unique_tuples invalid: ${JSON.stringify(deduped.deduped_total_unique_tuples)}`,
+      );
+      assert(
+        deduped.no_cross_line_double_count === true,
+        `expected no_cross_line_double_count=true, got ${JSON.stringify(deduped.no_cross_line_double_count)}`,
+      );
+      return `subs=${subs.length}, markets=${markets.length}, heatmap_cells=${cells.length}, working_moms=${v5.working_moms_active_count}, deduped_tuples=${deduped.deduped_total_unique_tuples}`;
+    },
+  );
+
+  await check(
+    "v5: GET /api/topic-radar/items?scene_tag=Working%20Moms&limit=20 -> 职场妈妈活跃池 (>0 条且紧凑 #Hashtag)",
+    async () => {
+      const res = await fetch(
+        `${BASE_URL}/api/topic-radar/items?scene_tag=Working%20Moms&limit=20`,
+        { headers: { Cookie: cookieHeader } },
+      );
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const data = await res.json();
+      const items = Array.isArray(data.items) ? data.items : [];
+      assert(
+        typeof data.total === "number" && data.total > 0 && items.length > 0,
+        `expected Working Moms pool > 0, got total=${data.total}, items=${items.length}`,
+      );
+      for (const [idx, item] of items.entries()) {
+        assert(
+          String(item?.scene_tag || "").trim() === "Working Moms",
+          `items[${idx}].scene_tag mismatch: ${JSON.stringify(item?.scene_tag)}`,
+        );
+        const tag = String(item?.hashtag_display || (item?.keyword ? `#${String(item.keyword).replace(/^#+/, "")}` : "")).trim();
+        assert(
+          tag.startsWith("#") && tag.length >= 2 && !/\s/.test(tag),
+          `items[${idx}] non-compact hashtag: ${JSON.stringify(tag)}`,
+        );
+      }
+      return `total=${data.total}, sampled=${items.length}, compact_hashtags=ok`;
+    },
+  );
+
+  await check(
+    "v5: GET /api/topic-radar/items?needs_market_variant=true&limit=20 -> 待当地校验池 (>0 条)",
+    async () => {
+      const res = await fetch(
+        `${BASE_URL}/api/topic-radar/items?needs_market_variant=true&limit=20`,
+        { headers: { Cookie: cookieHeader } },
+      );
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const data = await res.json();
+      const items = Array.isArray(data.items) ? data.items : [];
+      assert(
+        typeof data.total === "number" && data.total > 0 && items.length > 0,
+        `expected needs_market_variant pool > 0, got total=${data.total}, items=${items.length}`,
+      );
+      for (const [idx, item] of items.entries()) {
+        assert(
+          item?.needs_market_variant === true,
+          `items[${idx}].needs_market_variant expected true, got ${JSON.stringify(item?.needs_market_variant)}`,
+        );
+      }
+      return `total=${data.total}, sampled=${items.length}`;
+    },
+  );
+
+  await check(
+    "v5: GET /api/topic-radar/export/v5-candidate-pool.xlsx -> 合法 4-Sheet 大宽表 (零死链/噪音/黑话)",
+    async () => {
+      const res = await fetch(`${BASE_URL}/api/topic-radar/export/v5-candidate-pool.xlsx`, {
+        headers: { Cookie: cookieHeader },
+      });
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      const rowCounts = auditV5WideTableBuffer(buf);
+      const summary = EXPECTED_V5_WIDE_SHEETS.map((s) => `${s}=${rowCounts[s]}`).join(", ");
+      return `PK ok, ${buf.length} B, ${summary}, zero dead links/noise/jargon`;
+    },
+  );
+
+  await check(
+    "v5: GET /api/trend-workbench/sources/telemetry?window_days=7 -> 双通道结构完整且零密钥/环境变量泄漏",
+    async () => {
+      const res = await fetch(
+        `${BASE_URL}/api/trend-workbench/sources/telemetry?window_days=7`,
+        { headers: { Cookie: cookieHeader } },
+      );
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      const data = await res.json();
+      assert(
+        typeof data.tikhub_transport_mode === "string" && data.tikhub_transport_mode.trim().length > 0,
+        "tikhub_transport_mode missing",
+      );
+      assert(
+        typeof data.tikhub_transport_label === "string" && data.tikhub_transport_label.trim().length > 0,
+        "tikhub_transport_label missing",
+      );
+      const direct = data.tikhub_direct;
+      assert(direct && typeof direct === "object", "tikhub_direct missing");
+      for (const field of ["total_calls", "succeeded_calls", "failed_calls", "total_cost_usd"]) {
+        assert(
+          typeof direct[field] === "number" && Number.isFinite(direct[field]),
+          `tikhub_direct.${field} invalid: ${JSON.stringify(direct[field])}`,
+        );
+      }
+      for (const field of ["success_rate_pct", "avg_latency_ms"]) {
+        assert(
+          direct[field] === null || (typeof direct[field] === "number" && Number.isFinite(direct[field])),
+          `tikhub_direct.${field} invalid: ${JSON.stringify(direct[field])}`,
+        );
+      }
+      const proxy = data.monid_tikhub_proxy;
+      assert(proxy && typeof proxy === "object", "monid_tikhub_proxy missing");
+      for (const field of [
+        "total_calls",
+        "succeeded_calls",
+        "failed_calls",
+        "direct_402_fallback_count",
+        "total_cost_usd",
+        "max_cost_per_call_usd",
+      ]) {
+        assert(
+          typeof proxy[field] === "number" && Number.isFinite(proxy[field]),
+          `monid_tikhub_proxy.${field} invalid: ${JSON.stringify(proxy[field])}`,
+        );
+      }
+      assert(
+        proxy.avg_latency_ms === null ||
+          (typeof proxy.avg_latency_ms === "number" && Number.isFinite(proxy.avg_latency_ms)),
+        `monid_tikhub_proxy.avg_latency_ms invalid: ${JSON.stringify(proxy.avg_latency_ms)}`,
+      );
+      verifyTelemetryZeroSecrets(data);
+      const rawJson = JSON.stringify(data);
+      assert(
+        !V5_FORBIDDEN_ENV_KEYS_RE.test(rawJson),
+        "telemetry leaked forbidden env/secret variable name",
+      );
+      return `mode=${data.tikhub_transport_mode}, direct=${direct.total_calls} calls ($${direct.total_cost_usd}), proxy=${proxy.total_calls} calls ($${proxy.total_cost_usd}), zero secrets/env leaks`;
+    },
+  );
+}
+
 async function main() {
   if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
     process.stderr.write(
@@ -1863,6 +2205,8 @@ async function main() {
     const sampleTotal = liveMotherBaby.reduce((sum, item) => sum + item.sample_posts.length, 0);
     return `live mother_baby items=${liveMotherBaby.length}, origins=${origins}, sample_posts=${sampleTotal}`;
   });
+
+  await checkV5Endpoints(cookieHeader);
 
   await check("POST /api/auth/logout -> 204 with Secure Max-Age=0 cookie", async () => {
     const res = await fetch(`${BASE_URL}/api/auth/logout`, {

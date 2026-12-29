@@ -28,6 +28,7 @@ from data_intelligence_hub.topic_radar_constants import (
     MOTHER_BABY_CATEGORIES,
     PLATFORM_CALIBER_SPECS,
     PRODUCT_LINE_TREE,
+    PRODUCT_LINE_TREE_V5,
     PRODUCT_LINES,
     STANDARD_COUNTRY_CODES,
     STANDARD_SUBCATEGORIES_V5,
@@ -1269,6 +1270,142 @@ def _build_v5_breakdowns(
     return by_discovery_track, by_scene_tag, by_sub_category_v5
 
 
+def _item_has_working_moms(item: TopicRadarItem) -> bool:
+    raw_scene = getattr(item, "scene_tag", None)
+    if isinstance(raw_scene, str) and raw_scene.strip().lower() == "working moms":
+        return True
+    raw_metrics = getattr(item, "raw_metrics", None)
+    if isinstance(raw_metrics, dict):
+        inferred = raw_metrics.get("inferred_scenes")
+        if isinstance(inferred, list) and any(
+            str(s).strip().lower() == "working moms" for s in inferred
+        ):
+            return True
+    audiences = getattr(item, "target_audiences", None) or []
+    return any(str(a).strip() == "职场妈妈" for a in audiences)
+
+
+def _build_overview_v5_summary(
+    active_items: list[TopicRadarItem],
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    markets = list(STANDARD_COUNTRY_CODES)
+    sub_categories_v5 = [
+        str(cat["value"])
+        for line in PRODUCT_LINE_TREE_V5
+        for cat in line["categories"]
+    ]
+    valid_subs = frozenset(sub_categories_v5)
+    buckets: dict[tuple[str, str], list[TopicRadarItem]] = {
+        (country, sub): [] for country in markets for sub in sub_categories_v5
+    }
+
+    working_moms_active_count = 0
+    p0_count = 0
+    p1_count = 0
+    fresh_24h_count = 0
+    manual_count = 0
+    fb_manual_count = 0
+    sample_post_count = 0
+    live_lines: set[str] = set()
+    latest_dt: datetime | None = None
+
+    for item in active_items:
+        if _item_has_working_moms(item):
+            working_moms_active_count += 1
+        priority = (item.usage_priority or "").strip()
+        if priority == "P0必须使用":
+            p0_count += 1
+        elif priority == "P1重点推荐":
+            p1_count += 1
+        if item.platform == "facebook":
+            fb_manual_count += 1
+        origin = str(item.data_origin or "")
+        if origin == "manual_import" or (
+            not origin.startswith("live_")
+            and (item.source_type or "") in {"manual", "import"}
+        ):
+            manual_count += 1
+        sample_post_count += len(item.sample_posts or [])
+        if classify_live_verification_state(item) != "pending_live":
+            line = resolve_item_product_line(item)
+            if line in _PRODUCT_LINE_SET:
+                live_lines.add(line)
+
+        collected_at = getattr(item, "last_collected_at", None)
+        if collected_at is not None:
+            aware = (
+                collected_at
+                if collected_at.tzinfo is not None
+                else collected_at.replace(tzinfo=UTC)
+            )
+            if (now - aware).total_seconds() <= 86400:
+                fresh_24h_count += 1
+            if latest_dt is None or aware > latest_dt:
+                latest_dt = aware
+
+        country = _item_country(item)
+        matched_subs: set[str] = set()
+        for raw_cat in getattr(item, "applicable_categories", None) or []:
+            if not isinstance(raw_cat, str):
+                continue
+            canonical = normalize_sub_category(raw_cat, getattr(item, "product_line", None))
+            if canonical in valid_subs:
+                matched_subs.add(canonical)
+        if not matched_subs:
+            raw_sub = getattr(item, "sub_scenario", None)
+            if isinstance(raw_sub, str) and raw_sub.strip():
+                canonical = normalize_sub_category(raw_sub, getattr(item, "product_line", None))
+                if canonical in valid_subs:
+                    matched_subs.add(canonical)
+        for sub in matched_subs:
+            if (country, sub) in buckets:
+                buckets[(country, sub)].append(item)
+
+    heatmap_cells: list[dict[str, Any]] = []
+    for country in markets:
+        for sub in sub_categories_v5:
+            bucket = buckets[(country, sub)]
+            heat_vals = [
+                float(entry.heat_score)
+                for entry in bucket
+                if float(getattr(entry, "heat_score", 0.0) or 0.0) > 0
+            ]
+            avg_heat = round(sum(heat_vals) / len(heat_vals), 2) if heat_vals else None
+            heatmap_cells.append(
+                {
+                    "country_code": country,
+                    "sub_category": sub,
+                    "active_count": len(bucket),
+                    "retained_count": sum(1 for entry in bucket if _is_retained_item(entry)),
+                    "monitored_count": sum(1 for entry in bucket if _is_monitored_item(entry)),
+                    "avg_heat_score": avg_heat,
+                    "heat_sample_count": len(heat_vals),
+                    "live_count": sum(
+                        1
+                        for entry in bucket
+                        if classify_live_verification_state(entry) != "pending_live"
+                    ),
+                }
+            )
+
+    return {
+        "markets": markets,
+        "sub_categories_v5": sub_categories_v5,
+        "working_moms_active_count": working_moms_active_count,
+        "p0_count": p0_count,
+        "p1_count": p1_count,
+        "fresh_24h_count": fresh_24h_count,
+        "manual_count": manual_count,
+        "fb_manual_count": fb_manual_count,
+        "sample_post_count": sample_post_count,
+        "live_line_coverage": len(live_lines),
+        "latest_collected_at": latest_dt.isoformat() if latest_dt is not None else None,
+        "heatmap_cells": heatmap_cells,
+    }
+
+
 def build_analytics_summary(
     items: list[TopicRadarItem],
     *,
@@ -1313,6 +1450,7 @@ def build_analytics_summary(
         "by_scene_tag": by_scene_tag,
         "by_sub_category_v5": by_sub_category_v5,
         "deduped_cross_line_volume": aggregate_deduped_cross_line_volume(items),
+        "overview_v5_summary": _build_overview_v5_summary(active_items, now=timestamp),
     }
     if product_line:
         summary["product_line_aggregation"] = _build_product_line_aggregation(

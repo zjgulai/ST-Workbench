@@ -359,6 +359,7 @@ export type ItemUpdatePayload = Readonly<{
   sub_scenario?: string | null;
   english_ref?: string | null;
   seo_seed_keyword?: string | null;
+  needs_market_variant?: boolean | null;
   mc_action?: McTriageAction;
 }>;
 
@@ -658,6 +659,32 @@ export type DedupedCrossLineVolume = Readonly<{
   note?: string;
 }>;
 
+export type OverviewV5HeatmapCell = Readonly<{
+  country_code: string;
+  sub_category: string;
+  active_count: number;
+  retained_count: number;
+  monitored_count: number;
+  avg_heat_score: number | null;
+  heat_sample_count: number;
+  live_count: number;
+}>;
+
+export type OverviewV5Summary = Readonly<{
+  markets: string[];
+  sub_categories_v5: string[];
+  working_moms_active_count: number;
+  p0_count: number;
+  p1_count: number;
+  fresh_24h_count: number;
+  manual_count: number;
+  fb_manual_count: number;
+  sample_post_count: number;
+  live_line_coverage: number;
+  latest_collected_at: string | null;
+  heatmap_cells: OverviewV5HeatmapCell[];
+}>;
+
 export type AnalyticsSummary = Readonly<{
   generated_at: string;
   total: number;
@@ -676,6 +703,7 @@ export type AnalyticsSummary = Readonly<{
   by_scene_tag?: Record<string, number> | null;
   by_sub_category_v5?: Record<string, number> | null;
   deduped_cross_line_volume?: DedupedCrossLineVolume | null;
+  overview_v5_summary?: OverviewV5Summary | null;
 }>;
 
 const FILTER_QUERY_KEYS: readonly (keyof TopicRadarItemFilters)[] = [

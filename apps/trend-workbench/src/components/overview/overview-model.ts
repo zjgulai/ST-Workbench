@@ -24,7 +24,7 @@ import {
 import { formatMetricNumber } from "@/lib/metric-display";
 import { sanitizeDisplayText } from "@/lib/text-sanitize";
 
-export type HeatmapMode = "retained" | "heat" | "monitored";
+export type HeatmapMode = "all" | "retained" | "heat" | "monitored";
 
 export type OverviewProductLineConfig = Readonly<{
   value: string;
@@ -53,28 +53,28 @@ export const OVERVIEW_PRODUCT_LINES: readonly OverviewProductLineConfig[] = [
     base: "喂养",
     priority: "P0",
     colorVar: "var(--cat-2)",
-    subCategories: ["奶瓶清洗机", "奶瓶消毒机", "暖奶器"],
+    subCategories: ["奶瓶清洗机", "奶瓶消毒机", "暖奶器", "冻奶壶与储奶", "餐椅"],
   },
   {
     value: "婴幼儿(P0)",
     base: "婴幼儿",
     priority: "P0",
     colorVar: "var(--cat-3)",
-    subCategories: ["婴儿监视器", "白噪音机", "吸鼻器"],
+    subCategories: ["婴儿监视器", "白噪音机", "吸鼻器", "体温贴与体温计"],
   },
   {
     value: "服纺(P1)",
     base: "服纺",
     priority: "P1",
     colorVar: "var(--cat-4)",
-    subCategories: ["哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球"],
+    subCategories: ["哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球", "家纺与孕产织物"],
   },
   {
     value: "家纺与出行(P1)",
     base: "家纺与出行",
     priority: "P1",
     colorVar: "var(--cat-5)",
-    subCategories: ["婴儿背带", "孕妇枕", "婴儿推车"],
+    subCategories: ["婴儿背带", "孕妇枕", "婴儿推车", "尿布桶与换尿布", "摇椅与安抚椅"],
   },
 ];
 
@@ -102,12 +102,23 @@ const SUBCATEGORY_ALIASES: Readonly<Record<string, string>> = {
   消毒清洗机: "奶瓶清洗机",
   消毒机: "奶瓶消毒机",
   温奶器: "暖奶器",
+  母乳储存: "冻奶壶与储奶",
+  冻奶壶: "冻奶壶与储奶",
+  储奶: "冻奶壶与储奶",
   监视器: "婴儿监视器",
   白噪音: "白噪音机",
   安抚白噪音机: "白噪音机",
+  体温贴: "体温贴与体温计",
+  体温计: "体温贴与体温计",
+  家纺: "家纺与孕产织物",
+  孕产织物: "家纺与孕产织物",
   哺乳枕: "孕妇枕",
   背带: "婴儿背带",
   推车: "婴儿推车",
+  尿布桶: "尿布桶与换尿布",
+  换尿布: "尿布桶与换尿布",
+  摇椅: "摇椅与安抚椅",
+  安抚椅: "摇椅与安抚椅",
 };
 
 const RISING_TRENDS = new Set<string>(["快速上升", "稳定上升"]);
@@ -116,6 +127,7 @@ const MINI_BLOCK_COUNT = 15;
 const SPARKLINE_BUCKETS = 12;
 
 export const HEATMAP_MODE_TABS: readonly { id: HeatmapMode; label: string }[] = [
+  { id: "all", label: "全量覆盖" },
   { id: "retained", label: "保留词量" },
   { id: "heat", label: "实时热度" },
   { id: "monitored", label: "重点监测" },
@@ -379,7 +391,10 @@ export function computeDiscreteLevel(
   if (maxValue <= 4) {
     return Math.min(4, Math.max(1, Math.ceil(value))) as 1 | 2 | 3 | 4;
   }
-  const ratio = value / maxValue;
+  const ratio =
+    maxValue >= 100
+      ? Math.log1p(value) / Math.log1p(maxValue)
+      : value / maxValue;
   if (ratio <= 0.25) return 1;
   if (ratio <= 0.5) return 2;
   if (ratio <= 0.75) return 3;
@@ -570,58 +585,88 @@ export function buildOverviewHeatmapView(input: {
   const { mode, itemsList, analytics } = input;
   const items = itemsList?.items ?? [];
   const totalFromList = asFiniteNumber(itemsList?.total);
+  const v5Cells = analytics?.overview_v5_summary?.heatmap_cells;
+  const hasV5Heatmap = Array.isArray(v5Cells) && v5Cells.length > 0;
   const isSamplePartial =
-    totalFromList !== null && totalFromList > items.length;
+    !hasV5Heatmap && totalFromList !== null && totalFromList > items.length;
 
   const rowLabels = OVERVIEW_MARKETS.map((market) => market.label);
   const colLabels = [...OVERVIEW_SUBCATEGORIES];
   const cellValues = new Map<string, { sum: number; count: number }>();
 
-  for (const item of items) {
-    if (!isActiveTopicItem(item)) continue;
-    const marketCode = normalizeMarketCode(resolveCountry(item));
-    if (!marketCode) continue;
-    const subCategories = resolveItemSubCategories(item);
-    if (subCategories.length === 0) continue;
-
-    for (const subCategory of subCategories) {
+  if (hasV5Heatmap) {
+    for (const cell of v5Cells) {
+      const marketCode = normalizeMarketCode(cell.country_code);
+      const subCategory = resolveCanonicalSubCategory(cell.sub_category);
+      if (!marketCode || !subCategory) continue;
       const key = `${marketCode}::${subCategory}`;
-      const bucket = cellValues.get(key) ?? { sum: 0, count: 0 };
-      if (mode === "retained") {
-        if (item.status === "monitored") {
-          bucket.sum += 1;
-          bucket.count += 1;
-        }
+      if (mode === "all") {
+        const count = asFiniteNumber(cell.active_count) ?? 0;
+        if (count > 0) cellValues.set(key, { sum: count, count: 1 });
+      } else if (mode === "retained") {
+        const count = asFiniteNumber(cell.retained_count) ?? 0;
+        if (count > 0) cellValues.set(key, { sum: count, count: 1 });
       } else if (mode === "monitored") {
-        if (isMonitoredAutoItem(item)) {
-          bucket.sum += 1;
-          bucket.count += 1;
-        }
+        const count = asFiniteNumber(cell.monitored_count) ?? 0;
+        if (count > 0) cellValues.set(key, { sum: count, count: 1 });
       } else {
-        const score = asFiniteNumber(item.heat_score);
-        if (score !== null && score > 0) {
-          bucket.sum += score;
-          bucket.count += 1;
+        const avg = asFiniteNumber(cell.avg_heat_score);
+        const samples = asFiniteNumber(cell.heat_sample_count) ?? 0;
+        if (avg !== null && avg > 0 && samples > 0) {
+          cellValues.set(key, { sum: avg * samples, count: samples });
         }
       }
-      cellValues.set(key, bucket);
     }
-  }
-
-  // When items list is empty and mode is retained, fall back cleanly to matrix totals if present.
-  if (items.length === 0 && mode === "retained") {
-    for (const row of analytics?.country_category_matrix?.rows ?? []) {
-      const marketCode = normalizeMarketCode(row.country_code);
+  } else {
+    for (const item of items) {
+      if (!isActiveTopicItem(item)) continue;
+      const marketCode = normalizeMarketCode(resolveCountry(item));
       if (!marketCode) continue;
-      for (const cell of row.cells ?? []) {
-        const subCategory = resolveCanonicalSubCategory(cell.applicable_category);
-        if (!subCategory) continue;
-        const totalCount = asFiniteNumber(cell.total_count);
-        if (totalCount !== null && totalCount > 0) {
-          cellValues.set(`${marketCode}::${subCategory}`, {
-            sum: totalCount,
-            count: 1,
-          });
+      const subCategories = resolveItemSubCategories(item);
+      if (subCategories.length === 0) continue;
+
+      for (const subCategory of subCategories) {
+        const key = `${marketCode}::${subCategory}`;
+        const bucket = cellValues.get(key) ?? { sum: 0, count: 0 };
+        if (mode === "all") {
+          bucket.sum += 1;
+          bucket.count += 1;
+        } else if (mode === "retained") {
+          if (item.status === "monitored") {
+            bucket.sum += 1;
+            bucket.count += 1;
+          }
+        } else if (mode === "monitored") {
+          if (isMonitoredAutoItem(item)) {
+            bucket.sum += 1;
+            bucket.count += 1;
+          }
+        } else {
+          const score = asFiniteNumber(item.heat_score);
+          if (score !== null && score > 0) {
+            bucket.sum += score;
+            bucket.count += 1;
+          }
+        }
+        cellValues.set(key, bucket);
+      }
+    }
+
+    // When items list is empty and mode is retained/all, fall back cleanly to matrix totals if present.
+    if (items.length === 0 && (mode === "retained" || mode === "all")) {
+      for (const row of analytics?.country_category_matrix?.rows ?? []) {
+        const marketCode = normalizeMarketCode(row.country_code);
+        if (!marketCode) continue;
+        for (const cell of row.cells ?? []) {
+          const subCategory = resolveCanonicalSubCategory(cell.applicable_category);
+          if (!subCategory) continue;
+          const totalCount = asFiniteNumber(cell.total_count);
+          if (totalCount !== null && totalCount > 0) {
+            cellValues.set(`${marketCode}::${subCategory}`, {
+              sum: totalCount,
+              count: 1,
+            });
+          }
         }
       }
     }
@@ -660,14 +705,16 @@ export function buildOverviewHeatmapView(input: {
       const params = new URLSearchParams();
       params.set("country_code", market.code);
       params.set("applicable_category", subCategory);
-      if (mode !== "heat" && rawValue > 0) {
+      if ((mode === "retained" || mode === "monitored") && rawValue > 0) {
         params.set("status", "monitored");
       }
 
       const tooltipTitle = `${market.label} · ${subCategory}`;
       let tooltipMeta = "暂无覆盖，点击进入词库补充";
       if (rawValue > 0) {
-        if (mode === "retained") {
+        if (mode === "all") {
+          tooltipMeta = `全量词 ${formatMetricNumber(rawValue)} 条，点击筛选词库`;
+        } else if (mode === "retained") {
           tooltipMeta = `保留词 ${formatMetricNumber(rawValue)} 条，点击筛选词库`;
         } else if (mode === "monitored") {
           tooltipMeta = `重点监测 ${formatMetricNumber(rawValue)} 条，点击筛选词库`;
@@ -694,11 +741,13 @@ export function buildOverviewHeatmapView(input: {
   const totalCells = OVERVIEW_MARKETS.length * OVERVIEW_SUBCATEGORIES.length;
   const emptyCellCount = totalCells - activeCellCount;
   const modeLabel =
-    mode === "retained"
-      ? "保留词量"
-      : mode === "monitored"
-        ? "重点监测"
-        : "实时热度";
+    mode === "all"
+      ? "全量覆盖"
+      : mode === "retained"
+        ? "保留词量"
+        : mode === "monitored"
+          ? "重点监测"
+          : "实时热度";
   const partialNote = isSamplePartial
     ? `，基于前 ${items.length} 条已读词条统计`
     : "";
@@ -746,12 +795,16 @@ export function buildOverviewViewModel(input: {
     itemsList?.topic_counts ??
     overview?.metrics?.topic_counts ??
     null;
+  const v5Summary = analytics?.overview_v5_summary ?? null;
+  const hasV5Summary = v5Summary !== null;
   const itemsTotalCount =
     asFiniteNumber(topicCounts?.active_total) ??
     asFiniteNumber(itemsList?.total);
   const itemsLoadedCount = loadedItems?.length ?? 0;
   const isItemsTruncated =
-    itemsTotalCount !== null && itemsTotalCount > itemsLoadedCount;
+    !hasV5Summary &&
+    itemsTotalCount !== null &&
+    itemsTotalCount > itemsLoadedCount;
 
   const lines: OverviewLineSummary[] = OVERVIEW_PRODUCT_LINES.map((line) => {
     const matched =
@@ -868,41 +921,53 @@ export function buildOverviewViewModel(input: {
     asFiniteNumber(overview?.metrics?.topic_radar_live_count) ??
     (completeItems ? completeItems.filter(isLiveVerifiedItem).length : null);
 
-  const manualCount = activeLoadedItems
-    ? activeLoadedItems.filter(isManualItem).length
-    : null;
+  const manualCount =
+    asFiniteNumber(v5Summary?.manual_count) ??
+    (activeLoadedItems ? activeLoadedItems.filter(isManualItem).length : null);
 
-  const samplePostCount = activeLoadedItems
-    ? activeLoadedItems.reduce((sum, item) => sum + (item.sample_posts?.length ?? 0), 0)
-    : null;
+  const samplePostCount =
+    asFiniteNumber(v5Summary?.sample_post_count) ??
+    (activeLoadedItems
+      ? activeLoadedItems.reduce((sum, item) => sum + (item.sample_posts?.length ?? 0), 0)
+      : null);
 
-  const liveLineCoverage = activeLoadedItems
-    ? new Set(
-        activeLoadedItems
-          .filter(isLiveVerifiedItem)
-          .map(resolveItemLineBase)
-          .filter((base) => base.length > 0),
-      ).size
-    : null;
+  const liveLineCoverage =
+    asFiniteNumber(v5Summary?.live_line_coverage) ??
+    (activeLoadedItems
+      ? new Set(
+          activeLoadedItems
+            .filter(isLiveVerifiedItem)
+            .map(resolveItemLineBase)
+            .filter((base) => base.length > 0),
+        ).size
+      : null);
 
   const retainedLineCoverage = lines.filter(
     (line) => (line.retained ?? 0) > 0,
   ).length;
 
-  const p0Count = activeLoadedItems
-    ? activeLoadedItems.filter((item) => item.usage_priority === "P0必须使用").length
-    : null;
-  const p1Count = activeLoadedItems
-    ? activeLoadedItems.filter((item) => item.usage_priority === "P1重点推荐").length
-    : null;
-  const fresh24hCount = activeLoadedItems
-    ? activeLoadedItems.filter((item) => resolveFreshnessStatus(item) === "fresh").length
-    : null;
-  const fbManualCount = activeLoadedItems
-    ? activeLoadedItems.filter(
-        (item) => normalizePlatformValue(item.platform) === "facebook",
-      ).length
-    : null;
+  const p0Count =
+    asFiniteNumber(v5Summary?.p0_count) ??
+    (activeLoadedItems
+      ? activeLoadedItems.filter((item) => item.usage_priority === "P0必须使用").length
+      : null);
+  const p1Count =
+    asFiniteNumber(v5Summary?.p1_count) ??
+    (activeLoadedItems
+      ? activeLoadedItems.filter((item) => item.usage_priority === "P1重点推荐").length
+      : null);
+  const fresh24hCount =
+    asFiniteNumber(v5Summary?.fresh_24h_count) ??
+    (activeLoadedItems
+      ? activeLoadedItems.filter((item) => resolveFreshnessStatus(item) === "fresh").length
+      : null);
+  const fbManualCount =
+    asFiniteNumber(v5Summary?.fb_manual_count) ??
+    (activeLoadedItems
+      ? activeLoadedItems.filter(
+          (item) => normalizePlatformValue(item.platform) === "facebook",
+        ).length
+      : null);
 
   const lineDenominator =
     lines.reduce((sum, line) => sum + Math.max(0, line.total ?? 0), 0) ||
@@ -1049,12 +1114,19 @@ export function buildOverviewViewModel(input: {
     null,
   );
   const syncTimestampSource =
-    latestCollectionMs !== null
+    v5Summary?.latest_collected_at ??
+    (latestCollectionMs !== null
       ? new Date(latestCollectionMs).toISOString()
-      : analytics?.generated_at ?? null;
+      : analytics?.generated_at ?? null);
 
   const marketCount = OVERVIEW_MARKETS.length;
   const subCount = OVERVIEW_SUBCATEGORIES.length;
+  const workingMomsCount =
+    asFiniteNumber(v5Summary?.working_moms_active_count) ?? 0;
+  const scopeLabel =
+    workingMomsCount > 0
+      ? `欧洲 ${marketCount} 市场 · 5 品线 · ${subCount} 细分品类 · 职场妈妈 ${formatMetricNumber(workingMomsCount)} 条`
+      : `欧洲 ${marketCount} 市场 · 5 品线 · ${subCount} 细分品类`;
 
   return {
     total,
@@ -1073,7 +1145,7 @@ export function buildOverviewViewModel(input: {
     isItemsTruncated,
     itemsLoadedCount,
     itemsTotalCount,
-    scopeLabel: `欧洲 ${marketCount} 市场 · 5 品线 · ${subCount} 细分品类`,
+    scopeLabel,
     syncSummary: formatSyncTimestamp(syncTimestampSource),
     activitySparkline: buildDailyBucketSparkline(
       activeLoadedItems,

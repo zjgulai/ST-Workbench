@@ -24,7 +24,7 @@ export function OverviewHeatmapSection({
   itemsList,
   isLoading,
 }: OverviewHeatmapSectionProps) {
-  const [mode, setMode] = useState<HeatmapMode>("retained");
+  const [mode, setMode] = useState<HeatmapMode>("all");
 
   const tabItems = useMemo(
     () => HEATMAP_MODE_TABS.map((item) => ({ id: item.id, label: item.label })),
@@ -38,13 +38,13 @@ export function OverviewHeatmapSection({
 
   return (
     <section
-      aria-label="欧洲 7 市场与 15 细分品类词库热力矩阵"
+      aria-label="欧洲 7 市场与 21 细分品类词库热力矩阵"
       className="powertools-card flex min-w-0 flex-col gap-4 p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[16px] leading-[24px] font-semibold text-[var(--text-primary)]">
-            欧洲 7 市场 × 15 细分品类词库热力矩阵
+            欧洲 7 市场 × 21 细分品类词库热力矩阵
           </h2>
           <p className="mt-1 text-[12px] leading-[18px] text-[var(--text-muted)]">
             点击任意格子直接跳转词库并带上市场与细分品类筛选，快速定位空白格与薄弱品线
@@ -97,7 +97,7 @@ export function OverviewHeatmapSection({
           aria-live="polite"
           className="rounded-[12px] bg-[var(--bg-subtle)] px-4 py-8 text-center text-[13px] leading-[20px] text-[var(--text-muted)]"
         >
-          正在汇总 7 个市场与 15 个细分品类的分布情况
+          正在汇总 7 个市场与 21 个细分品类的分布情况
         </div>
       ) : (
         <DiscreteMatrixHeatmap
@@ -105,7 +105,7 @@ export function OverviewHeatmapSection({
           colLabels={heatmap.colLabels}
           cells={heatmap.cells}
           legendLabels={heatmap.legendLabels}
-          ariaLabel="欧洲 7 市场与 15 细分品类词库热力矩阵"
+          ariaLabel="欧洲 7 市场与 21 细分品类词库热力矩阵"
           summaryText={heatmap.summaryText}
           compact
         />

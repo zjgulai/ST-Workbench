@@ -2731,6 +2731,14 @@ async def update_item(
         item.seo_seed_keyword = _clean_term(
             str(payload["seo_seed_keyword"]), "seo_seed_keyword"
         )[:300]
+    if "needs_market_variant" in payload and payload["needs_market_variant"] is not None:
+        needs_variant = bool(payload["needs_market_variant"])
+        item.needs_market_variant = needs_variant
+        merged_raw = dict(item.raw_metrics or {})
+        merged_raw["local_validation_status"] = (
+            "待当地业务方确认" if needs_variant else "当地业务方已校验转正"
+        )
+        item.raw_metrics = merged_raw
 
     if clean_mc_action is not None:
         await _apply_mc_action(

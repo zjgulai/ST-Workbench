@@ -66,6 +66,7 @@ from data_intelligence_hub.topic_radar_constants import (
     PRODUCT_LINE_PRIORITY_MAP,
     PRODUCT_LINES,
     SOURCE_TYPE_DIRECT_INPUT,
+    classify_cross_domain_viral_noise,
     derive_compact_hashtag,
     ensure_compact_hashtag,
     infer_working_moms_related_product_lines,
@@ -1583,6 +1584,13 @@ async def expand_tk_2y_top_videos(
             raw_metrics["related_product_lines"] = [
                 ln for ln in PRODUCT_LINES if ln in wm_lines
             ]
+        if classify_cross_domain_viral_noise(
+            compact_tag,
+            source_video_count=int(bucket["source_video_count"]),
+            primary_volume=primary_vol,
+            discovery_track="tk_category_2y_top_videos",
+        )[0]:
+            continue
         item_id, action = await _upsert_expanded_item(
             session,
             workspace_id,
@@ -2089,6 +2097,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         ig_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        bucket["hashtag"],
+                        source_video_count=int(bucket["count"]),
+                        primary_volume=0,
+                        discovery_track="ig_post_expansion",
+                    )[0]:
+                        continue
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2181,6 +2196,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         supp_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        supp_tag,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=0,
+                        discovery_track="ig_post_expansion",
+                    )[0]:
+                        continue
                     s_id, s_action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2369,6 +2391,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         tt_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        bucket["hashtag"],
+                        source_video_count=int(bucket["video_count"]),
+                        primary_volume=int(bucket["cumulative_play"]),
+                        discovery_track=track,
+                    )[0]:
+                        continue
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2462,6 +2491,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         supp_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        supp_tag,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=supp_plays,
+                        discovery_track="tt_keyword_expansion",
+                    )[0]:
+                        continue
                     s_id, s_action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2679,6 +2715,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         yt_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        bucket["hashtag"],
+                        source_video_count=int(bucket["video_count"]),
+                        primary_volume=0,
+                        discovery_track="yt_video_expansion",
+                    )[0]:
+                        continue
                     item_id, action = await _upsert_expanded_item(
                         session,
                         workspace_id,
@@ -2777,6 +2820,13 @@ async def expand_keyword_cooccurrence(
                     }
                     if wm_lines:
                         supp_metrics["related_product_lines"] = wm_lines
+                    if classify_cross_domain_viral_noise(
+                        supp_tag,
+                        source_video_count=int(supp["post_count"]),
+                        primary_volume=0,
+                        discovery_track="yt_video_expansion",
+                    )[0]:
+                        continue
                     s_id, s_action = await _upsert_expanded_item(
                         session,
                         workspace_id,

@@ -775,6 +775,114 @@ _WM_DEFAULT_LINES: Final[tuple[str, ...]] = (
     "家纺与出行(P1)",
 )
 
+SINGLE_VIDEO_VIRAL_NOISE_MIN_PLAYS: Final[int] = 5_000_000
+
+CROSS_DOMAIN_NOISE_HASHTAGS: Final[frozenset[str]] = frozenset(
+    {
+        "kitty", "meow", "catsoftiktok", "cat", "cats", "kitten", "kittens",
+        "cutecat", "cutecats", "catlover", "catlovers", "catlife", "chaton",
+        "kucing", "gatito", "dogsoftiktok", "puppy", "puppies", "dog", "dogs",
+        "doglover", "cutedog", "petsoftiktok", "pets", "anime", "manga",
+        "naruto", "onepiece", "roblox", "minecraft", "fortnite", "valorant",
+        "genshin", "genshinimpact", "gaming", "gamer", "football", "soccer",
+        "fifa", "nba", "makeup", "makeuptutorial", "skincare", "grwm", "asmr",
+        "funny", "funnyvideos", "funnyvideo", "comedy", "meme", "memes",
+        "edits", "edit", "capcut", "pov", "relatable", "storytime", "unboxing",
+        "haul", "shortvideo", "shortvideos", "shorts", "viralshorts",
+        "viralvideos", "viralvideo", "new", "duet", "stitch", "greenscreen",
+        "reborn", "kidscartoon",
+    }
+)
+
+_EXPLICIT_EXCLUDED_MINOR_OR_NOISE_TAGS: Final[frozenset[str]] = frozenset(
+    {"reborn", "kidscartoon"}
+)
+
+CROSS_DOMAIN_NOISE_SUBSTRINGS: Final[tuple[str, ...]] = (
+    "catsoftiktok", "dogsoftiktok", "cutecat", "catlover", "doglover",
+    "petsoftiktok", "kucing", "roblox", "minecraft", "fortnite", "valorant",
+    "funnyvideo", "viralshorts", "shortvideo",
+)
+
+MOTHER_BABY_PROTECTED_ROOTS: Final[tuple[str, ...]] = (
+    "bebe", "bébé", "baby", "babies", "maman", "mom", "mum", "mama", "mamma",
+    "mother", "matern", "parent", "famille", "family", "papa", "father",
+    "nourrisson", "newborn", "infant", "toddler", "enfant", "kids", "child",
+    "twoundertwo", "undertwo", "lait", "milk", "allait", "tirelait",
+    "breastfeed", "breastpump", "pump", "lacta", "nursing", "biberon", "bottle",
+    "sterilis", "steriliz", "tetine", "tétine", "tetee", "pacifier", "sevrage",
+    "wean", "diversification", "poussette", "stroller", "pram", "pushchair",
+    "kinderwagen", "passeggino", "cochecito", "carrito", "wozek", "portebebe",
+    "portage", "carrier", "babytrage", "tragetuch", "marsupio", "nosidlo",
+    "couche", "diaper", "nappy", "windel", "pannolin", "panal", "langer",
+    "wickel", "creche", "crèche", "daycare", "nounou", "assmat", "kita", "nido",
+    "zlobek", "żłobek", "guarderia", "grossesse", "enceinte", "pregnan",
+    "schwanger", "gravidanza", "incinta", "embaraz", "ciaza", "accouchement",
+    "birth", "postpartum", "postnatal", "prenatal", "wochenbett", "naissance",
+    "berceau", "crib", "bassinet", "cuna", "nursery", "gigoteuse", "swaddle",
+    "doudou", "veilleuse", "transat", "bouncer", "chaisehaute", "highchair",
+    "babyphone", "ecoutebebe", "whitenoise", "bruitblanc", "rauschen",
+    "rumorebianco", "ruidoblanco", "bialyszum", "mouchebebe", "mouchage",
+    "nasal", "nasensauger", "aspirador", "aspirator", "rhume", "bronchiolite",
+    "thermometre", "fieber", "stillen", "stillbh", "stillmama", "milchpumpe",
+    "abpumpen", "bauchband", "stillkissen", "eltern", "hebamme", "tiralatte",
+    "allattamento", "sacaleches", "lactancia", "laktator", "karmienie",
+    "babyshower", "workingmom", "workingmum", "backtowork", "maternityleave",
+    "chargementale",
+)
+
+_POLISH_L_TRANSLATION: Final[dict[int, str]] = str.maketrans({"ł": "l", "Ł": "L"})
+_NOISE_COMPACT_RE: Final[re.Pattern[str]] = re.compile(r"[\s#_\-\u2010-\u2015]+")
+
+
+def _strip_diacritics_for_match(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.translate(_POLISH_L_TRANSLATION))
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+_PROTECTED_ROOTS_NORM: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        _strip_diacritics_for_match(unicodedata.normalize("NFC", root).lower())
+        for root in MOTHER_BABY_PROTECTED_ROOTS
+    )
+)
+
+
+def classify_cross_domain_viral_noise(
+    keyword: str,
+    *,
+    source_video_count: int = 0,
+    primary_volume: int = 0,
+    discovery_track: str = "",
+) -> tuple[bool, str | None]:
+    """识别跨界宠物/娱乐/泛流量噪音与单视频爆量异常词，保护母婴 6 国词根。"""
+    nfc = unicodedata.normalize("NFC", keyword or "").strip().lower()
+    compact = _NOISE_COMPACT_RE.sub("", nfc)
+    if not compact:
+        return (False, None)
+    stem = _strip_diacritics_for_match(compact)
+    if (
+        compact in _EXPLICIT_EXCLUDED_MINOR_OR_NOISE_TAGS
+        or stem in _EXPLICIT_EXCLUDED_MINOR_OR_NOISE_TAGS
+    ):
+        return (True, "cross_domain_pet_or_entertainment_noise")
+    if any(root in compact or root in stem for root in _PROTECTED_ROOTS_NORM):
+        return (False, None)
+    if (
+        compact in CROSS_DOMAIN_NOISE_HASHTAGS
+        or stem in CROSS_DOMAIN_NOISE_HASHTAGS
+        or any(sub in compact or sub in stem for sub in CROSS_DOMAIN_NOISE_SUBSTRINGS)
+    ):
+        return (True, "cross_domain_pet_or_entertainment_noise")
+    is_seed = (discovery_track or "").strip().lower() in {"business_seed", "offline_seed"}
+    if (
+        not is_seed
+        and int(source_video_count or 0) == 1
+        and int(primary_volume or 0) >= SINGLE_VIDEO_VIRAL_NOISE_MIN_PLAYS
+    ):
+        return (True, "cross_domain_viral_noise")
+    return (False, None)
+
 
 def is_compact_hashtag(value: str) -> bool:
     """判断是否为紧凑单 ``#`` 话题标签（NFC 归一化后无空白、长度 >= 2）。"""

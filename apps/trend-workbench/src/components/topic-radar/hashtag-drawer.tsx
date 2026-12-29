@@ -126,7 +126,6 @@ export function HashtagDrawer({
   onRefresh,
   onCreateBrief,
   onVerifyLocal,
-  onMarkNeedsVariant,
   verifyingLocal = false,
 }: HashtagDrawerProps) {
   const [meaningZh, setMeaningZh] = useState("");
@@ -726,9 +725,9 @@ export function HashtagDrawer({
                   variant="tertiary"
                   size="sm"
                   data-testid="drawer-mark-needs-variant-btn"
-                  disabled={saving || verifyingLocal || !onMarkNeedsVariant}
-                  onClick={() => onMarkNeedsVariant?.(item)}
-                  title="将词条退回候选待筛队列，便于当地业务方复核"
+                  disabled={saving || verifyingLocal || item.needs_market_variant === true}
+                  onClick={() => onSave(item, { needs_market_variant: true })}
+                  title="标记为需当地业务方确认，写入待当地校验队列"
                   className="px-2 text-[12px] whitespace-nowrap disabled:border-[var(--border-disabled)] disabled:bg-[var(--bg-disabled)] disabled:text-[var(--ink-disabled)]"
                 >
                   <Icon icon={HelpCircle} size={13} />

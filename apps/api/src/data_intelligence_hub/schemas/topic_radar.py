@@ -680,6 +680,7 @@ class ItemUpdateRequest(BaseModel):
     sub_scenario: str | None = Field(default=None, max_length=120)
     english_ref: str | None = Field(default=None, max_length=300)
     seo_seed_keyword: str | None = Field(default=None, max_length=300)
+    needs_market_variant: bool | None = None
     mc_action: Literal["retain_monitor", "retain_only", "exclude"] | None = None
 
     @field_validator("status")
@@ -794,6 +795,7 @@ class BatchClassifyRequest(BaseModel):
     sub_scenario: str | None = Field(default=None, max_length=120)
     english_ref: str | None = Field(default=None, max_length=300)
     seo_seed_keyword: str | None = Field(default=None, max_length=300)
+    needs_market_variant: bool | None = None
     mc_action: Literal["retain_monitor", "retain_only", "exclude"] | None = None
 
     @field_validator("usage_priority")
@@ -925,6 +927,7 @@ class AnalyticsSummaryResponse(BaseModel):
     by_discovery_track: dict[str, int] = Field(default_factory=dict)
     by_scene_tag: dict[str, int] = Field(default_factory=dict)
     by_sub_category_v5: dict[str, int] = Field(default_factory=dict)
+    overview_v5_summary: dict[str, Any] | None = None
     deduped_cross_line_volume: dict[str, Any] | None = None
 
 
