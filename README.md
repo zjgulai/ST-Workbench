@@ -14,7 +14,7 @@ description: "ST-Workbench 项目总入口：双台架构（欧洲母婴社媒�
 | **欧洲母婴社媒工作台** | `apps/trend-workbench` | `:3002`（公网 `https://geo.luteos.com`） | v4.2 Powertools Craft (Surgical Polish) 业务选词主台：64px 顶栏 5 项分段胶囊 + 二级胶囊子导航覆盖全部 9 个业务路由；采用双原型布局纪律（概览/档案/遥测看板页 3 `HeroKpiCard` vs 高频表格与作业页无大 KPI 卡的紧凑摘要条），支持 Crisp Light / Slate Dark 双主题与 Comfortable / Compact 双密度，承载词库总览、Hashtag 词库与 MC 键盘分拣、品线词根、重点监测、分时遥测额度看板及内容洞察参考四页 |
 | **工程采集控制台** | `apps/scraper-console` | `:3001` | 研发 / 运维 / 采集治理：平台目录、任务与运行记录、Provider 状态与通道运维 |
 | **统一后端 API** | `apps/api` | `:8000` | FastAPI、collector 抽象层、话题雷达服务、三引擎 Provider 与配额熔断账本 |
-| **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612240076` |
+| **数据库与迁移** | PostgreSQL 16 + Alembic | — | 单一线性迁移链；当前仓库 head 为 `202612290077` |
 
 两个前端共享同一个 FastAPI 后端与 PostgreSQL 数据库。`apps/trend-workbench` 的浏览器请求统一走同源相对路径 `/api/*`，由运行时 Route Handler 代理到 `API_INTERNAL_URL`。
 
@@ -119,7 +119,7 @@ opendesign/design-systems/      工程侧设计规范
 # 1. 后端（apps/api :8000）
 cd apps/api
 uv sync
-uv run alembic heads          # 单一线性 head：202612240076 (head)
+uv run alembic heads          # 单一线性 head：202612290077 (head)
 uv run alembic upgrade head
 uv run uvicorn data_intelligence_hub.main:app --reload --port 8000
 
@@ -172,14 +172,14 @@ pnpm --dir apps/scraper-console exec tsc --noEmit
 pnpm --dir apps/scraper-console build
 
 # 迁移编号与单一 head 校验（仓库根目录）
-python3 scripts/check_migration_numbers.py --expect-head 202612240076
+python3 scripts/check_migration_numbers.py --expect-head 202612290077
 ```
 
 完整测试套件可能包含依赖历史夹具或专用 PostgreSQL 环境的用例；发布记录必须如实写明新增范围的测试结果与既有基线失败，不得把基线失败误报为本次回归。
 
 ### 数据库与迁移
 
-- 迁移保持**单一线性 head**（禁止多头分叉）；当前仓库 head 为 `202612240076`。
+- 迁移保持**单一线性 head**（禁止多头分叉）；当前仓库 head 为 `202612290077`。
 - `202612240076_seo_mapping_and_product_lines` 为 `topic_radar_items` 增加 4 个可空 SEO 治理列：`product_line`、`sub_scenario`、`english_ref`、`seo_seed_keyword`；升级回填仅匹配已知品类规范别名，未知/空/非法品类保持 `NULL`，不伪造默认品线。
 - 生产升级前必须完成数据库备份并核对 `/api/health` 的 `schema_head`；具体操作见 [欧洲母婴社媒工作台 v4.2 操作手册](docs/workflows/workflow-social-trend-workbench.md)。
 

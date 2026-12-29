@@ -22,7 +22,7 @@ const BASE_URL = (process.env.VERIFY_BASE_URL || "https://geo.luteos.com").repla
 const ADMIN_EMAIL = process.env.VERIFY_ADMIN_EMAIL || "";
 const ADMIN_PASSWORD = process.env.VERIFY_ADMIN_PASSWORD || "";
 
-const EXPECTED_SCHEMA_HEAD = "202612240076";
+const EXPECTED_SCHEMA_HEAD = "202612290077";
 const EXPECTED_TOPIC_COUNT = 232;
 const EXPECTED_VOC_CANONICAL_RECORDS = 423;
 const EXPECTED_VOC_FORBIDDEN_CONCLUSIONS = 12;
@@ -952,7 +952,7 @@ async function main() {
     });
   }
 
-  await check("GET /api/health -> status=ok + database=connected + schema_head=202612240076", async () => {
+  await check("GET /api/health -> status=ok + database=connected + schema_head=202612290077", async () => {
     const res = await fetch(`${BASE_URL}/api/health`, { headers: { Cookie: cookieHeader } });
     assert(res.status === 200, `expected 200, got ${res.status}`);
     const data = await res.json();

@@ -107,14 +107,15 @@ from data_intelligence_hub.topic_radar_constants import (
     LOCALIZED_CATEGORY_TERMS,
     MARKETING_CHANNELS,
     MOTHER_BABY_CATEGORY_ALIASES,
+    PASSTHROUGH_BUSINESS_LINES,
     PLATFORM_ENDPOINT_TYPES,
     PRODUCT_LINE_PRIORITY_MAP,
-    PRODUCT_LINE_SUBCATEGORIES,
     RELEVANCE_LEVELS,
     SOURCE_TYPE_DIRECT_INPUT,
     SOURCE_TYPE_IMPORT,
     SOURCE_TYPE_MANUAL,
     SOURCE_TYPE_PROFILE_EXPLORATION,
+    STANDARD_SUBCATEGORIES_V5,
     STAT_CALIBERS,
     SUPPORTED_LOCALES,
     SUPPORTED_PLATFORMS,
@@ -2074,34 +2075,42 @@ def _build_item_statement(
         )
     if filters.product_line is not None and filters.product_line.strip():
         raw_line = filters.product_line.strip()
-        normalized_line = normalize_product_line(raw_line)
-        # product_line 为空的存量行回退按 canonical 品类匹配。
-        category_variants = {
-            canonical
-            for canonical in PRODUCT_LINE_SUBCATEGORIES
-            if resolve_product_line_for_category(canonical) == normalized_line
-        }
-        if normalized_line == "喂养(P0)":
-            category_variants.add("餐具清洗机")
-        if normalized_line:
-            if category_variants:
-                statement = statement.where(
-                    or_(
-                        TopicRadarItem.product_line == normalized_line,
-                        and_(
-                            TopicRadarItem.product_line.is_(None),
-                            _json_array_contains(
-                                TopicRadarItem.applicable_categories, category_variants
-                            ),
-                        ),
-                    )
-                )
-            else:
-                statement = statement.where(
-                    TopicRadarItem.product_line == normalized_line
-                )
-        else:
+        if raw_line in PASSTHROUGH_BUSINESS_LINES:
             statement = statement.where(TopicRadarItem.product_line == raw_line)
+        else:
+            normalized_line = normalize_product_line(raw_line)
+            # product_line 为空的存量行回退按 canonical 品类匹配（覆盖 v5 全部 21 子品类）。
+            category_variants = {
+                canonical
+                for canonical in STANDARD_SUBCATEGORIES_V5
+                if resolve_product_line_for_category(canonical) == normalized_line
+            }
+            if normalized_line == "喂养(P0)":
+                category_variants.add("餐具清洗机")
+            line_variants = {normalized_line} if normalized_line else set()
+            if normalized_line == "家纺与出行(P1)":
+                # 直通业务线「家居」聚合归入「家纺与出行(P1)」。
+                line_variants.add("家居")
+            if normalized_line:
+                if category_variants:
+                    statement = statement.where(
+                        or_(
+                            TopicRadarItem.product_line.in_(line_variants),
+                            and_(
+                                TopicRadarItem.product_line.is_(None),
+                                _json_array_contains(
+                                    TopicRadarItem.applicable_categories,
+                                    category_variants,
+                                ),
+                            ),
+                        )
+                    )
+                else:
+                    statement = statement.where(
+                        TopicRadarItem.product_line.in_(line_variants)
+                    )
+            else:
+                statement = statement.where(TopicRadarItem.product_line == raw_line)
     if filters.data_origin is not None:
         requested_origin = filters.data_origin.strip()
         if requested_origin == "live":

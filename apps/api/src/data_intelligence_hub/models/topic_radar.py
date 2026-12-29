@@ -183,6 +183,28 @@ class TopicRadarItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default=text("'[]'"),
         nullable=False,
     )
+    # v5 社媒原生扩展字段：场景维度、发现轨道与跨市场参考溯源。
+    scene_tag: Mapped[str | None] = mapped_column(String(120))
+    discovery_track: Mapped[str] = mapped_column(
+        String(40),
+        default="business_seed",
+        server_default="business_seed",
+        nullable=False,
+    )
+    source_search_keyword: Mapped[str | None] = mapped_column(String(300))
+    source_video_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+        nullable=False,
+    )
+    reference_market: Mapped[str | None] = mapped_column(String(20))
+    needs_market_variant: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
 
 
 class TrendProviderUsageLedger(UUIDPrimaryKeyMixin, Base):

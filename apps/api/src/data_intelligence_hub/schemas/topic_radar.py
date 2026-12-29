@@ -559,6 +559,13 @@ class TopicRadarItemResponse(BaseModel):
     sub_scenario: str | None = None
     english_ref: str | None = None
     seo_seed_keyword: str | None = None
+    # v5 社媒原生业务治理与发现溯源字段
+    scene_tag: str | None = None
+    discovery_track: str = "business_seed"
+    source_search_keyword: str | None = None
+    source_video_count: int = 0
+    reference_market: str | None = None
+    needs_market_variant: bool = False
     # 派生观测字段
     freshness_status: str | None = None
     stale_hours: float | None = None
@@ -1004,6 +1011,144 @@ class SeoKeywordCommitRequest(BaseModel):
 
 
 class SeoKeywordCommitResponse(BaseModel):
+    items_created: int = 0
+    items_updated: int = 0
+    items_skipped: int = 0
+    runs: list[CollectionRunResponse] = Field(default_factory=list)
+    collect_mode: str = "defer"
+    live_batch_capped: bool = False
+    max_live_batch_limit: int = 0
+
+
+class SocialSeedSheetSummary(BaseModel):
+    sheet_name: str
+    detected_header_row: int | None = None
+    detected_headers: list[str] = Field(default_factory=list)
+    total_rows: int = 0
+    parsed_count: int = 0
+    skipped_count: int = 0
+    skipped: bool = False
+    skip_reason: str | None = None
+
+
+class SocialSeedCandidate(BaseModel):
+    source_dataset: str = ""
+    source_sheet: str = ""
+    source_market: str = "FR"
+    target_markets: list[str] = Field(default_factory=list)
+    target_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    raw_product_line: str = ""
+    product_line: str | None = None
+    canonical_product_line: str | None = None
+    sub_category: str | None = None
+    sub_scenario: str | None = None
+    scene_tag: str | None = None
+    word_category: str | None = None
+    tag_type: str | None = None
+    word_type: str | None = None
+    search_keyword: str = ""
+    source_search_keyword: str | None = None
+    keyword: str = ""
+    hashtag: str = ""
+    native_language: str = "fr"
+    needs_market_variant: bool = False
+    reference_market: str | None = None
+    discovery_track: str = "business_seed"
+    collection_strategy: str = "three_platform_keyword_cooccurrence"
+    priority_hint: str = "P2"
+    usage_priority: str | None = None
+    source_video_count: int = 0
+    country_code: str | None = None
+    locale: str | None = None
+    meaning_zh: str | None = None
+    english_ref: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+
+
+class SocialSeedParseRequest(BaseModel):
+    raw_text: str = ""
+    file_base64: str | None = None
+    filename: str | None = None
+    source_market: str | None = None
+    target_markets: list[str] | None = None
+    default_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+
+    @field_validator("default_platforms")
+    @classmethod
+    def _check_social_default_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return list(AUTO_COLLECT_PLATFORMS)
+        return _validate_platforms(value)
+
+
+class SocialSeedQuotaEstimate(BaseModel):
+    total_platform_pairs: int = 0
+    p0_platform_pairs: int = 0
+    existing_in_workspace_count: int = 0
+    remaining_daily_calls: int = 0
+    network_mode: str = "offline"
+
+
+class SocialSeedParseResponse(BaseModel):
+    candidates: list[SocialSeedCandidate] = Field(default_factory=list)
+    sheet_summaries: list[SocialSeedSheetSummary] = Field(default_factory=list)
+    total_rows: int = 0
+    parsed_count: int = 0
+    skipped_count: int = 0
+    warnings: list[str] = Field(default_factory=list)
+    detected_headers: list[str] = Field(default_factory=list)
+    source_format: str = "text"
+    default_platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    quota_estimate: SocialSeedQuotaEstimate | None = None
+
+
+class SocialSeedCommitCandidate(BaseModel):
+    hashtag: str = ""
+    keyword: str = ""
+    search_keyword: str | None = None
+    source_search_keyword: str | None = None
+    source_video_count: int = 0
+    source_market: str | None = None
+    target_markets: list[str] = Field(default_factory=list)
+    reference_market: str | None = None
+    needs_market_variant: bool = False
+    scene_tag: str | None = None
+    discovery_track: str = "business_seed"
+    meaning_zh: str | None = None
+    country_code: str | None = None
+    locale: str | None = None
+    product_line: str | None = None
+    sub_category: str | None = None
+    sub_scenario: str | None = None
+    english_ref: str | None = None
+    word_category: str | None = None
+    tag_type: str | None = None
+    word_type: str | None = None
+    priority_hint: str | None = None
+    usage_priority: str | None = None
+    applicable_categories: list[str] = Field(default_factory=list)
+    target_platforms: list[str] = Field(default_factory=list)
+    platforms: list[str] = Field(default_factory=list)
+
+
+class SocialSeedCommitRequest(BaseModel):
+    candidates: list[SocialSeedCommitCandidate] = Field(min_length=1)
+    platforms: list[str] = Field(default_factory=lambda: list(AUTO_COLLECT_PLATFORMS))
+    collect_mode: Literal["defer", "live_p0_only", "live_now"] = "defer"
+    top_n: int = Field(default=20, ge=1, le=200)
+    auto_update_enabled: bool = True
+    max_results: int = Field(default=8, ge=1, le=30)
+
+    @field_validator("platforms")
+    @classmethod
+    def _check_social_commit_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return list(AUTO_COLLECT_PLATFORMS)
+        return _validate_platforms(value)
+
+
+class SocialSeedCommitResponse(BaseModel):
     items_created: int = 0
     items_updated: int = 0
     items_skipped: int = 0

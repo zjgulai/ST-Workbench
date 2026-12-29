@@ -7,7 +7,10 @@ from typing import Any, Protocol, cast
 
 import pytest
 
-from data_intelligence_hub.topic_radar_constants import PRODUCT_LINES_MAP
+from data_intelligence_hub.topic_radar_constants import (
+    LEGACY_076_PRODUCT_LINES_MAP,
+    PRODUCT_LINES_MAP,
+)
 
 MIGRATION_PATH = (
     Path(__file__).parents[2]
@@ -92,10 +95,11 @@ def test_revision_076_stays_linear_and_does_not_renumber() -> None:
 
 def test_mapping_matches_the_repository_canonical_product_line_map() -> None:
     module = _load_migration()
-    assert module._CATEGORY_TO_PRODUCT_LINE == PRODUCT_LINES_MAP
+    assert module._CATEGORY_TO_PRODUCT_LINE == LEGACY_076_PRODUCT_LINES_MAP
+    assert module._CATEGORY_TO_PRODUCT_LINE.items() <= PRODUCT_LINES_MAP.items()
 
 
-@pytest.mark.parametrize(("category", "expected"), sorted(PRODUCT_LINES_MAP.items()))
+@pytest.mark.parametrize(("category", "expected"), sorted(LEGACY_076_PRODUCT_LINES_MAP.items()))
 def test_known_categories_and_aliases_backfill_the_canonical_line(
     category: str, expected: str
 ) -> None:

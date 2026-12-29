@@ -75,48 +75,7 @@ PRODUCT_LINE_TREE: Final[list[dict[str, Any]]] = [
     },
 ]
 
-_SUBCATEGORY_ALIASES: Final[dict[str, str]] = {
-    "吸奶器": "吸奶器",
-    "吸奶器-吸奶器": "吸奶器",
-    "乳房按摩仪": "乳房按摩仪",
-    "吸奶器-乳房按摩": "乳房按摩仪",
-    "乳房按摩": "乳房按摩仪",
-    "奶瓶清洗机": "奶瓶清洗机",
-    "喂养-奶瓶清洗机": "奶瓶清洗机",
-    "清洗机": "奶瓶清洗机",
-    "奶瓶消毒机": "奶瓶消毒机",
-    "喂养-奶瓶消毒机": "奶瓶消毒机",
-    "消毒机": "奶瓶消毒机",
-    "暖奶器": "暖奶器",
-    "喂养-暖奶器": "暖奶器",
-    "婴儿监视器": "婴儿监视器",
-    "婴幼儿-婴儿监视器": "婴儿监视器",
-    "监视器": "婴儿监视器",
-    "白噪音机": "白噪音机",
-    "婴幼儿-白噪音": "白噪音机",
-    "白噪音": "白噪音机",
-    "吸鼻器": "吸鼻器",
-    "婴幼儿-吸鼻器": "吸鼻器",
-    "哺乳内衣": "哺乳内衣",
-    "服纺-哺乳内衣": "哺乳内衣",
-    "吸奶器内衣": "吸奶器内衣",
-    "服纺-吸奶器内衣": "吸奶器内衣",
-    "托腹带": "托腹带",
-    "服纺-托腹带": "托腹带",
-    "瑜伽球": "瑜伽球",
-    "服纺-瑜伽球": "瑜伽球",
-    "婴儿背带": "婴儿背带",
-    "家纺-婴儿背带": "婴儿背带",
-    "家纺与出行-婴儿背带": "婴儿背带",
-    "背带": "婴儿背带",
-    "孕妇枕": "孕妇枕",
-    "家纺与出行-孕妇枕": "孕妇枕",
-    "婴儿推车": "婴儿推车",
-    "家纺与出行-婴儿推车": "婴儿推车",
-    "推车": "婴儿推车",
-}
-
-PRODUCT_LINES_MAP: Final[dict[str, str]] = {
+LEGACY_076_PRODUCT_LINES_MAP: Final[dict[str, str]] = {
     **{k: "吸奶器(P0)" for k in (
         "吸奶器", "吸奶器-吸奶器", "乳房按摩仪", "吸奶器-乳房按摩", "乳房按摩",
     )},
@@ -143,6 +102,303 @@ PRODUCT_LINES_MAP: Final[dict[str, str]] = {
     )},
 }
 
+V5_ADDED_SUBCATEGORIES: Final[tuple[str, ...]] = (
+    "冻奶壶与储奶",
+    "餐椅",
+    "体温贴与体温计",
+    "尿布桶与换尿布",
+    "摇椅与安抚椅",
+    "家纺与孕产织物",
+)
+
+PRODUCT_LINE_TREE_V5: Final[list[dict[str, Any]]] = [
+    {
+        "value": "吸奶器(P0)",
+        "label": "吸奶器(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "吸奶器", "label": "吸奶器"},
+            {"value": "乳房按摩仪", "label": "乳房按摩仪"},
+        ],
+    },
+    {
+        "value": "喂养(P0)",
+        "label": "喂养(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "奶瓶清洗机", "label": "奶瓶清洗机"},
+            {"value": "奶瓶消毒机", "label": "奶瓶消毒机"},
+            {"value": "暖奶器", "label": "暖奶器"},
+            {"value": "冻奶壶与储奶", "label": "冻奶壶与储奶"},
+            {"value": "餐椅", "label": "餐椅"},
+        ],
+    },
+    {
+        "value": "婴幼儿(P0)",
+        "label": "婴幼儿(P0)",
+        "priority": "P0",
+        "categories": [
+            {"value": "婴儿监视器", "label": "婴儿监视器"},
+            {"value": "白噪音机", "label": "白噪音机"},
+            {"value": "吸鼻器", "label": "吸鼻器"},
+            {"value": "体温贴与体温计", "label": "体温贴与体温计"},
+        ],
+    },
+    {
+        "value": "服纺(P1)",
+        "label": "服纺(P1)",
+        "priority": "P1",
+        "categories": [
+            {"value": "哺乳内衣", "label": "哺乳内衣"},
+            {"value": "吸奶器内衣", "label": "吸奶器内衣"},
+            {"value": "托腹带", "label": "托腹带"},
+            {"value": "瑜伽球", "label": "瑜伽球"},
+            {"value": "家纺与孕产织物", "label": "家纺与孕产织物"},
+        ],
+    },
+    {
+        "value": "家纺与出行(P1)",
+        "label": "家纺与出行(P1)",
+        "priority": "P1",
+        "categories": [
+            {"value": "婴儿背带", "label": "婴儿背带"},
+            {"value": "孕妇枕", "label": "孕妇枕"},
+            {"value": "婴儿推车", "label": "婴儿推车"},
+            {"value": "尿布桶与换尿布", "label": "尿布桶与换尿布"},
+            {"value": "摇椅与安抚椅", "label": "摇椅与安抚椅"},
+        ],
+    },
+]
+
+_SUBCATEGORY_ALIASES: Final[dict[str, str]] = {
+    "吸奶器": "吸奶器",
+    "吸奶器-吸奶器": "吸奶器",
+    "乳房按摩仪": "乳房按摩仪",
+    "吸奶器-乳房按摩": "乳房按摩仪",
+    "乳房按摩": "乳房按摩仪",
+    "奶瓶清洗机": "奶瓶清洗机",
+    "喂养-奶瓶清洗机": "奶瓶清洗机",
+    "喂养 / 奶瓶清洗机": "奶瓶清洗机",
+    "清洗机": "奶瓶清洗机",
+    "奶瓶消毒机": "奶瓶消毒机",
+    "喂养-奶瓶消毒机": "奶瓶消毒机",
+    "消毒机": "奶瓶消毒机",
+    "暖奶器": "暖奶器",
+    "喂养-暖奶器": "暖奶器",
+    "喂养 / 暖奶器": "暖奶器",
+    "冻奶壶与储奶": "冻奶壶与储奶",
+    "母乳储存": "冻奶壶与储奶",
+    "冻奶壶": "冻奶壶与储奶",
+    "储奶": "冻奶壶与储奶",
+    "喂养-冻奶壶与储奶": "冻奶壶与储奶",
+    "喂养-母乳储存": "冻奶壶与储奶",
+    "喂养 / 母乳储存": "冻奶壶与储奶",
+    "餐椅": "餐椅",
+    "喂养-餐椅": "餐椅",
+    "喂养 / 餐椅": "餐椅",
+    "婴儿监视器": "婴儿监视器",
+    "婴幼儿-婴儿监视器": "婴儿监视器",
+    "婴幼儿 / 监视器": "婴儿监视器",
+    "监视器": "婴儿监视器",
+    "白噪音机": "白噪音机",
+    "婴幼儿-白噪音": "白噪音机",
+    "婴幼儿 / 白噪音": "白噪音机",
+    "白噪音": "白噪音机",
+    "吸鼻器": "吸鼻器",
+    "婴幼儿-吸鼻器": "吸鼻器",
+    "婴幼儿 / 吸鼻器": "吸鼻器",
+    "体温贴与体温计": "体温贴与体温计",
+    "体温贴": "体温贴与体温计",
+    "体温计": "体温贴与体温计",
+    "婴幼儿-体温贴与体温计": "体温贴与体温计",
+    "婴幼儿-体温贴": "体温贴与体温计",
+    "婴幼儿 / 体温贴": "体温贴与体温计",
+    "哺乳内衣": "哺乳内衣",
+    "服纺-哺乳内衣": "哺乳内衣",
+    "服纺 / 哺乳内衣": "哺乳内衣",
+    "吸奶器内衣": "吸奶器内衣",
+    "服纺-吸奶器内衣": "吸奶器内衣",
+    "托腹带": "托腹带",
+    "服纺-托腹带": "托腹带",
+    "瑜伽球": "瑜伽球",
+    "服纺-瑜伽球": "瑜伽球",
+    "家纺与孕产织物": "家纺与孕产织物",
+    "家纺": "家纺与孕产织物",
+    "孕产织物": "家纺与孕产织物",
+    "服纺-家纺与孕产织物": "家纺与孕产织物",
+    "服纺-家纺": "家纺与孕产织物",
+    "服纺 / 家纺": "家纺与孕产织物",
+    "婴儿背带": "婴儿背带",
+    "家纺-婴儿背带": "婴儿背带",
+    "家纺与出行-婴儿背带": "婴儿背带",
+    "出行-背带": "婴儿背带",
+    "出行 / 背带": "婴儿背带",
+    "背带": "婴儿背带",
+    "孕妇枕": "孕妇枕",
+    "家纺与出行-孕妇枕": "孕妇枕",
+    "婴儿推车": "婴儿推车",
+    "家纺与出行-婴儿推车": "婴儿推车",
+    "出行-推车": "婴儿推车",
+    "出行 / 推车": "婴儿推车",
+    "推车": "婴儿推车",
+    "尿布桶与换尿布": "尿布桶与换尿布",
+    "尿布桶": "尿布桶与换尿布",
+    "换尿布": "尿布桶与换尿布",
+    "家居-尿布桶": "尿布桶与换尿布",
+    "家居 / 尿布桶": "尿布桶与换尿布",
+    "家纺与出行-尿布桶与换尿布": "尿布桶与换尿布",
+    "摇椅与安抚椅": "摇椅与安抚椅",
+    "摇椅": "摇椅与安抚椅",
+    "安抚椅": "摇椅与安抚椅",
+    "家居-摇椅": "摇椅与安抚椅",
+    "家居 / 摇椅": "摇椅与安抚椅",
+    "家纺与出行-摇椅与安抚椅": "摇椅与安抚椅",
+}
+
+PRODUCT_LINES_MAP: Final[dict[str, str]] = {
+    **LEGACY_076_PRODUCT_LINES_MAP,
+    **{k: "喂养(P0)" for k in (
+        "冻奶壶与储奶", "母乳储存", "冻奶壶", "储奶",
+        "喂养-冻奶壶与储奶", "喂养-母乳储存", "喂养 / 母乳储存",
+        "餐椅", "喂养-餐椅", "喂养 / 餐椅",
+        "喂养 / 暖奶器", "喂养 / 奶瓶清洗机",
+    )},
+    **{k: "婴幼儿(P0)" for k in (
+        "体温贴与体温计", "体温贴", "体温计",
+        "婴幼儿-体温贴与体温计", "婴幼儿-体温贴", "婴幼儿 / 体温贴",
+        "婴幼儿 / 监视器", "婴幼儿 / 白噪音", "婴幼儿 / 吸鼻器",
+    )},
+    **{k: "服纺(P1)" for k in (
+        "家纺与孕产织物", "家纺", "孕产织物",
+        "服纺-家纺与孕产织物", "服纺-家纺", "服纺 / 家纺",
+        "服纺 / 哺乳内衣",
+    )},
+    **{k: "家纺与出行(P1)" for k in (
+        "家居", "出行",
+        "尿布桶与换尿布", "尿布桶", "换尿布",
+        "家居-尿布桶", "家居 / 尿布桶", "家纺与出行-尿布桶与换尿布",
+        "摇椅与安抚椅", "摇椅", "安抚椅",
+        "家居-摇椅", "家居 / 摇椅", "家纺与出行-摇椅与安抚椅",
+        "出行 / 推车", "出行-推车",
+        "出行 / 背带", "出行-背带",
+    )},
+}
+
+PASSTHROUGH_BUSINESS_LINES: Final[tuple[str, ...]] = ("家居", "跨品线")
+
+SCENE_TAGS: Final[tuple[str, ...]] = (
+    "Working Moms",
+    "夜间育儿",
+    "外出通勤",
+    "产后恢复",
+    "待产包",
+    "职场背奶",
+    "居家安抚",
+    "辅食喂养",
+    "孕期/备孕",
+    "新生儿(0-3M)",
+    "婴儿(3-12M)",
+    "幼童/少儿(1Y+)",
+    "家庭/父母",
+)
+
+SCENE_TAG_ALIASES: Final[dict[str, str]] = {
+    "working moms": "Working Moms",
+    "working mom": "Working Moms",
+    "working moms人群": "Working Moms",
+    "workingmom": "Working Moms",
+    "workingmoms": "Working Moms",
+    "workingmum": "Working Moms",
+    "workingmums": "Working Moms",
+    "职场妈妈": "Working Moms",
+    "职场妈妈人群": "Working Moms",
+    "夜间育儿": "夜间育儿",
+    "夜奶": "夜间育儿",
+    "夜间": "夜间育儿",
+    "睡眠": "夜间育儿",
+    "外出通勤": "外出通勤",
+    "外出": "外出通勤",
+    "通勤": "外出通勤",
+    "出行": "外出通勤",
+    "产后恢复": "产后恢复",
+    "产后": "产后恢复",
+    "待产包": "待产包",
+    "待产": "待产包",
+    "职场背奶": "职场背奶",
+    "背奶": "职场背奶",
+    "居家安抚": "居家安抚",
+    "安抚": "居家安抚",
+    "辅食喂养": "辅食喂养",
+    "辅食": "辅食喂养",
+    "孕期/备孕": "孕期/备孕",
+    "孕期": "孕期/备孕",
+    "备孕": "孕期/备孕",
+    "孕产": "孕期/备孕",
+    "新生儿(0-3m)": "新生儿(0-3M)",
+    "新生儿": "新生儿(0-3M)",
+    "0-3m": "新生儿(0-3M)",
+    "婴儿(3-12m)": "婴儿(3-12M)",
+    "婴儿": "婴儿(3-12M)",
+    "3-12m": "婴儿(3-12M)",
+    "幼童/少儿(1y+)": "幼童/少儿(1Y+)",
+    "幼童": "幼童/少儿(1Y+)",
+    "少儿": "幼童/少儿(1Y+)",
+    "1y+": "幼童/少儿(1Y+)",
+    "家庭/父母": "家庭/父母",
+    "家庭": "家庭/父母",
+    "父母": "家庭/父母",
+    "宝妈/家庭": "家庭/父母",
+}
+
+SOCIAL_WORD_CATEGORY_MAP: Final[dict[str, tuple[str, str]]] = {
+    "关联品类词": ("品类词", "category"),
+    "内容词": ("热点趋势词", "scenario"),
+    "场景词": ("使用场景词", "scenario"),
+    "人群词": ("人群标签", "audience"),
+    "品牌词": ("品牌词", "product"),
+    "产品词": ("产品词", "product"),
+    "功能词": ("功能卖点词", "selling_point"),
+    "品类词": ("品类词", "category"),
+    "痛点词": ("用户需求词", "pain_point"),
+    "需求词": ("用户需求词", "pain_point"),
+    "竞品词": ("竞品词", "category"),
+}
+
+DISCOVERY_TRACKS: Final[tuple[str, ...]] = (
+    "business_seed",
+    "tk_category_2y_top_videos",
+    "ig_post_expansion",
+    "yt_video_expansion",
+    "tt_keyword_expansion",
+    "cross_market_variant",
+    "offline_seed",
+)
+
+FRENCH_16_SHEET_FALLBACK_MAP: Final[dict[str, tuple[str, str, str | None]]] = {
+    "吸奶器": ("吸奶器(P0)", "吸奶器", None),
+    "暖奶器": ("喂养(P0)", "暖奶器", None),
+    "奶瓶清洗机": ("喂养(P0)", "奶瓶清洗机", None),
+    "冻奶壶与储奶": ("喂养(P0)", "冻奶壶与储奶", None),
+    "婴儿监视器": ("婴幼儿(P0)", "婴儿监视器", None),
+    "监视器": ("婴幼儿(P0)", "婴儿监视器", None),
+    "白噪音": ("婴幼儿(P0)", "白噪音机", None),
+    "白噪音机": ("婴幼儿(P0)", "白噪音机", None),
+    "吸鼻器": ("婴幼儿(P0)", "吸鼻器", None),
+    "体温贴与体温计": ("婴幼儿(P0)", "体温贴与体温计", None),
+    "哺乳内衣": ("服纺(P1)", "哺乳内衣", None),
+    "家纺与孕产织物": ("服纺(P1)", "家纺与孕产织物", None),
+    "推车": ("家纺与出行(P1)", "婴儿推车", None),
+    "婴儿推车": ("家纺与出行(P1)", "婴儿推车", None),
+    "婴儿背带": ("家纺与出行(P1)", "婴儿背带", None),
+    "摇椅与安抚椅": ("家居", "摇椅与安抚椅", None),
+    "餐椅": ("喂养(P0)", "餐椅", None),
+    "尿布桶与换尿布": ("家居", "尿布桶与换尿布", None),
+    "Working Moms": ("跨品线", "", "Working Moms"),
+    "Working Moms人群": ("跨品线", "", "Working Moms"),
+}
+
+_LINE_CATEGORY_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"\s*[/／\-]\s*")
+
 PRODUCT_LINE_PRIORITY_MAP: Final[dict[str, str]] = {
     "吸奶器(P0)": "P0必须使用",
     "喂养(P0)": "P0必须使用",
@@ -157,6 +413,11 @@ PRODUCT_LINE_SUBCATEGORIES: Final[tuple[str, ...]] = (
     "婴儿监视器", "白噪音机", "吸鼻器",
     "哺乳内衣", "吸奶器内衣", "托腹带", "瑜伽球",
     "婴儿背带", "孕妇枕", "婴儿推车",
+)
+
+STANDARD_SUBCATEGORIES_V5: Final[tuple[str, ...]] = (
+    *PRODUCT_LINE_SUBCATEGORIES,
+    *V5_ADDED_SUBCATEGORIES,
 )
 
 SEO_EXTENSION_COLUMNS: Final[tuple[str, ...]] = (
@@ -208,9 +469,132 @@ def infer_product_line_from_categories(categories: list[str]) -> str:
     return ""
 
 
+def normalize_scene_tag(value: str) -> str | None:
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned in SCENE_TAGS:
+        return cleaned
+    lowered = cleaned.lower()
+    if lowered in SCENE_TAG_ALIASES:
+        return SCENE_TAG_ALIASES[lowered]
+    compact = re.sub(r"\s+", " ", lowered)
+    return SCENE_TAG_ALIASES.get(compact)
+
+
+def split_product_line_and_category(
+    raw_value: str, sheet_name: str | None = None
+) -> tuple[str, str, str, str | None]:
+    """拆分原始品线/品类字段，保留直通业务品线并映射标准矩阵品线。
+
+    返回 ``(preserved_product_line, canonical_matrix_line,
+    canonical_sub_category, inferred_scene_tag)``。
+    """
+    cleaned = raw_value.strip()
+    fallback = (
+        FRENCH_16_SHEET_FALLBACK_MAP.get(sheet_name.strip())
+        if sheet_name and sheet_name.strip()
+        else None
+    )
+
+    if not cleaned:
+        if fallback is not None:
+            fb_line, fb_cat, fb_scene = fallback
+            matrix_line = (
+                ""
+                if fb_line == "跨品线"
+                else (
+                    resolve_product_line_for_category(fb_cat)
+                    or normalize_product_line(fb_line)
+                )
+            )
+            return (fb_line, matrix_line, fb_cat, fb_scene)
+        return ("", "", "", None)
+
+    parts = [part.strip() for part in _LINE_CATEGORY_SPLIT_RE.split(cleaned) if part.strip()]
+    if len(parts) >= 2:
+        left = parts[0]
+        right = " ".join(parts[1:]) if len(parts) > 2 else parts[1]
+        inferred_scene = normalize_scene_tag(right)
+        if left == "跨品线":
+            scene = inferred_scene or (fallback[2] if fallback is not None else None)
+            return ("跨品线", "", "", scene)
+        canonical_sub = normalize_sub_category(right)
+        is_known_sub = canonical_sub in STANDARD_SUBCATEGORIES_V5
+        sub_out = canonical_sub if is_known_sub else ""
+        matrix_line = (
+            PRODUCT_LINES_MAP.get(cleaned)
+            or (resolve_product_line_for_category(canonical_sub) if is_known_sub else "")
+            or normalize_product_line(left)
+        )
+        if left in PASSTHROUGH_BUSINESS_LINES:
+            preserved = left
+        elif matrix_line:
+            preserved = matrix_line
+        elif fallback is not None:
+            fb_line, fb_cat, fb_scene = fallback
+            fb_matrix = (
+                ""
+                if fb_line == "跨品线"
+                else (
+                    resolve_product_line_for_category(fb_cat)
+                    or normalize_product_line(fb_line)
+                )
+            )
+            return (fb_line, fb_matrix, fb_cat, inferred_scene or fb_scene)
+        else:
+            preserved = cleaned
+        return (preserved, matrix_line, sub_out, inferred_scene)
+
+    direct_fallback = FRENCH_16_SHEET_FALLBACK_MAP.get(cleaned)
+    if direct_fallback is not None:
+        fb_line, fb_cat, fb_scene = direct_fallback
+        matrix_line = (
+            ""
+            if fb_line == "跨品线"
+            else (
+                resolve_product_line_for_category(fb_cat)
+                or normalize_product_line(fb_line)
+            )
+        )
+        return (fb_line, matrix_line, fb_cat, fb_scene)
+
+    if cleaned == "跨品线":
+        scene = fallback[2] if fallback is not None else None
+        return ("跨品线", "", "", scene)
+    if cleaned in PASSTHROUGH_BUSINESS_LINES:
+        return (cleaned, normalize_product_line(cleaned), "", None)
+
+    canonical_sub = normalize_sub_category(cleaned)
+    if canonical_sub in STANDARD_SUBCATEGORIES_V5:
+        matrix_line = resolve_product_line_for_category(canonical_sub)
+        return (matrix_line, matrix_line, canonical_sub, None)
+
+    matrix_line = normalize_product_line(cleaned)
+    if matrix_line:
+        return (matrix_line, matrix_line, "", None)
+
+    inferred_scene = normalize_scene_tag(cleaned)
+    if fallback is not None:
+        fb_line, fb_cat, fb_scene = fallback
+        fb_matrix = (
+            ""
+            if fb_line == "跨品线"
+            else (
+                resolve_product_line_for_category(fb_cat)
+                or normalize_product_line(fb_line)
+            )
+        )
+        return (fb_line, fb_matrix, fb_cat, inferred_scene or fb_scene)
+
+    return (cleaned, "", "", inferred_scene)
+
+
 def normalize_seo_word_type(value: str) -> str:
     cleaned = value.strip()
     mapping = {
+        "关联品类词": "品类词",
+        "内容词": "热点趋势词",
         "功能词": "功能卖点词",
         "品类词": "品类词",
         "场景词": "使用场景词",
@@ -230,6 +614,20 @@ def normalize_seo_word_type(value: str) -> str:
         return normalize_tag_type(cleaned)
     except ValueError:
         return cleaned
+
+
+def normalize_social_word_category(value: str) -> tuple[str, str, str]:
+    """返回 ``(canonical_word_category, tag_type, word_type)``。"""
+    cleaned = value.strip()
+    if not cleaned:
+        return ("", "产品词", "product")
+    if cleaned in SOCIAL_WORD_CATEGORY_MAP:
+        tag_type, word_type = SOCIAL_WORD_CATEGORY_MAP[cleaned]
+        return (cleaned, tag_type, word_type)
+    tag_type = normalize_seo_word_type(cleaned)
+    if tag_type in TAG_TYPE_TO_WORD_TYPE:
+        return (cleaned, tag_type, TAG_TYPE_TO_WORD_TYPE[tag_type])
+    return (cleaned, "产品词", "product")
 
 
 _COMPACT_HASHTAG_SPLIT_RE: Final[re.Pattern[str]] = re.compile(

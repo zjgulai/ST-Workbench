@@ -95,10 +95,10 @@ cd "$repository_root/apps/api"
 
 heads_output="$(DATABASE_URL="$TEST_DATABASE_URL" uv run alembic heads)"
 head_count="$(printf '%s\n' "$heads_output" | awk 'NF { count += 1 } END { print count + 0 }')"
-if [ "$head_count" -ne 1 ] || ! printf '%s\n' "$heads_output" | grep -Eq '^202612240076 \(head\)$'; then
-  printf '%s\n' "error: expected exactly one Alembic head at 202612240076" >&2
+if [ "$head_count" -ne 1 ] || ! printf '%s\n' "$heads_output" | grep -Eq '^202612290077 \(head\)$'; then
+  printf '%s\n' "error: expected exactly one Alembic head at 202612290077" >&2
   exit 1
 fi
 
-printf '%s\n' "alembic head check passed: 202612240076"
+printf '%s\n' "alembic head check passed: 202612290077"
 DATABASE_URL="$TEST_DATABASE_URL" uv run pytest tests/postgres -q

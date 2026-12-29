@@ -116,6 +116,11 @@ _PRODUCT_LINE_KEYWORD_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "pasciążowy",
             "pasciazowy",
             "piłka do porodu",
+            "家纺与孕产织物",
+            "家纺",
+            "孕产织物",
+            "gigoteuse",
+            "lange",
         ),
     ),
     (
@@ -132,6 +137,19 @@ _PRODUCT_LINE_KEYWORD_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "推车选购",
             "推车日常",
             "人体工学背带",
+            "尿布桶与换尿布",
+            "尿布桶",
+            "换尿布",
+            "poubelle à couches",
+            "poubelle a couches",
+            "table à langer",
+            "table a langer",
+            "摇椅与安抚椅",
+            "摇椅",
+            "安抚椅",
+            "transat bébé",
+            "transat bebe",
+            "transat",
             "baby carrier",
             "carrier",
             "pregnancy pillow",
@@ -209,6 +227,13 @@ _PRODUCT_LINE_KEYWORD_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "podgrzewacz",
             "sterylizator",
             "myjka do butelek",
+            "冻奶壶与储奶",
+            "冻奶壶",
+            "储奶",
+            "母乳储存",
+            "conservation lait",
+            "餐椅",
+            "chaise haute",
         ),
     ),
     (
@@ -224,6 +249,11 @@ _PRODUCT_LINE_KEYWORD_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "婴儿鼻部护理",
             "家庭看护",
             "智能看护",
+            "体温贴与体温计",
+            "体温贴",
+            "体温计",
+            "thermomètre",
+            "thermometre",
             "baby monitor",
             "white noise",
             "whitenoise",
@@ -368,6 +398,9 @@ def sanitize_volume_caliber_note(
     return cleaned
 
 
+_BOUNDARY_REQUIRED_ALIASES = frozenset({"lange"})
+
+
 def _resolve_product_line_from_text(value: str) -> str:
     cleaned = value.strip()
     if not cleaned:
@@ -380,6 +413,14 @@ def _resolve_product_line_from_text(value: str) -> str:
     for line, aliases in _PRODUCT_LINE_KEYWORD_ALIASES:
         for alias in aliases:
             alias_lower = alias.casefold()
+            if alias_lower in _BOUNDARY_REQUIRED_ALIASES:
+                # 防止 "table à langer" / "sac à langer" 被误判为服纺 "lange"。
+                if re.search(
+                    rf"(?<![a-zà-ÿœæ]){re.escape(alias_lower)}s?(?![a-zà-ÿœæ])",
+                    lowered,
+                ):
+                    return line
+                continue
             if alias_lower in lowered:
                 return line
             alias_compact = re.sub(r"[\s_\-\u2010-\u2015#]+", "", alias_lower)
@@ -389,10 +430,12 @@ def _resolve_product_line_from_text(value: str) -> str:
 
 
 def resolve_product_line_value(value: str) -> str:
-    """将品线/品类/存量别名解析为 5 大品线标准值；未知返回空串。"""
+    """将品线/品类/存量别名解析为 5 大品线标准值；未知或跨品线返回空串。"""
     cleaned = value.strip()
-    if not cleaned:
+    if not cleaned or cleaned == "跨品线":
         return ""
+    if cleaned == "家居":
+        return "家纺与出行(P1)"
     mapped = _LEGACY_PRODUCT_LINE_ALIASES.get(cleaned, cleaned)
     resolved = normalize_product_line(mapped)
     if resolved:
@@ -401,9 +444,11 @@ def resolve_product_line_value(value: str) -> str:
 
 
 def resolve_item_product_line(item: TopicRadarItem) -> str:
-    """优先 item.product_line，其次适用品类/细分场景/多语种别名；未知不伪造默认品线。"""
+    """优先 item.product_line，其次适用品类/细分场景/多语种别名；未知或跨品线不伪造默认品线。"""
     raw_line = getattr(item, "product_line", None)
     if isinstance(raw_line, str) and raw_line.strip():
+        if raw_line.strip() == "跨品线":
+            return ""
         resolved = resolve_product_line_value(raw_line)
         if resolved:
             return resolved

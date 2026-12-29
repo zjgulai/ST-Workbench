@@ -26,6 +26,7 @@ from fastapi import (
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from data_intelligence_hub.api.deps import AuthContextDep, SessionDep
+from data_intelligence_hub.collectors.outbound_policy import CollectionPolicyDenied
 from data_intelligence_hub.core.config import get_settings
 from data_intelligence_hub.schemas.topic_radar import (
     AnalyticsSummaryResponse,
@@ -51,6 +52,9 @@ from data_intelligence_hub.schemas.topic_radar import (
     SeoKeywordCommitRequest,
     SeoKeywordCommitResponse,
     SeoKeywordParseResponse,
+    SocialSeedCommitRequest,
+    SocialSeedCommitResponse,
+    SocialSeedParseResponse,
     SubmissionResponse,
     TopicRadarItemListResponse,
     TopicRadarItemResponse,
@@ -64,6 +68,11 @@ from data_intelligence_hub.services.exa_topic_expand import (
 from data_intelligence_hub.services.live_quota_ledger import (
     ProviderQuotaExceededError,
     resolve_active_topic_provider,
+)
+from data_intelligence_hub.services.social_seed_importer import (
+    commit_social_seeds,
+    estimate_social_seed_quota,
+    parse_social_seeds,
 )
 from data_intelligence_hub.services.topic_radar_metrics import (
     resolve_item_hashtag_display,
@@ -151,6 +160,11 @@ router = APIRouter(prefix="/api/topic-radar", tags=["topic-radar"])
 
 
 def _raise_domain_error(exc: Exception) -> NoReturn:
+    if isinstance(exc, CollectionPolicyDenied):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": exc.code, "message": exc.reason},
+        ) from exc
     if isinstance(exc, (TopicRadarQuotaExceededError, ProviderQuotaExceededError)):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -231,6 +245,12 @@ def _item_response(item: Any) -> TopicRadarItemResponse:
             "volume_caliber_note": sanitize_volume_caliber_note(
                 item.volume_caliber_note, item.platform
             ),
+            "scene_tag": getattr(item, "scene_tag", None),
+            "discovery_track": getattr(item, "discovery_track", None) or "business_seed",
+            "source_search_keyword": getattr(item, "source_search_keyword", None),
+            "source_video_count": int(getattr(item, "source_video_count", 0) or 0),
+            "reference_market": getattr(item, "reference_market", None),
+            "needs_market_variant": bool(getattr(item, "needs_market_variant", False)),
         }
     )
     return TopicRadarItemResponse.model_validate(payload)
@@ -1185,6 +1205,151 @@ async def commit_seo_keywords_route(
     except TopicRadarError as exc:
         _raise_domain_error(exc)
     return SeoKeywordCommitResponse(
+        items_created=outcome.items_created,
+        items_updated=outcome.items_updated,
+        items_skipped=outcome.items_skipped,
+        runs=[_run_response(run) for run in outcome.runs],
+        collect_mode=outcome.collect_mode,
+        live_batch_capped=outcome.live_batch_capped,
+        max_live_batch_limit=outcome.max_live_batch_limit,
+    )
+
+
+@router.post("/social-seeds/parse", response_model=SocialSeedParseResponse)
+async def parse_social_seeds_route(
+    request: Request,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> dict[str, Any]:
+    content_type = request.headers.get("content-type", "").lower()
+    raw_text: str | None = None
+    file_content: bytes | None = None
+    filename: str | None = None
+    source_market: str | None = None
+    target_markets: list[str] | None = None
+    default_platforms: list[str] | None = None
+    if content_type.startswith("multipart/form-data") or content_type.startswith(
+        "application/x-www-form-urlencoded"
+    ):
+        form = await request.form()
+        raw_value = form.get("raw_text")
+        raw_text = raw_value if isinstance(raw_value, str) else None
+        market_value = form.get("source_market")
+        source_market = (
+            market_value
+            if isinstance(market_value, str) and market_value.strip()
+            else None
+        )
+        target_values = [
+            value
+            for value in form.getlist("target_markets")
+            if isinstance(value, str) and value.strip()
+        ]
+        if target_values:
+            target_markets = target_values
+        file_value = form.get("file")
+        if isinstance(file_value, (StarletteUploadFile, UploadFile)):
+            file_content = await file_value.read()
+            filename = file_value.filename
+        platform_values = [
+            value
+            for value in form.getlist("default_platforms")
+            if isinstance(value, str) and value.strip()
+        ]
+        if platform_values:
+            default_platforms = platform_values
+    else:
+        try:
+            payload = await request.json()
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请求 JSON 无法解析",
+            ) from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="请求体必须为 JSON 对象",
+            )
+        value = payload.get("raw_text")
+        raw_text = value if isinstance(value, str) else None
+        filename_value = payload.get("filename")
+        filename = filename_value if isinstance(filename_value, str) else None
+        market_value = payload.get("source_market")
+        source_market = (
+            market_value
+            if isinstance(market_value, str) and market_value.strip()
+            else None
+        )
+        targets_value = payload.get("target_markets")
+        if isinstance(targets_value, list):
+            target_markets = [str(item) for item in targets_value if str(item).strip()]
+        elif isinstance(targets_value, str) and targets_value.strip():
+            target_markets = [targets_value]
+        platforms_value = payload.get("default_platforms")
+        if isinstance(platforms_value, list):
+            default_platforms = [str(item) for item in platforms_value]
+        file_base64 = payload.get("file_base64")
+        if file_base64 is not None:
+            if not isinstance(file_base64, str) or not file_base64.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="file_base64 必须为非空字符串",
+                )
+            try:
+                file_content = base64.b64decode(file_base64, validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="file_base64 不是合法 Base64",
+                ) from exc
+            if not file_content:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="上传文件内容为空",
+                )
+    if not (raw_text and raw_text.strip()) and not file_content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="raw_text 或文件内容不能为空",
+        )
+    parsed = parse_social_seeds(
+        raw_text=raw_text,
+        file_content=file_content,
+        filename=filename,
+        source_market=source_market,
+        target_markets=target_markets,
+        default_platforms=default_platforms,
+    )
+    parsed["quota_estimate"] = await estimate_social_seed_quota(
+        session,
+        context.workspace.id,
+        parsed["candidates"],
+        settings=get_settings(),
+    )
+    return parsed
+
+
+@router.post("/social-seeds/commit", response_model=SocialSeedCommitResponse)
+async def commit_social_seeds_route(
+    payload: SocialSeedCommitRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> SocialSeedCommitResponse:
+    try:
+        outcome = await commit_social_seeds(
+            session,
+            context.workspace,
+            candidates=[c.model_dump() for c in payload.candidates],
+            platforms=payload.platforms,
+            collect_mode=payload.collect_mode,
+            top_n=payload.top_n,
+            auto_update_enabled=payload.auto_update_enabled,
+            max_results=payload.max_results,
+        )
+    except (TopicRadarError, CollectionPolicyDenied) as exc:
+        _raise_domain_error(exc)
+    return SocialSeedCommitResponse(
         items_created=outcome.items_created,
         items_updated=outcome.items_updated,
         items_skipped=outcome.items_skipped,
