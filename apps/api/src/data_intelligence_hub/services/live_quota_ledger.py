@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -188,11 +189,13 @@ def resolve_active_topic_provider(
     if configured == "offline":
         return "offline"
     if configured == "tikhub":
-        return (
-            "tikhub"
-            if provider_key_configured(PROVIDER_TIKHUB, resolved, env=env)
-            else "offline"
-        )
+        if provider_key_configured(PROVIDER_TIKHUB, resolved, env=env):
+            return "tikhub"
+        if resolved.tikhub_transport_mode in {"auto", "monid_proxy_first"} and (
+            provider_key_configured(PROVIDER_MONID, resolved, env=env)
+        ):
+            return "tikhub"
+        return "offline"
     if configured == "monid":
         return (
             "monid"
@@ -202,8 +205,29 @@ def resolve_active_topic_provider(
     if configured == "live_hybrid":
         has_tikhub = provider_key_configured(PROVIDER_TIKHUB, resolved, env=env)
         has_monid = provider_key_configured(PROVIDER_MONID, resolved, env=env)
-        return "live_hybrid" if (has_tikhub or has_monid) else "offline"
+        if has_tikhub or has_monid:
+            return "live_hybrid"
+        return "offline"
     return "offline"
+
+
+_LEDGER_SESSION_LOCKS_KEY = "_live_quota_ledger_locks"
+
+
+def _session_db_lock(session: AsyncSession) -> Any:
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    info = session.sync_session.info
+    locks = info.get(_LEDGER_SESSION_LOCKS_KEY)
+    if not isinstance(locks, weakref.WeakKeyDictionary):
+        locks = weakref.WeakKeyDictionary()
+        info[_LEDGER_SESSION_LOCKS_KEY] = locks
+    lock = locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[loop] = lock
+    return lock
 
 
 async def get_daily_usage(
@@ -220,7 +244,8 @@ async def get_daily_usage(
         TrendProviderUsageLedger.provider == provider,
         TrendProviderUsageLedger.usage_date == usage_date,
     )
-    row = (await session.execute(stmt)).one()
+    async with _session_db_lock(session):
+        row = (await session.execute(stmt)).one()
     used = int(row[0] or 0)
     cost = round(float(row[1] or 0.0), 6)
     return used, cost
@@ -264,10 +289,14 @@ async def check_provider_quota(
     if provider == PROVIDER_MONID:
         daily_budget = float(resolved.monid_daily_budget_usd)
         max_cost = float(resolved.monid_max_cost_per_call_usd)
-        effective_estimate = max(
-            0.0,
-            min(float(estimated_cost_usd), max_cost),
-        )
+        estimated = float(estimated_cost_usd)
+        if estimated > max_cost:
+            raise ProviderQuotaExceededError(
+                PROVIDER_MONID,
+                f"Monid 单次预估成本超限（${estimated:.4f} > ${max_cost:.4f}）",
+                code="daily_quota_reached",
+            )
+        effective_estimate = max(0.0, estimated)
         if cost_usd >= daily_budget or (
             effective_estimate > 0
             and cost_usd + effective_estimate > daily_budget
@@ -325,10 +354,11 @@ async def record_provider_usage(
         latency_ms=latency_ms,
         error_code=error_code[:100] if error_code else None,
     )
-    resolved_session.add(entry)
-    await resolved_session.flush()
-    if commit:
-        await resolved_session.commit()
+    async with _session_db_lock(resolved_session):
+        resolved_session.add(entry)
+        await resolved_session.flush()
+        if commit:
+            await resolved_session.commit()
     return entry
 
 

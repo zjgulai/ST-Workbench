@@ -479,10 +479,23 @@ class TelemetryEventRowResponse(BaseModel):
     error_code: str | None = None
 
 
+class MonidTikhubProxyTelemetryResponse(BaseModel):
+    total_calls: int
+    succeeded_calls: int
+    failed_calls: int
+    direct_402_fallback_count: int
+    avg_latency_ms: int | None = None
+    total_cost_usd: float
+    max_cost_per_call_usd: float
+
+
 class SourcesTelemetryResponse(BaseModel):
     workspace_id: str
     window_days: int
     generated_at: str
+    tikhub_transport_mode: str
+    tikhub_transport_label: str
+    monid_tikhub_proxy: MonidTikhubProxyTelemetryResponse
     hero_kpis: TelemetryHeroKpisResponse
     usage_heatmap: list[TelemetryHeatmapCellResponse]
     channel_health_timeline: list[ChannelHealthRowResponse]

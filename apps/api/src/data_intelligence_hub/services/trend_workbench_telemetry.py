@@ -22,6 +22,9 @@ from data_intelligence_hub.services.live_quota_ledger import (
     PROVIDER_MONID,
     PROVIDER_TIKHUB,
 )
+from data_intelligence_hub.services.tikhub_transport import (
+    effective_tikhub_transport_state,
+)
 
 DEFAULT_WINDOW_DAYS = 7
 MIN_WINDOW_DAYS = 1
@@ -114,9 +117,12 @@ _OPERATION_LABELS: dict[str, str] = {
     "instagram_hashtag_search": "Instagram 话题声量采集",
     "instagram_hashtag": "Instagram 话题声量采集",
     "instagram_search": "Instagram 话题搜索采集",
+    "instagram_general_search": "Instagram 话题搜索采集",
     "youtube_search": "YouTube 关键词视频采集",
+    "youtube_video_info": "YouTube 视频详情采集",
     "youtube_hashtag": "YouTube 关键词视频采集",
     "youtube_search_fallback": "YouTube 备用通道补采",
+    "tiktok_ads_trends_hashtag_list": "TikTok 趋势标签采集",
     "exa_search": "Exa 语义拓词检索",
     "exa_expand": "Exa 语义拓词检索",
     "monid_hashtag": "多平台话题总量核验",
@@ -140,6 +146,19 @@ _PROVIDER_DISPLAY_LABELS: dict[str, str] = {
     PROVIDER_MONID: "Monid",
     PROVIDER_EXA: "Exa",
 }
+
+_TRANSPORT_MODE_LABELS: dict[str, str] = {
+    "monid_proxy_first": "Monid 代理优先",
+    "auto_fallback_monid": "自动降级 Monid 代理",
+    "auto_direct": "TikHub 直连优先",
+    "direct_only": "仅 TikHub 直连",
+}
+
+_MONID_PROXY_OPERATION_PREFIXES: tuple[str, ...] = (
+    "tiktok_",
+    "instagram_",
+    "youtube_",
+)
 
 _HTTP_ERROR_CODE_RE = re.compile(r"^http_(\d{3})\b", re.IGNORECASE)
 
@@ -554,6 +573,62 @@ def _build_recent_events(
     return events
 
 
+def _is_monid_tikhub_proxy_row(row: TrendProviderUsageLedger) -> bool:
+    provider = (row.provider or "").strip().lower()
+    if provider != PROVIDER_MONID:
+        return False
+    endpoint = (row.endpoint or "").strip()
+    operation = (row.operation or "").strip().lower()
+    return endpoint.startswith("/api/v1/") or operation.startswith(
+        _MONID_PROXY_OPERATION_PREFIXES
+    )
+
+
+def _is_tikhub_402_row(row: TrendProviderUsageLedger) -> bool:
+    provider = (row.provider or "").strip().lower()
+    if provider != PROVIDER_TIKHUB:
+        return False
+    if row.http_status == 402:
+        return True
+    err = (row.error_code or "").strip().lower()
+    return err == "http_402" or err.startswith("http_402_")
+
+
+def _build_monid_tikhub_proxy_telemetry(
+    window_rows: list[TrendProviderUsageLedger],
+) -> tuple[dict[str, Any], bool]:
+    proxy_rows = [row for row in window_rows if _is_monid_tikhub_proxy_row(row)]
+    tikhub_402_count = sum(1 for row in window_rows if _is_tikhub_402_row(row))
+    total_calls = len(proxy_rows)
+    succeeded_calls = sum(1 for row in proxy_rows if row.succeeded)
+    failed_calls = total_calls - succeeded_calls
+    has_ledger_402_fallback = tikhub_402_count > 0 and total_calls > 0
+    direct_402_fallback_count = tikhub_402_count if has_ledger_402_fallback else 0
+    latencies = [
+        max(0, int(row.latency_ms))
+        for row in proxy_rows
+        if row.latency_ms is not None
+    ]
+    avg_latency_ms = (
+        int(round(sum(latencies) / len(latencies))) if latencies else None
+    )
+    costs = [_safe_cost(row.cost_usd) for row in proxy_rows]
+    total_cost_usd = round(sum(costs), 6)
+    max_cost_per_call_usd = round(max(costs), 6) if costs else 0.0
+    return (
+        {
+            "total_calls": total_calls,
+            "succeeded_calls": succeeded_calls,
+            "failed_calls": failed_calls,
+            "direct_402_fallback_count": direct_402_fallback_count,
+            "avg_latency_ms": avg_latency_ms,
+            "total_cost_usd": total_cost_usd,
+            "max_cost_per_call_usd": max_cost_per_call_usd,
+        },
+        has_ledger_402_fallback,
+    )
+
+
 async def build_sources_telemetry(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -584,11 +659,20 @@ async def build_sources_telemetry(
         )
     )
     rows = list((await session.execute(stmt)).scalars().all())
+    proxy_telemetry, has_ledger_402_fallback = _build_monid_tikhub_proxy_telemetry(rows)
+    transport_mode = effective_tikhub_transport_state(
+        resolved_settings,
+        has_ledger_402_fallback=has_ledger_402_fallback,
+    )
+    transport_label = _TRANSPORT_MODE_LABELS.get(transport_mode, "TikHub 直连优先")
 
     return {
         "workspace_id": str(workspace_id),
         "window_days": resolved_window,
         "generated_at": now_utc.isoformat(),
+        "tikhub_transport_mode": transport_mode,
+        "tikhub_transport_label": transport_label,
+        "monid_tikhub_proxy": proxy_telemetry,
         "hero_kpis": _build_hero_kpis(
             rows, now_utc=now_utc, settings=resolved_settings
         ),

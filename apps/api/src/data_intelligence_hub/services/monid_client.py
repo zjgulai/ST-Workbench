@@ -451,6 +451,7 @@ async def run_monid(
     path_params: dict[str, Any] | None = None,
     platform: str | None = None,
     estimated_cost_usd: float = 0.0,
+    max_cost_usd: float | None = None,
     timeout_seconds: float = _MONID_TIMEOUT_SECONDS,
     poll_timeout_seconds: float = _MONID_POLL_TIMEOUT_SECONDS,
     settings: Settings | None = None,
@@ -465,6 +466,11 @@ async def run_monid(
         settings=resolved,
     )
 
+    effective_max_cost = (
+        min(float(max_cost_usd), float(resolved.monid_max_cost_per_call_usd))
+        if max_cost_usd is not None
+        else float(resolved.monid_max_cost_per_call_usd)
+    )
     payload: dict[str, Any] = {
         "provider": provider,
         "endpoint": endpoint,
@@ -473,7 +479,7 @@ async def run_monid(
             "queryParams": query_params or {},
             "pathParams": path_params or {},
         },
-        "maxCost": float(resolved.monid_max_cost_per_call_usd),
+        "maxCost": effective_max_cost,
     }
 
     started = time.perf_counter()

@@ -179,6 +179,10 @@ class Settings(BaseSettings):
     monid_daily_call_limit: int = Field(default=50, ge=1)
     monid_max_cost_per_call_usd: float = Field(default=0.05, gt=0)
     monid_daily_budget_usd: float = Field(default=1.00, gt=0)
+    tikhub_transport_mode: Literal["auto", "direct_only", "monid_proxy_first"] = "auto"
+    tikhub_monid_proxy_max_cost_usd: float = Field(default=0.005, gt=0, le=0.05)
+    tikhub_monid_proxy_concurrency: int = Field(default=3, ge=2, le=4)
+    tikhub_monid_proxy_poll_timeout_seconds: float = Field(default=95.0, ge=90.0)
     cors_origins: list[str] = [
         "http://localhost:3000",
         "http://localhost:3001",

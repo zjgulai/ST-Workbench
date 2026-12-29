@@ -872,3 +872,155 @@ def test_item_response_backward_compatible_without_v5_attrs() -> None:
     assert resp.source_video_count == 0
     assert resp.reference_market is None
     assert resp.needs_market_variant is False
+
+
+@pytest.mark.asyncio
+async def test_fr_magnitude_and_tag_and_us_tk_20_col_benchmark_fidelity(
+    route_env: SimpleNamespace,
+) -> None:
+    # 1) 法国 INS 词表：保留 标签、解析多种 量级 形态并保存 source_magnitude_raw
+    fr_xlsx = _make_workbook_bytes(
+        [
+            (
+                "暖奶器",
+                [
+                    ["说明"],
+                    ["词库说明"],
+                    ["品线", "分类", "搜索词", "标签", "量级"],
+                    ["喂养 / 暖奶器", "品类词", "biberon", "#biberon", "342,620 帖（第三方）"],
+                    [
+                        "喂养 / 暖奶器",
+                        "品类词",
+                        "chauffe-biberon",
+                        "#chauffebiberon",
+                        "≥1 帖（原生样本）",
+                    ],
+                    [
+                        "喂养 / 暖奶器",
+                        "品类词",
+                        "stérilisateur",
+                        "#sterilisateur",
+                        "~200K（原表历史参考）",
+                    ],
+                ],
+            )
+        ]
+    )
+    fr_parsed = importer.parse_social_seeds(
+        file_content=fr_xlsx,
+        filename="Momcozy_法国INS标签词表_按品类.xlsx",
+    )
+    assert fr_parsed["parsed_count"] == 3
+    by_kw = {c["search_keyword"]: c for c in fr_parsed["candidates"]}
+    assert by_kw["biberon"]["hashtag"] == "#biberon"
+    assert by_kw["biberon"]["source_search_keyword"] == "biberon"
+    assert by_kw["biberon"]["primary_volume"] == 342_620
+    assert by_kw["biberon"]["raw_metrics"]["source_magnitude_raw"] == "342,620 帖（第三方）"
+    assert "342,620" in (by_kw["biberon"]["volume_caliber_note"] or "")
+
+    assert by_kw["chauffe-biberon"]["hashtag"] == "#chauffebiberon"
+    assert by_kw["chauffe-biberon"]["primary_volume"] == 1
+    assert by_kw["stérilisateur"]["hashtag"] == "#sterilisateur"
+    assert by_kw["stérilisateur"]["primary_volume"] == 200_000
+
+    # 2) 美国 TK 20 列全量基准指标保真解析
+    us_headers = [
+        "标签", "是否有存量视频", "库内唯一视频数", "首末采集日", "含两年回填",
+        "回填视频数", "广告占比%", "平均bgm时长秒", "商业音乐占比%", "原声占比%",
+        "进过每日池", "池内首末日", "平台累计Posts", "平台累计Views", "母婴主榜曾上榜",
+        "关注状态", "关注优先级", "推荐产品线", "推荐人群阶段", "广告生态判定",
+    ]
+    us_row = [
+        "#momcozylife", "是", 1363, "2026-09-15 ~ 2026-12-26", "是",
+        12, 14.7, 50.2, 90.01, 87.31,
+        "是", "2026-09-14 ~ 2026-11-04", 232676, 236750643, "是",
+        "未关注", "T1", "吸奶器/哺乳", "家庭/父母", "混合种草区",
+    ]
+    us_xlsx = _make_workbook_bytes([("Sheet1", [us_headers, us_row])])
+    us_parsed = importer.parse_social_seeds(
+        file_content=us_xlsx,
+        filename="美国母婴TK核心标签维度表.xlsx",
+    )
+    assert us_parsed["parsed_count"] == 1
+    cand = us_parsed["candidates"][0]
+    assert cand["primary_volume"] == 236_750_643
+    assert cand["secondary_volume"] == 232_676
+    assert cand["source_video_count"] == 12
+    assert cand["reference_market"] == "US"
+    assert cand["needs_market_variant"] is True
+    bench = cand["raw_metrics"]["us_tk_benchmark"]
+    assert bench["unique_video_count"] == 1363
+    assert bench["ad_ratio_pct"] == 14.7
+    assert bench["avg_bgm_seconds"] == 50.2
+    assert bench["commercial_music_pct"] == 90.01
+    assert bench["original_audio_pct"] == 87.31
+    assert bench["watch_status"] == "未关注"
+    assert bench["ad_ecology_label"] == "混合种草区"
+    assert "236,750,643 Views" in (cand["volume_caliber_note"] or "")
+
+    # 3) commit_social_seeds 落库透传 + MC 人工决策幂等保护
+    async with route_env.session_factory() as session:
+        workspace = await session.get(Workspace, route_env.workspace_id)
+        assert workspace is not None
+        await importer.commit_social_seeds(
+            session,
+            workspace,
+            candidates=[by_kw["biberon"], cand],
+            platforms=["tiktok"],
+            collect_mode="defer",
+        )
+        rows = list(
+            (
+                await session.execute(
+                    select(TopicRadarItem).where(
+                        TopicRadarItem.workspace_id == route_env.workspace_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        by_norm = {r.normalized_key: r for r in rows}
+        bib = by_norm["biberon"]
+        assert bib.primary_volume == 342_620
+        assert bib.raw_metrics["source_magnitude_raw"] == "342,620 帖（第三方）"
+        assert bib.volume_caliber_note is not None
+
+        mom = by_norm["momcozylife"]
+        assert mom.primary_volume == 236_750_643
+        assert mom.secondary_volume == 232_676
+        assert mom.source_video_count == 12
+        assert mom.reference_market == "US"
+        assert mom.needs_market_variant is True
+        assert mom.raw_metrics["us_tk_benchmark"]["ad_ecology_label"] == "混合种草区"
+
+        # 模拟 MC 人工治理决策
+        bib.status = "monitored"
+        bib.usage_priority = "P0必须使用"
+        bib.auto_update_enabled = True
+        bib.owner_name = "Bob MC"
+        await session.commit()
+
+        # 再次导入同名种子不得覆盖 MC 人工决策
+        await importer.commit_social_seeds(
+            session,
+            workspace,
+            candidates=[
+                {
+                    **by_kw["biberon"],
+                    "priority_hint": "P2",
+                    "usage_priority": "P2灵活选用",
+                    "primary_volume": 500_000,
+                }
+            ],
+            platforms=["tiktok"],
+            collect_mode="defer",
+        )
+        refreshed = await session.get(TopicRadarItem, bib.id)
+        assert refreshed is not None
+        assert refreshed.status == "monitored"
+        assert refreshed.usage_priority == "P0必须使用"
+        assert refreshed.auto_update_enabled is True
+        assert refreshed.owner_name == "Bob MC"
+        assert refreshed.primary_volume == 500_000
+        assert refreshed.previous_primary_volume == 342_620

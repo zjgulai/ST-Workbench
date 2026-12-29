@@ -36,6 +36,9 @@ from data_intelligence_hub.services.live_quota_ledger import (
     record_provider_usage,
 )
 from data_intelligence_hub.services.monid_client import run_monid
+from data_intelligence_hub.services.tikhub_transport import (
+    call_tikhub_endpoint,
+)
 from data_intelligence_hub.services.topic_radar_metrics import (
     extract_platform_metrics,
     format_hashtag_display,
@@ -386,6 +389,29 @@ async def _tikhub_get(
     platform: str | None,
     settings: Settings,
 ) -> TikHubBridgeResult:
+    if operation != "probe_balance":
+        routed = await call_tikhub_endpoint(
+            path,
+            method="GET",
+            query_params=params,
+            platform=platform,
+            operation=operation,
+            settings=settings,
+        )
+        bridged_data: dict[str, Any] | None = None
+        if routed.ok and routed.payload is not None:
+            bridged_data = (
+                routed.payload
+                if "data" in routed.payload
+                else {"code": routed.http_status or 200, "data": routed.payload}
+            )
+        return TikHubBridgeResult(
+            ok=bridged_data is not None,
+            data=bridged_data,
+            http_status=routed.http_status,
+            error_code=routed.error_code,
+        )
+
     api_key = provider_api_key(PROVIDER_TIKHUB, settings)
     if not api_key:
         return TikHubBridgeResult(

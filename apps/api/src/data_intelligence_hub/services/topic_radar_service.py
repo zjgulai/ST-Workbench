@@ -143,7 +143,15 @@ DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 500
 RESTRICTED_SCHEDULER_MAX_ITEMS = 8
 ALLOWED_SORT_BY = frozenset(
-    {"default", "primary_volume", "heat_score", "priority", "updated_at", "trend"}
+    {
+        "default",
+        "primary_volume",
+        "heat_score",
+        "priority",
+        "updated_at",
+        "trend",
+        "source_video_count",
+    }
 )
 ALLOWED_SORT_DIRS = frozenset({"asc", "desc"})
 ALLOWED_SORTS = frozenset(
@@ -161,6 +169,9 @@ ALLOWED_SORTS = frozenset(
         "trend_desc",
         "trend_asc",
         "last_collected_desc",
+        "source_video_count",
+        "source_video_count_desc",
+        "source_video_count_asc",
     }
 )
 _PRIORITY_RANK_MAP: dict[str, int] = {
@@ -584,6 +595,11 @@ class TopicItemFilters:
     freshness_status: str | None = None
     data_origin: str | None = None
     product_line: str | None = None
+    scene_tag: str | None = None
+    discovery_track: str | None = None
+    needs_market_variant: bool | None = None
+    reference_market: str | None = None
+    source_search_keyword: str | None = None
     sort: str = "default"
     sort_by: str | None = None
     sort_dir: str | None = None
@@ -2073,6 +2089,41 @@ def _build_item_statement(
         statement = statement.where(
             TopicRadarItem.source_type == filters.source_type.strip()
         )
+    if filters.scene_tag is not None and filters.scene_tag.strip():
+        needle = f"%{_aware_escape_like(filters.scene_tag.strip().lower())}%"
+        statement = statement.where(
+            func.lower(func.coalesce(TopicRadarItem.scene_tag, "")).like(
+                needle, escape="\\"
+            )
+        )
+    if filters.discovery_track is not None and filters.discovery_track.strip():
+        statement = statement.where(
+            func.lower(TopicRadarItem.discovery_track)
+            == filters.discovery_track.strip().lower()
+        )
+    if filters.needs_market_variant is not None:
+        statement = statement.where(
+            TopicRadarItem.needs_market_variant.is_(
+                bool(filters.needs_market_variant)
+            )
+        )
+    if filters.reference_market is not None and filters.reference_market.strip():
+        statement = statement.where(
+            func.upper(func.coalesce(TopicRadarItem.reference_market, ""))
+            == filters.reference_market.strip().upper()
+        )
+    if (
+        filters.source_search_keyword is not None
+        and filters.source_search_keyword.strip()
+    ):
+        needle = (
+            f"%{_aware_escape_like(filters.source_search_keyword.strip().lower())}%"
+        )
+        statement = statement.where(
+            func.lower(func.coalesce(TopicRadarItem.source_search_keyword, "")).like(
+                needle, escape="\\"
+            )
+        )
     if filters.product_line is not None and filters.product_line.strip():
         raw_line = filters.product_line.strip()
         if raw_line in PASSTHROUGH_BUSINESS_LINES:
@@ -2353,6 +2404,21 @@ def _build_item_statement(
                     TopicRadarItem.heat_score.desc(),
                     TopicRadarItem.id.asc(),
                 )
+        elif resolved_by == "source_video_count":
+            if resolved_dir == "asc":
+                statement = statement.order_by(
+                    TopicRadarItem.source_video_count.asc(),
+                    TopicRadarItem.primary_volume.asc(),
+                    TopicRadarItem.heat_score.asc(),
+                    TopicRadarItem.id.asc(),
+                )
+            else:
+                statement = statement.order_by(
+                    TopicRadarItem.source_video_count.desc(),
+                    TopicRadarItem.primary_volume.desc(),
+                    TopicRadarItem.heat_score.desc(),
+                    TopicRadarItem.id.asc(),
+                )
         else:  # updated_at
             if resolved_dir == "asc":
                 statement = statement.order_by(
@@ -2439,6 +2505,20 @@ def _build_item_statement(
     elif filters.sort == "updated_asc":
         statement = statement.order_by(
             TopicRadarItem.updated_at.asc(), TopicRadarItem.id.asc()
+        )
+    elif filters.sort in {"source_video_count", "source_video_count_desc"}:
+        statement = statement.order_by(
+            TopicRadarItem.source_video_count.desc(),
+            TopicRadarItem.primary_volume.desc(),
+            TopicRadarItem.heat_score.desc(),
+            TopicRadarItem.id.asc(),
+        )
+    elif filters.sort == "source_video_count_asc":
+        statement = statement.order_by(
+            TopicRadarItem.source_video_count.asc(),
+            TopicRadarItem.primary_volume.asc(),
+            TopicRadarItem.heat_score.asc(),
+            TopicRadarItem.id.asc(),
         )
     else:  # last_collected_desc
         statement = statement.order_by(

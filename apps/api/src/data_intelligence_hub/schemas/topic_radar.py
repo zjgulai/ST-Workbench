@@ -922,6 +922,9 @@ class AnalyticsSummaryResponse(BaseModel):
     platform_caliber_breakdown: dict[str, Any]
     tag_type_priority_matrix: dict[str, Any]
     channel_coverage: dict[str, Any]
+    by_discovery_track: dict[str, int] = Field(default_factory=dict)
+    by_scene_tag: dict[str, int] = Field(default_factory=dict)
+    by_sub_category_v5: dict[str, int] = Field(default_factory=dict)
 
 
 class SeoKeywordCandidate(BaseModel):
@@ -1064,6 +1067,10 @@ class SocialSeedCandidate(BaseModel):
     meaning_zh: str | None = None
     english_ref: str | None = None
     applicable_categories: list[str] = Field(default_factory=list)
+    primary_volume: int | None = None
+    secondary_volume: int | None = None
+    volume_caliber_note: str | None = None
+    raw_metrics: dict[str, Any] | None = None
 
 
 class SocialSeedParseRequest(BaseModel):
@@ -1130,6 +1137,10 @@ class SocialSeedCommitCandidate(BaseModel):
     applicable_categories: list[str] = Field(default_factory=list)
     target_platforms: list[str] = Field(default_factory=list)
     platforms: list[str] = Field(default_factory=list)
+    primary_volume: int | None = None
+    secondary_volume: int | None = None
+    volume_caliber_note: str | None = None
+    raw_metrics: dict[str, Any] | None = None
 
 
 class SocialSeedCommitRequest(BaseModel):
@@ -1156,3 +1167,105 @@ class SocialSeedCommitResponse(BaseModel):
     collect_mode: str = "defer"
     live_batch_capped: bool = False
     max_live_batch_limit: int = 0
+
+
+class Tk2yTopVideosExpandRequest(BaseModel):
+    keywords: list[str] = Field(min_length=1)
+    region: str = "US"
+    target_country: str | None = None
+    product_line: str | None = None
+    sub_category: str | None = None
+    scene_tag: str | None = None
+    window_months: int = Field(default=24, ge=1, le=60)
+    max_pages: int = Field(default=1, ge=1, le=5)
+    include_90d_trends: bool = False
+    dry_run: bool = False
+
+    @field_validator("keywords")
+    @classmethod
+    def _check_expand_keywords(cls, value: list[str]) -> list[str]:
+        return _validate_keywords(value)
+
+
+class Tk2yTopVideosExpandResponse(BaseModel):
+    dry_run: bool = False
+    estimated_calls: int = 0
+    estimated_cost_usd: float = 0.0
+    actual_calls: int = 0
+    actual_cost_usd: float = 0.0
+    remaining_daily_calls: int = 0
+    remaining_daily_budget_usd: float = 0.0
+    transport_mode: str = "auto"
+    total_videos_fetched: int = 0
+    in_window_video_count: int = 0
+    median_play_count: float | None = None
+    items_created: int = 0
+    items_updated: int = 0
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class KeywordCooccurrenceSeedInput(BaseModel):
+    search_keyword: str = Field(min_length=1, max_length=300)
+    target_market: str = "FR"
+    target_platforms: list[str] = Field(
+        default_factory=lambda: ["instagram", "youtube", "tiktok"]
+    )
+    product_line: str | None = None
+    sub_category: str | None = None
+    scene_tag: str | None = None
+    priority_hint: str = "P1"
+    usage_priority: str | None = None
+
+    @field_validator("search_keyword")
+    @classmethod
+    def _clean_search_keyword(cls, value: str) -> str:
+        return _clean_native_term(value)
+
+    @field_validator("target_platforms")
+    @classmethod
+    def _check_seed_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return ["instagram", "youtube", "tiktok"]
+        return _validate_platforms(value, allowed=AUTO_COLLECT_PLATFORMS)
+
+
+class KeywordCooccurrenceExpandRequest(BaseModel):
+    items: list[KeywordCooccurrenceSeedInput] = Field(default_factory=list)
+    product_line: str | None = None
+    country: str | None = None
+    country_code: str | None = None
+    priority: str | None = None
+    scene_tag: str | None = None
+    target_platforms: list[str] = Field(
+        default_factory=lambda: ["instagram", "youtube", "tiktok"]
+    )
+    enrich_yt_details: bool = False
+    enrich_yt_p0_top_n: int = Field(default=3, ge=0, le=3)
+    max_batch_size: int = Field(default=10, ge=1, le=50)
+    dry_run: bool = False
+
+    @field_validator("target_platforms")
+    @classmethod
+    def _check_expand_platforms(cls, value: list[str]) -> list[str]:
+        if not value:
+            return ["instagram", "youtube", "tiktok"]
+        return _validate_platforms(value, allowed=AUTO_COLLECT_PLATFORMS)
+
+
+class KeywordCooccurrenceExpandResponse(BaseModel):
+    dry_run: bool = False
+    estimated_calls: int = 0
+    estimated_cost_usd: float = 0.0
+    actual_calls: int = 0
+    actual_cost_usd: float = 0.0
+    remaining_daily_calls: int = 0
+    remaining_daily_budget_usd: float = 0.0
+    transport_mode: str = "auto"
+    seeds_processed: int = 0
+    items_created: int = 0
+    items_updated: int = 0
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+    isolated_variant_candidates: list[dict[str, Any]] = Field(default_factory=list)
+    per_platform_stats: dict[str, Any] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)

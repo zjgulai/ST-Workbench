@@ -42,6 +42,8 @@ from data_intelligence_hub.schemas.topic_radar import (
     ImportRowError,
     ItemUpdateRequest,
     KeywordBatchRequest,
+    KeywordCooccurrenceExpandRequest,
+    KeywordCooccurrenceExpandResponse,
     ProfileCreateRequest,
     ProfileExploreRequest,
     ProfileResponse,
@@ -56,6 +58,8 @@ from data_intelligence_hub.schemas.topic_radar import (
     SocialSeedCommitResponse,
     SocialSeedParseResponse,
     SubmissionResponse,
+    Tk2yTopVideosExpandRequest,
+    Tk2yTopVideosExpandResponse,
     TopicRadarItemListResponse,
     TopicRadarItemResponse,
 )
@@ -68,6 +72,10 @@ from data_intelligence_hub.services.exa_topic_expand import (
 from data_intelligence_hub.services.live_quota_ledger import (
     ProviderQuotaExceededError,
     resolve_active_topic_provider,
+)
+from data_intelligence_hub.services.social_expansion_engine import (
+    expand_keyword_cooccurrence,
+    expand_tk_2y_top_videos,
 )
 from data_intelligence_hub.services.social_seed_importer import (
     commit_social_seeds,
@@ -281,6 +289,11 @@ def _parse_filters(
     freshness_status: str | None = None,
     data_origin: str | None = None,
     product_line: str | None = None,
+    scene_tag: str | None = None,
+    discovery_track: str | None = None,
+    needs_market_variant: bool | None = None,
+    reference_market: str | None = None,
+    source_search_keyword: str | None = None,
     sort_by: str | None = None,
     sort_dir: str | None = None,
     exclude_rejected: bool = True,
@@ -307,6 +320,11 @@ def _parse_filters(
         freshness_status=freshness_status or None,
         data_origin=data_origin or None,
         product_line=product_line or None,
+        scene_tag=scene_tag or None,
+        discovery_track=discovery_track or None,
+        needs_market_variant=needs_market_variant,
+        reference_market=reference_market or None,
+        source_search_keyword=source_search_keyword or None,
         sort=sort,
         sort_by=sort_by or None,
         sort_dir=sort_dir or None,
@@ -662,39 +680,44 @@ async def import_topic_radar_items(
     )
 
 
-@router.get("/items", response_model=TopicRadarItemListResponse)
-async def list_topic_radar_items(
+async def _query_topic_items(
     session: SessionDep,
-    context: AuthContextDep,
-    locale: Annotated[str | None, Query()] = None,
-    platform: Annotated[str | None, Query()] = None,
-    category_line: Annotated[str | None, Query()] = None,
-    word_type: Annotated[str | None, Query()] = None,
-    status_value: Annotated[str | None, Query(alias="status")] = None,
-    q: Annotated[str | None, Query()] = None,
-    profile_id: Annotated[uuid.UUID | None, Query()] = None,
-    country_code: Annotated[str | None, Query()] = None,
-    stat_caliber: Annotated[str | None, Query()] = None,
-    tag_type: Annotated[str | None, Query()] = None,
-    applicable_category: Annotated[str | None, Query()] = None,
-    target_audience: Annotated[str | None, Query()] = None,
-    relevance_level: Annotated[str | None, Query()] = None,
-    usage_priority: Annotated[str | None, Query()] = None,
-    marketing_channel: Annotated[str | None, Query()] = None,
-    heat_trend: Annotated[str | None, Query()] = None,
-    source_type: Annotated[str | None, Query()] = None,
-    freshness_status: Annotated[str | None, Query()] = None,
-    data_origin: Annotated[str | None, Query()] = None,
-    product_line: Annotated[str | None, Query()] = None,
-    sort: Annotated[str, Query()] = "default",
-    sort_by: Annotated[str | None, Query()] = None,
-    sort_dir: Annotated[str | None, Query()] = None,
-    exclude_rejected: Annotated[bool, Query()] = True,
-    include_rejected: Annotated[bool, Query()] = False,
-    limit: Annotated[int, Query(ge=1, le=500)] = 50,
-    offset: Annotated[int, Query(ge=0)] = 0,
-    page: Annotated[int | None, Query(ge=1)] = None,
-    page_size: Annotated[int | None, Query(ge=1, le=500)] = None,
+    workspace_id: uuid.UUID,
+    *,
+    locale: str | None,
+    platform: str | None,
+    category_line: str | None,
+    word_type: str | None,
+    status_value: str | None,
+    q: str | None,
+    profile_id: uuid.UUID | None,
+    country_code: str | None,
+    stat_caliber: str | None,
+    tag_type: str | None,
+    applicable_category: str | None,
+    target_audience: str | None,
+    relevance_level: str | None,
+    usage_priority: str | None,
+    marketing_channel: str | None,
+    heat_trend: str | None,
+    source_type: str | None,
+    freshness_status: str | None,
+    data_origin: str | None,
+    product_line: str | None,
+    scene_tag: str | None,
+    discovery_track: str | None,
+    needs_market_variant: bool | None,
+    reference_market: str | None,
+    source_search_keyword: str | None,
+    sort: str,
+    sort_by: str | None,
+    sort_dir: str | None,
+    exclude_rejected: bool,
+    include_rejected: bool,
+    limit: int,
+    offset: int,
+    page: int | None,
+    page_size: int | None,
 ) -> TopicRadarItemListResponse:
     resolved_limit = page_size if page_size is not None else limit
     resolved_offset = (page - 1) * resolved_limit if page is not None else offset
@@ -719,6 +742,11 @@ async def list_topic_radar_items(
         freshness_status=freshness_status,
         data_origin=data_origin,
         product_line=product_line,
+        scene_tag=scene_tag,
+        discovery_track=discovery_track,
+        needs_market_variant=needs_market_variant,
+        reference_market=reference_market,
+        source_search_keyword=source_search_keyword,
         sort=sort,
         sort_by=sort_by,
         sort_dir=sort_dir,
@@ -728,10 +756,8 @@ async def list_topic_radar_items(
         offset=resolved_offset,
     )
     try:
-        items, total = await list_items(session, context.workspace.id, filters)
-        topic_counts = await compute_workspace_topic_counts(
-            session, context.workspace.id
-        )
+        items, total = await list_items(session, workspace_id, filters)
+        topic_counts = await compute_workspace_topic_counts(session, workspace_id)
     except TopicRadarError as exc:
         _raise_domain_error(exc)
     return TopicRadarItemListResponse(
@@ -740,6 +766,164 @@ async def list_topic_radar_items(
         limit=resolved_limit,
         offset=resolved_offset,
         topic_counts=topic_counts,
+    )
+
+
+@router.get("/items", response_model=TopicRadarItemListResponse)
+async def list_topic_radar_items(
+    session: SessionDep,
+    context: AuthContextDep,
+    locale: Annotated[str | None, Query()] = None,
+    platform: Annotated[str | None, Query()] = None,
+    category_line: Annotated[str | None, Query()] = None,
+    word_type: Annotated[str | None, Query()] = None,
+    status_value: Annotated[str | None, Query(alias="status")] = None,
+    q: Annotated[str | None, Query()] = None,
+    profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    country_code: Annotated[str | None, Query()] = None,
+    stat_caliber: Annotated[str | None, Query()] = None,
+    tag_type: Annotated[str | None, Query()] = None,
+    applicable_category: Annotated[str | None, Query()] = None,
+    target_audience: Annotated[str | None, Query()] = None,
+    relevance_level: Annotated[str | None, Query()] = None,
+    usage_priority: Annotated[str | None, Query()] = None,
+    marketing_channel: Annotated[str | None, Query()] = None,
+    heat_trend: Annotated[str | None, Query()] = None,
+    source_type: Annotated[str | None, Query()] = None,
+    freshness_status: Annotated[str | None, Query()] = None,
+    data_origin: Annotated[str | None, Query()] = None,
+    product_line: Annotated[str | None, Query()] = None,
+    scene_tag: Annotated[str | None, Query()] = None,
+    discovery_track: Annotated[str | None, Query()] = None,
+    needs_market_variant: Annotated[bool | None, Query()] = None,
+    reference_market: Annotated[str | None, Query()] = None,
+    source_search_keyword: Annotated[str | None, Query()] = None,
+    sort: Annotated[str, Query()] = "default",
+    sort_by: Annotated[str | None, Query()] = None,
+    sort_dir: Annotated[str | None, Query()] = None,
+    exclude_rejected: Annotated[bool, Query()] = True,
+    include_rejected: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=500)] = None,
+) -> TopicRadarItemListResponse:
+    return await _query_topic_items(
+        session,
+        context.workspace.id,
+        locale=locale,
+        platform=platform,
+        category_line=category_line,
+        word_type=word_type,
+        status_value=status_value,
+        q=q,
+        profile_id=profile_id,
+        country_code=country_code,
+        stat_caliber=stat_caliber,
+        tag_type=tag_type,
+        applicable_category=applicable_category,
+        target_audience=target_audience,
+        relevance_level=relevance_level,
+        usage_priority=usage_priority,
+        marketing_channel=marketing_channel,
+        heat_trend=heat_trend,
+        source_type=source_type,
+        freshness_status=freshness_status,
+        data_origin=data_origin,
+        product_line=product_line,
+        scene_tag=scene_tag,
+        discovery_track=discovery_track,
+        needs_market_variant=needs_market_variant,
+        reference_market=reference_market,
+        source_search_keyword=source_search_keyword,
+        sort=sort,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        exclude_rejected=exclude_rejected,
+        include_rejected=include_rejected,
+        limit=limit,
+        offset=offset,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/candidates", response_model=TopicRadarItemListResponse)
+async def list_topic_radar_candidates(
+    session: SessionDep,
+    context: AuthContextDep,
+    locale: Annotated[str | None, Query()] = None,
+    platform: Annotated[str | None, Query()] = None,
+    category_line: Annotated[str | None, Query()] = None,
+    word_type: Annotated[str | None, Query()] = None,
+    status_value: Annotated[str | None, Query(alias="status")] = "candidate",
+    q: Annotated[str | None, Query()] = None,
+    profile_id: Annotated[uuid.UUID | None, Query()] = None,
+    country_code: Annotated[str | None, Query()] = None,
+    stat_caliber: Annotated[str | None, Query()] = None,
+    tag_type: Annotated[str | None, Query()] = None,
+    applicable_category: Annotated[str | None, Query()] = None,
+    target_audience: Annotated[str | None, Query()] = None,
+    relevance_level: Annotated[str | None, Query()] = None,
+    usage_priority: Annotated[str | None, Query()] = None,
+    marketing_channel: Annotated[str | None, Query()] = None,
+    heat_trend: Annotated[str | None, Query()] = None,
+    source_type: Annotated[str | None, Query()] = None,
+    freshness_status: Annotated[str | None, Query()] = None,
+    data_origin: Annotated[str | None, Query()] = None,
+    product_line: Annotated[str | None, Query()] = None,
+    scene_tag: Annotated[str | None, Query()] = None,
+    discovery_track: Annotated[str | None, Query()] = None,
+    needs_market_variant: Annotated[bool | None, Query()] = None,
+    reference_market: Annotated[str | None, Query()] = None,
+    source_search_keyword: Annotated[str | None, Query()] = None,
+    sort: Annotated[str, Query()] = "default",
+    sort_by: Annotated[str | None, Query()] = None,
+    sort_dir: Annotated[str | None, Query()] = None,
+    exclude_rejected: Annotated[bool, Query()] = True,
+    include_rejected: Annotated[bool, Query()] = False,
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    page: Annotated[int | None, Query(ge=1)] = None,
+    page_size: Annotated[int | None, Query(ge=1, le=500)] = None,
+) -> TopicRadarItemListResponse:
+    return await _query_topic_items(
+        session,
+        context.workspace.id,
+        locale=locale,
+        platform=platform,
+        category_line=category_line,
+        word_type=word_type,
+        status_value=status_value,
+        q=q,
+        profile_id=profile_id,
+        country_code=country_code,
+        stat_caliber=stat_caliber,
+        tag_type=tag_type,
+        applicable_category=applicable_category,
+        target_audience=target_audience,
+        relevance_level=relevance_level,
+        usage_priority=usage_priority,
+        marketing_channel=marketing_channel,
+        heat_trend=heat_trend,
+        source_type=source_type,
+        freshness_status=freshness_status,
+        data_origin=data_origin,
+        product_line=product_line,
+        scene_tag=scene_tag,
+        discovery_track=discovery_track,
+        needs_market_variant=needs_market_variant,
+        reference_market=reference_market,
+        source_search_keyword=source_search_keyword,
+        sort=sort,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        exclude_rejected=exclude_rejected,
+        include_rejected=include_rejected,
+        limit=limit,
+        offset=offset,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -1087,6 +1271,7 @@ async def run_topic_radar_scheduler(
     )
 
 
+@router.get("/analytics", response_model=AnalyticsSummaryResponse)
 @router.get("/analytics/summary", response_model=AnalyticsSummaryResponse)
 async def get_topic_radar_analytics_summary(
     session: SessionDep,
@@ -1358,3 +1543,73 @@ async def commit_social_seeds_route(
         live_batch_capped=outcome.live_batch_capped,
         max_live_batch_limit=outcome.max_live_batch_limit,
     )
+
+
+@router.post(
+    "/expand/tk-2y-top-videos",
+    response_model=Tk2yTopVideosExpandResponse,
+)
+async def expand_tk_2y_top_videos_route(
+    payload: Tk2yTopVideosExpandRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> Tk2yTopVideosExpandResponse:
+    try:
+        result = await expand_tk_2y_top_videos(
+            session,
+            context.workspace.id,
+            payload.keywords,
+            region=payload.region,
+            target_country=payload.target_country,
+            product_line=payload.product_line,
+            sub_category=payload.sub_category,
+            scene_tag=payload.scene_tag,
+            window_months=payload.window_months,
+            max_pages=payload.max_pages,
+            include_90d_trends=payload.include_90d_trends,
+            dry_run=payload.dry_run,
+            settings=get_settings(),
+        )
+    except (
+        TopicRadarError,
+        ProviderQuotaExceededError,
+        CollectionPolicyDenied,
+    ) as exc:
+        _raise_domain_error(exc)
+    return Tk2yTopVideosExpandResponse.model_validate(result)
+
+
+@router.post(
+    "/expand/keyword-cooccurrence",
+    response_model=KeywordCooccurrenceExpandResponse,
+)
+async def expand_keyword_cooccurrence_route(
+    payload: KeywordCooccurrenceExpandRequest,
+    session: SessionDep,
+    context: AuthContextDep,
+) -> KeywordCooccurrenceExpandResponse:
+    try:
+        result = await expand_keyword_cooccurrence(
+            session,
+            context.workspace.id,
+            items=[item.model_dump() for item in payload.items]
+            if payload.items
+            else None,
+            product_line=payload.product_line,
+            country_code=payload.country_code or payload.country,
+            priority=payload.priority,
+            scene_tag=payload.scene_tag,
+            target_platforms=payload.target_platforms,
+            enrich_yt_details=payload.enrich_yt_details,
+            enrich_yt_p0_top_n=payload.enrich_yt_p0_top_n,
+            max_batch_size=payload.max_batch_size,
+            dry_run=payload.dry_run,
+            settings=get_settings(),
+        )
+    except (
+        TopicRadarError,
+        ProviderQuotaExceededError,
+        CollectionPolicyDenied,
+    ) as exc:
+        _raise_domain_error(exc)
+    return KeywordCooccurrenceExpandResponse.model_validate(result)

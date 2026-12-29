@@ -187,17 +187,21 @@ async def test_daily_call_limit_and_monid_budget_cutoff(
         assert budget_exc.value.provider == PROVIDER_MONID
         assert "美元预算上限" in budget_exc.value.message
 
-        # 高估单次成本时，按 max_cost_per_call_usd 截断后再校验预算。
+        # 单次预估成本超过 max_cost_per_call_usd 时立即硬熔断。
         clamps_settings = _restricted_settings(
             monid_daily_budget_usd=0.06,
             monid_max_cost_per_call_usd=0.05,
         )
-        await check_provider_quota(
-            PROVIDER_MONID,
-            estimated_cost_usd=999.0,
-            session=session,
-            settings=clamps_settings,
-        )
+        with pytest.raises(ProviderQuotaExceededError) as max_cost_exc:
+            await check_provider_quota(
+                PROVIDER_MONID,
+                estimated_cost_usd=999.0,
+                session=session,
+                settings=clamps_settings,
+            )
+        assert max_cost_exc.value.provider == PROVIDER_MONID
+        assert max_cost_exc.value.code == "daily_quota_reached"
+        assert "单次预估成本超限" in max_cost_exc.value.message
 
 
 @pytest.mark.asyncio

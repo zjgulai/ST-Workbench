@@ -202,6 +202,24 @@ _SOCIAL_HEADER_ALIASES: dict[str, str] = {
     "english_ref": "english_ref",
     "备注": "notes",
     "说明": "notes",
+    # FR INS 量级与 US TK 20 列全量基准指标
+    "量级": "source_magnitude",
+    "是否有存量视频": "has_existing_videos",
+    "平台累计Views": "platform_total_views",
+    "平台累计views": "platform_total_views",
+    "平台累计Posts": "platform_total_posts",
+    "平台累计posts": "platform_total_posts",
+    "回填视频数": "backfill_video_count",
+    "库内唯一视频数": "unique_video_count",
+    "首末采集日": "collect_date_range",
+    "广告占比%": "ad_ratio_pct",
+    "平均bgm时长秒": "avg_bgm_seconds",
+    "商业音乐占比%": "commercial_music_pct",
+    "原声占比%": "original_audio_pct",
+    "进过每日池": "entered_daily_pool",
+    "池内首末日": "pool_date_range",
+    "关注状态": "watch_status",
+    "广告生态判定": "ad_ecology_label",
 }
 
 _CORE_KEYWORD_FIELDS = frozenset({"search_keyword", "tag_or_keyword", "hashtag"})
@@ -910,6 +928,61 @@ def _parse_int_safe(raw: Any) -> int:
         return 0
 
 
+def _parse_float_safe(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return round(float(raw), 4)
+    text = _nfc(raw).replace(",", "").replace("%", "")
+    if not text:
+        return None
+    try:
+        return round(float(text), 4)
+    except ValueError:
+        return None
+
+
+_MAGNITUDE_NUM_RE = re.compile(
+    r"(\d+(?:[.,\s\u00a0\u202f]\d+)*)\s*([kmb]|万|亿)?",
+    re.IGNORECASE,
+)
+_MAGNITUDE_NOTE_RE = re.compile(r"[（(]([^）)]+)[）)]")
+_MAGNITUDE_MULT: dict[str, float] = {
+    "k": 1_000.0,
+    "m": 1_000_000.0,
+    "b": 1_000_000_000.0,
+    "万": 10_000.0,
+    "亿": 100_000_000.0,
+}
+
+
+def _parse_magnitude_text(raw: str) -> tuple[int, str | None]:
+    """解析 FR INS ``量级`` 文本（如 ``~200K（原表历史参考）``、``342,620 帖（第三方）``）。"""
+    text = _nfc(raw)
+    if not text:
+        return 0, None
+    match = _MAGNITUDE_NUM_RE.search(text)
+    volume = 0
+    if match is not None:
+        num_str = (
+            match.group(1)
+            .replace(",", "")
+            .replace(" ", "")
+            .replace("\u00a0", "")
+            .replace("\u202f", "")
+        )
+        suffix = (match.group(2) or "").lower()
+        try:
+            value = float(num_str) * _MAGNITUDE_MULT.get(suffix, 1.0)
+            volume = max(0, int(round(value)))
+        except ValueError:
+            volume = 0
+    note_match = _MAGNITUDE_NOTE_RE.search(text)
+    note_label = note_match.group(1).strip() if note_match else ""
+    caliber_note = f"FR来源量级：{text}" if note_label or volume > 0 else text
+    return volume, caliber_note[:500]
+
+
 def _split_text_rows(text: str, warnings: list[str]) -> list[list[str]]:
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
@@ -1077,7 +1150,15 @@ def _parse_sheet_rows(
         return _nfc(row_values[col_idx])
 
     is_us_tk_sheet = bool(
-        {"recommended_product_line", "has_2y_backfill", "attention_priority", "ever_ranked_main"}
+        {
+            "recommended_product_line",
+            "has_2y_backfill",
+            "attention_priority",
+            "ever_ranked_main",
+            "platform_total_views",
+            "platform_total_posts",
+            "backfill_video_count",
+        }
         & set(col_lookup.keys())
     )
     sheet_market = _detect_market(
@@ -1107,7 +1188,7 @@ def _parse_sheet_rows(
             continue
 
         # 严格红线：绝不翻译或改写原生词条文本，仅做 NFC 归一化与紧凑 Hashtag 派生。
-        compact_hashtag = derive_compact_hashtag(raw_hashtag or native_keyword)
+        compact_hashtag = derive_compact_hashtag(raw_hashtag or raw_tag or native_keyword)
         if not compact_hashtag or compact_hashtag == "#":
             skipped_rows += 1
             continue
@@ -1227,6 +1308,76 @@ def _parse_sheet_rows(
 
         source_search_kw = get_cell(row, "source_search_keyword") or raw_search_kw or native_keyword
         source_video_count = _parse_int_safe(get_cell(row, "source_video_count"))
+        primary_volume: int | None = None
+        secondary_volume: int | None = None
+        volume_caliber_note: str | None = None
+        raw_metrics: dict[str, Any] = {}
+
+        raw_magnitude = get_cell(row, "source_magnitude")
+        if raw_magnitude:
+            mag_vol, mag_note = _parse_magnitude_text(raw_magnitude)
+            primary_volume = mag_vol
+            volume_caliber_note = mag_note
+            raw_metrics["source_magnitude_raw"] = raw_magnitude
+
+        if is_us_tk_sheet:
+            reference_market = "US"
+            needs_market_variant = True
+            has_us_views = bool(get_cell(row, "platform_total_views"))
+            has_us_posts = bool(get_cell(row, "platform_total_posts"))
+            has_backfill_col = "backfill_video_count" in col_lookup
+            platform_total_views = _parse_int_safe(get_cell(row, "platform_total_views"))
+            platform_total_posts = _parse_int_safe(get_cell(row, "platform_total_posts"))
+            backfill_count = (
+                _parse_int_safe(get_cell(row, "backfill_video_count"))
+                if has_backfill_col
+                else source_video_count
+            )
+            if has_us_views:
+                primary_volume = platform_total_views
+            if has_us_posts:
+                secondary_volume = platform_total_posts
+            if has_backfill_col:
+                source_video_count = backfill_count
+
+            benchmark_fields: dict[str, Any] = {}
+            for key, parser in (
+                ("has_existing_videos", _nfc),
+                ("unique_video_count", _parse_int_safe),
+                ("collect_date_range", _nfc),
+                ("has_2y_backfill", _nfc),
+                ("backfill_video_count", _parse_int_safe),
+                ("ad_ratio_pct", _parse_float_safe),
+                ("avg_bgm_seconds", _parse_float_safe),
+                ("commercial_music_pct", _parse_float_safe),
+                ("original_audio_pct", _parse_float_safe),
+                ("entered_daily_pool", _nfc),
+                ("pool_date_range", _nfc),
+                ("platform_total_posts", _parse_int_safe),
+                ("platform_total_views", _parse_int_safe),
+                ("ever_ranked_main", _nfc),
+                ("watch_status", _nfc),
+                ("attention_priority", _nfc),
+                ("recommended_product_line", _nfc),
+                ("recommended_audience_stage", _nfc),
+                ("ad_ecology_label", _nfc),
+            ):
+                cell_val = get_cell(row, key)
+                if cell_val:
+                    parsed_val = parser(cell_val)
+                    if parsed_val is not None and parsed_val != "":
+                        benchmark_fields[key] = parsed_val
+            if benchmark_fields:
+                raw_metrics["us_tk_benchmark"] = benchmark_fields
+                ad_eco = benchmark_fields.get("ad_ecology_label")
+                note_parts = [
+                    f"US TK基准：{platform_total_views:,} Views / {platform_total_posts:,} Posts",
+                    f"回填{backfill_count}条视频",
+                ]
+                if ad_eco:
+                    note_parts.append(str(ad_eco))
+                volume_caliber_note = "；".join(note_parts)[:500]
+
         primary_country = (
             row_market
             if row_market in COUNTRY_CODES
@@ -1269,6 +1420,10 @@ def _parse_sheet_rows(
                 "meaning_zh": get_cell(row, "meaning_zh") or None,
                 "english_ref": get_cell(row, "english_ref") or None,
                 "applicable_categories": applicable_categories,
+                "primary_volume": primary_volume,
+                "secondary_volume": secondary_volume,
+                "volume_caliber_note": volume_caliber_note,
+                "raw_metrics": raw_metrics or None,
             }
         )
 
@@ -1597,6 +1752,17 @@ async def _upsert_social_seed_item(
     meaning_zh = _nfc(candidate.get("meaning_zh"))[:500] or None
     english_ref = _nfc(candidate.get("english_ref"))[:300] or None
     sub_scenario = _nfc(candidate.get("sub_scenario"))[:120] or None
+    incoming_primary_volume = _parse_int_safe(
+        candidate.get("primary_volume")
+        if candidate.get("primary_volume") is not None
+        else candidate.get("volume_primary")
+    )
+    incoming_secondary_volume = _parse_int_safe(candidate.get("secondary_volume"))
+    volume_caliber_note = _nfc(candidate.get("volume_caliber_note"))[:500] or None
+    raw_metrics_candidate = candidate.get("raw_metrics")
+    incoming_raw_metrics = (
+        dict(raw_metrics_candidate) if isinstance(raw_metrics_candidate, dict) else {}
+    )
 
     raw_platforms = candidate.get("target_platforms") or candidate.get("platforms")
     resolved_platforms = (
@@ -1660,13 +1826,13 @@ async def _upsert_social_seed_item(
                 source_type=SOURCE_TYPE_IMPORT,
                 status="candidate",
                 auto_update_enabled=False,
-                primary_volume=0,
+                primary_volume=incoming_primary_volume,
                 primary_unit=stat_caliber,
-                secondary_volume=0,
+                secondary_volume=incoming_secondary_volume,
                 secondary_unit="aux",
                 heat_score=0.0,
                 heat_delta=None,
-                raw_metrics={"deferred": True},
+                raw_metrics={"deferred": True, **incoming_raw_metrics},
                 last_task_run_id=None,
                 last_raw_record_id=None,
                 last_collected_at=None,
@@ -1688,7 +1854,7 @@ async def _upsert_social_seed_item(
                 owner_name=None,
                 previous_primary_volume=None,
                 data_origin=DATA_ORIGIN_MANUAL_IMPORT,
-                volume_caliber_note=None,
+                volume_caliber_note=volume_caliber_note,
                 sample_posts=[],
                 product_line=product_line,
                 sub_scenario=sub_scenario,
@@ -1730,8 +1896,37 @@ async def _upsert_social_seed_item(
             if tag_type:
                 existing.tag_type = tag_type
                 existing.word_type = word_type
-            if usage_priority and existing.usage_priority in {"P3观察研究", "P2灵活选用"}:
+            # MC 人工决策保护铁律：绝不覆盖既有行的 status / auto_update_enabled / 非空 owner_name；
+            # 已人工治理（非 candidate 或已指派负责人）时同样不得覆盖 usage_priority。
+            is_mc_curated = (
+                existing.status != "candidate" or bool((existing.owner_name or "").strip())
+            )
+            if (
+                usage_priority
+                and not is_mc_curated
+                and existing.usage_priority in {"", "P3观察研究", "P2灵活选用"}
+            ):
                 existing.usage_priority = usage_priority
+            existing_primary = int(existing.primary_volume or 0)
+            if incoming_primary_volume > 0 and (
+                existing_primary == 0 or incoming_primary_volume > existing_primary
+            ):
+                if existing_primary > 0:
+                    existing.previous_primary_volume = existing_primary
+                existing.primary_volume = incoming_primary_volume
+            existing_secondary = int(existing.secondary_volume or 0)
+            if incoming_secondary_volume > 0 and (
+                existing_secondary == 0 or incoming_secondary_volume > existing_secondary
+            ):
+                existing.secondary_volume = incoming_secondary_volume
+            if volume_caliber_note and (
+                not existing.volume_caliber_note or existing.data_origin not in live_origins
+            ):
+                existing.volume_caliber_note = volume_caliber_note
+            if incoming_raw_metrics:
+                merged_metrics = dict(existing.raw_metrics or {})
+                merged_metrics.update(incoming_raw_metrics)
+                existing.raw_metrics = merged_metrics
             if meaning_zh and (not existing.meaning_zh or existing.meaning_zh == "未标注"):
                 existing.meaning_zh = meaning_zh
             if english_ref and not existing.english_ref:

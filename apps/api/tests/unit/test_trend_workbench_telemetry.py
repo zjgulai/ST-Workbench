@@ -23,6 +23,9 @@ from data_intelligence_hub.models.topic_radar import TrendProviderUsageLedger
 from data_intelligence_hub.models.user import User
 from data_intelligence_hub.models.workspace import Workspace, WorkspaceMember
 from data_intelligence_hub.repositories.workspaces import DEMO_WORKSPACE_SLUG
+from data_intelligence_hub.services.tikhub_transport import (
+    reset_tikhub_transport_circuit,
+)
 from data_intelligence_hub.services.trend_workbench_telemetry import (
     build_sources_telemetry,
     sanitize_error_code,
@@ -126,6 +129,7 @@ def _entry(
     provider: str,
     platform: str | None,
     operation: str = "topic_search",
+    endpoint: str = "/api/test",
     succeeded: bool = True,
     http_status: int | None = 200,
     cost_usd: float = 0.0,
@@ -138,7 +142,7 @@ def _entry(
         provider=provider,
         platform=platform,
         operation=operation,
-        endpoint="/api/test",
+        endpoint=endpoint,
         usage_date=created_at.astimezone(UTC).date(),
         http_status=http_status,
         succeeded=succeeded,
@@ -177,6 +181,22 @@ async def test_sources_telemetry_empty_ledger_defaults(
     assert payload["workspace_id"] == str(ws_a)
     assert payload["window_days"] == 7
     assert payload["generated_at"] == now.isoformat()
+    assert payload["tikhub_transport_mode"] in {
+        "monid_proxy_first",
+        "auto_fallback_monid",
+        "auto_direct",
+        "direct_only",
+    }
+    assert payload["tikhub_transport_label"]
+    assert payload["monid_tikhub_proxy"] == {
+        "total_calls": 0,
+        "succeeded_calls": 0,
+        "failed_calls": 0,
+        "direct_402_fallback_count": 0,
+        "avg_latency_ms": None,
+        "total_cost_usd": 0.0,
+        "max_cost_per_call_usd": 0.0,
+    }
 
     kpis = payload["hero_kpis"]
     assert kpis["today_total_calls"] == 0
@@ -486,9 +506,185 @@ async def test_sources_telemetry_copy_hygiene(
     session_ctx: tuple[AsyncSession, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
 ) -> None:
     session, ws_a, _, _, _ = session_ctx
-    payload = await build_sources_telemetry(
-        session, ws_a, settings=get_settings(), window_days=7, events_limit=10
+    now = datetime.now(UTC)
+    reset_tikhub_transport_circuit()
+    for mode in ("auto", "direct_only", "monid_proxy_first"):
+        settings = Settings(app_env="development", tikhub_transport_mode=mode)
+        payload = await build_sources_telemetry(
+            session, ws_a, settings=settings, window_days=7, events_limit=10, now=now
+        )
+        for text in _iter_strings(payload):
+            for token in FORBIDDEN_COPY_TOKENS:
+                assert token not in text, f"forbidden copy token {token!r} in {text!r}"
+
+    # Also verify auto_fallback_monid label stays clean.
+    session.add_all(
+        [
+            _entry(
+                ws_a,
+                provider="tikhub",
+                platform="tiktok",
+                operation="tiktok_video_search",
+                endpoint="/api/v1/tiktok/app/v3/fetch_video_search_result",
+                succeeded=False,
+                http_status=402,
+                cost_usd=0.0,
+                latency_ms=210,
+                error_code="http_402",
+                created_at=now - timedelta(minutes=2),
+            ),
+            _entry(
+                ws_a,
+                provider="monid",
+                platform="tiktok",
+                operation="tiktok_video_search",
+                endpoint="/api/v1/tiktok/app/v3/fetch_video_search_result",
+                succeeded=True,
+                http_status=200,
+                cost_usd=0.001,
+                latency_ms=28000,
+                created_at=now - timedelta(minutes=1),
+            ),
+        ]
     )
-    for text in _iter_strings(payload):
+    await session.commit()
+    fallback_payload = await build_sources_telemetry(
+        session,
+        ws_a,
+        settings=Settings(app_env="development", tikhub_transport_mode="auto"),
+        window_days=7,
+        events_limit=10,
+        now=now,
+    )
+    assert fallback_payload["tikhub_transport_mode"] == "auto_fallback_monid"
+    assert fallback_payload["tikhub_transport_label"] == "自动降级 Monid 代理"
+    for text in _iter_strings(fallback_payload):
         for token in FORBIDDEN_COPY_TOKENS:
             assert token not in text, f"forbidden copy token {token!r} in {text!r}"
+
+
+@pytest.mark.asyncio
+async def test_sources_telemetry_monid_tikhub_proxy_stats_and_402_detection(
+    session_ctx: tuple[AsyncSession, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID],
+) -> None:
+    session, ws_a, ws_b, _, _ = session_ctx
+    now = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
+    reset_tikhub_transport_circuit()
+
+    session.add_all(
+        [
+            # Direct TikHub HTTP 402 trigger ($0.0)
+            _entry(
+                ws_a,
+                provider="tikhub",
+                platform="tiktok",
+                operation="tiktok_video_search",
+                endpoint="/api/v1/tiktok/app/v3/fetch_video_search_result",
+                succeeded=False,
+                http_status=402,
+                cost_usd=0.0,
+                latency_ms=150,
+                error_code="http_402",
+                created_at=now - timedelta(minutes=10),
+            ),
+            # Monid-proxied TikHub row matched via /api/v1/ endpoint
+            _entry(
+                ws_a,
+                provider="monid",
+                platform="tiktok",
+                operation="custom_proxy_call",
+                endpoint="/api/v1/tiktok/app/v3/fetch_video_search_result",
+                succeeded=True,
+                http_status=200,
+                cost_usd=0.001,
+                latency_ms=24000,
+                created_at=now - timedelta(minutes=9),
+            ),
+            # Monid-proxied TikHub row matched via instagram_ operation prefix
+            _entry(
+                ws_a,
+                provider="monid",
+                platform="instagram",
+                operation="instagram_general_search",
+                endpoint="/v1/run",
+                succeeded=True,
+                http_status=200,
+                cost_usd=0.002,
+                latency_ms=36000,
+                created_at=now - timedelta(minutes=8),
+            ),
+            # Monid-proxied TikHub failed row matched via youtube_ operation prefix
+            _entry(
+                ws_a,
+                provider="monid",
+                platform="youtube",
+                operation="youtube_video_info",
+                endpoint="/v1/run",
+                succeeded=False,
+                http_status=504,
+                cost_usd=0.0,
+                latency_ms=90000,
+                error_code="timeout",
+                created_at=now - timedelta(minutes=7),
+            ),
+            # Non-proxy Monid row (MUST be excluded from monid_tikhub_proxy)
+            _entry(
+                ws_a,
+                provider="monid",
+                platform=None,
+                operation="probe_balance",
+                endpoint="/v1/wallet",
+                succeeded=True,
+                http_status=200,
+                cost_usd=0.005,
+                latency_ms=100,
+                created_at=now - timedelta(minutes=6),
+            ),
+            # Other workspace proxy row (MUST be isolated out)
+            _entry(
+                ws_b,
+                provider="monid",
+                platform="tiktok",
+                operation="tiktok_video_search",
+                endpoint="/api/v1/tiktok/app/v3/fetch_video_search_result",
+                succeeded=True,
+                http_status=200,
+                cost_usd=0.004,
+                latency_ms=1000,
+                created_at=now - timedelta(minutes=5),
+            ),
+        ]
+    )
+    await session.commit()
+
+    auto_settings = Settings(app_env="development", tikhub_transport_mode="auto")
+    payload = await build_sources_telemetry(
+        session, ws_a, settings=auto_settings, window_days=7, events_limit=20, now=now
+    )
+    assert payload["tikhub_transport_mode"] == "auto_fallback_monid"
+    assert payload["tikhub_transport_label"] == "自动降级 Monid 代理"
+    proxy = payload["monid_tikhub_proxy"]
+    assert proxy == {
+        "total_calls": 3,
+        "succeeded_calls": 2,
+        "failed_calls": 1,
+        "direct_402_fallback_count": 1,
+        "avg_latency_ms": 50000,
+        "total_cost_usd": 0.003,
+        "max_cost_per_call_usd": 0.002,
+    }
+
+    # Explicit monid_proxy_first overrides fallback label cleanly.
+    proxy_first_settings = Settings(
+        app_env="development", tikhub_transport_mode="monid_proxy_first"
+    )
+    proxy_first_payload = await build_sources_telemetry(
+        session,
+        ws_a,
+        settings=proxy_first_settings,
+        window_days=7,
+        events_limit=20,
+        now=now,
+    )
+    assert proxy_first_payload["tikhub_transport_mode"] == "monid_proxy_first"
+    assert proxy_first_payload["tikhub_transport_label"] == "Monid 代理优先"

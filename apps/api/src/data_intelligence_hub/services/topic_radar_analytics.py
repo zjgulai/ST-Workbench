@@ -22,17 +22,20 @@ from data_intelligence_hub.models.topic_radar import TopicRadarItem
 from data_intelligence_hub.services.topic_radar_metrics import percentile
 from data_intelligence_hub.topic_radar_constants import (
     CORE_EU_COUNTRY_CODES,
+    DISCOVERY_TRACKS,
     MARKETING_CHANNELS,
     MOTHER_BABY_CATEGORIES,
     PLATFORM_CALIBER_SPECS,
     PRODUCT_LINE_TREE,
     PRODUCT_LINES,
     STANDARD_COUNTRY_CODES,
+    STANDARD_SUBCATEGORIES_V5,
     TAG_TYPES,
     USAGE_PRIORITIES,
     locale_to_country,
     normalize_mother_baby_category,
     normalize_product_line,
+    normalize_sub_category,
     platform_default_stat_caliber,
     platform_to_short_code,
     resolve_product_line_for_category,
@@ -1155,6 +1158,49 @@ def _build_product_line_aggregation(items: list[TopicRadarItem]) -> dict[str, An
     return {"counts": len(items)}
 
 
+def _build_v5_breakdowns(
+    items: list[TopicRadarItem],
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    by_discovery_track: dict[str, int] = {track: 0 for track in DISCOVERY_TRACKS}
+    by_scene_tag: dict[str, int] = {"Working Moms": 0}
+    by_sub_category_v5: dict[str, int] = {
+        category: 0 for category in STANDARD_SUBCATEGORIES_V5
+    }
+    valid_v5_set = frozenset(STANDARD_SUBCATEGORIES_V5)
+
+    for item in items:
+        track = (getattr(item, "discovery_track", None) or "business_seed").strip()
+        if not track:
+            track = "business_seed"
+        by_discovery_track[track] = by_discovery_track.get(track, 0) + 1
+
+        raw_scene = getattr(item, "scene_tag", None)
+        if isinstance(raw_scene, str):
+            scene = raw_scene.strip()
+            if scene:
+                by_scene_tag[scene] = by_scene_tag.get(scene, 0) + 1
+
+        matched_subs: set[str] = set()
+        for raw_cat in getattr(item, "applicable_categories", None) or []:
+            if not isinstance(raw_cat, str):
+                continue
+            canonical = normalize_sub_category(raw_cat, getattr(item, "product_line", None))
+            if canonical in valid_v5_set:
+                matched_subs.add(canonical)
+        if not matched_subs:
+            raw_sub = getattr(item, "sub_scenario", None)
+            if isinstance(raw_sub, str) and raw_sub.strip():
+                canonical = normalize_sub_category(
+                    raw_sub, getattr(item, "product_line", None)
+                )
+                if canonical in valid_v5_set:
+                    matched_subs.add(canonical)
+        for sub in matched_subs:
+            by_sub_category_v5[sub] += 1
+
+    return by_discovery_track, by_scene_tag, by_sub_category_v5
+
+
 def build_analytics_summary(
     items: list[TopicRadarItem],
     *,
@@ -1167,6 +1213,9 @@ def build_analytics_summary(
     active_items = [item for item in items if is_active_topic_item(item)]
     total = counts["active_total"]
     timestamp = generated_at or datetime.now(UTC)
+    by_discovery_track, by_scene_tag, by_sub_category_v5 = _build_v5_breakdowns(
+        active_items
+    )
     summary = {
         "generated_at": timestamp.isoformat(),
         "total": total,
@@ -1192,6 +1241,9 @@ def build_analytics_summary(
         "channel_coverage": build_channel_coverage(
             active_items, total=total, min_n=min_n, network_mode=network_mode
         ),
+        "by_discovery_track": by_discovery_track,
+        "by_scene_tag": by_scene_tag,
+        "by_sub_category_v5": by_sub_category_v5,
     }
     if product_line:
         summary["product_line_aggregation"] = _build_product_line_aggregation(
