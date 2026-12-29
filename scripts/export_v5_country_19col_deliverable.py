@@ -153,6 +153,12 @@ async def _export_from_db(db_url: str, workspace_slug: str, output_path: Path) -
                     select(Workspace).where(Workspace.slug == workspace_slug)
                 )
             ).scalar_one_or_none()
+            if ws is None and workspace_slug == "demo":
+                ws = (
+                    await session.execute(
+                        select(Workspace).where(Workspace.slug == "data-achieve-demo")
+                    )
+                ).scalar_one_or_none()
             if ws is None:
                 raise SystemExit(f"Workspace slug not found: {workspace_slug}")
             _bytes, stats = await export_v5_country_19col_xlsx(

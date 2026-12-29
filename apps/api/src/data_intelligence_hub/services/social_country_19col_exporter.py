@@ -145,6 +145,7 @@ _SHEET_MATURITY_NOTE: Final[dict[str, str]] = {
 _PRIORITY_RANK: Final[dict[str, int]] = {
     "P0必须使用": 0,
     "P1重点推荐": 1,
+    "P2灵活选用": 2,
     "P2常规补充": 2,
     "P3观察研究": 3,
 }
@@ -1221,7 +1222,7 @@ def audit_v5_country_19col_xlsx(source: bytes | str | Path) -> dict[str, Any]:
                 if any(c is not None and str(c).strip() != "" for c in r)
             ]
             meta = xml_meta.get(name, {})
-            if headers != expected_headers or len(hdr_raw) < len(expected_headers):
+            if headers != expected_headers or len(hdr_raw) != len(expected_headers):
                 header_19col_match = False
             if meta.get("freeze_panes") != "A2":
                 freeze_panes_ok = False
@@ -1231,7 +1232,9 @@ def audit_v5_country_19col_xlsx(source: bytes | str | Path) -> dict[str, Any]:
             sheets_report[name] = {
                 "rows": len(data_rows),
                 "cols": len(hdr_raw),
-                "headers_match": headers == expected_headers,
+                "headers_match": (
+                    headers == expected_headers and len(hdr_raw) == len(expected_headers)
+                ),
                 "freeze_panes": meta.get("freeze_panes", ""),
                 "auto_filter_ref": meta.get("auto_filter_ref", ""),
                 "row1_merged": bool(meta.get("row1_merged", False)),

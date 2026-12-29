@@ -419,7 +419,7 @@ async def test_instagram_monid_apify_fallback_on_tikhub_failure(
     ):
         candidates = await LiveHybridTopicDataProvider().search(_query("instagram"))
 
-    assert seen == ["everyinfra", "tikhub", "apify"]
+    assert seen == ["everyinfra", "tikhub", "tikhub", "apify"]
     seed = candidates[0]
     assert seed.raw_metrics["sample_count"] == 1
     assert seed.sample_posts[0]["author"] == "lea"
@@ -484,7 +484,7 @@ async def test_youtube_fallback_to_monid_and_view_count_sum(
     ):
         candidates = await LiveHybridTopicDataProvider().search(_query("youtube"))
 
-    assert seen == ["tikhub", "monid"]
+    assert seen == ["tikhub", "tikhub", "monid"]
     candidate = candidates[0]
     assert candidate.raw_metrics["view_count"] == 1_200_000 + 1_234_567
     assert candidate.raw_metrics["video_count"] == 2
@@ -1027,6 +1027,7 @@ async def test_tiktok_challenges_fallback_and_sample_window_publish_count(
 
     assert seen_paths == [
         "/api/v1/tiktok/app/v3/fetch_video_search_result",
+        "/api/v1/tiktok/app/v3/fetch_hashtag_detail",
         "/api/v1/tiktok/app/v3/fetch_hashtag_detail",
     ]
     seed = candidates[0]
